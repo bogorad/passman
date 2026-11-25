@@ -1,0 +1,30 @@
+window {
+  border: 8px solid #c40000;
+  background-color: #ffdf00;
+  color: #7a0000;
+}
+
+window > contents,
+window .background,
+window .message-area {
+  background-color: #ffdf00;
+  color: #7a0000;
+}
+
+window label {
+  color: #7a0000;
+  font-weight: 700;
+}
+
+window entry {
+  background-color: #fff7bf;
+  color: #5a0000;
+  border: 2px solid #c40000;
+}
+
+window button {
+  border: 2px solid #c40000;
+  background-color: #ffeb60;
+  color: #7a0000;
+  font-weight: 800;
+}

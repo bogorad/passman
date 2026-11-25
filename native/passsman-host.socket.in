@@ -1,0 +1,11 @@
+[Unit]
+Description=Passsman host credential broker socket
+
+[Socket]
+ListenStream=%t/passsman/broker.sock
+SocketMode=0600
+DirectoryMode=0700
+RemoveOnStop=true
+
+[Install]
+WantedBy=sockets.target

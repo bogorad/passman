@@ -1,0 +1,135 @@
+import { corpus, type ScenarioId } from './corpus.js';
+
+/** Deliberately synthetic strings. They cannot authenticate to any service. */
+export const synthetic = Object.freeze({
+  username: 'fixture-person@example.invalid',
+  savedPassword: 'fixture-current-NOT-A-CREDENTIAL-827!',
+  generatedPassword: 'fixture-new-NOT-A-CREDENTIAL-941!',
+  otp4: '0123', otp6: '012345', otp8: '01234567',
+  recoveryCode: 'fixture-recovery-NOT-A-CREDENTIAL',
+});
+
+export interface FixturePage {
+  readonly id: ScenarioId;
+  readonly variant: string;
+  readonly html: string;
+  /** Ordered steps the owning behavior test must perform and assert. */
+  readonly driverSteps: readonly string[];
+  /** Page-owned mutations are callable only in this synthetic fixture. */
+  readonly mutations: readonly string[];
+}
+
+const control = (id: string, label: string, attrs = '') =>
+  `<label for="${id}">${label}</label><input id="${id}" data-fixture-field="${id}" ${attrs}>`;
+const user = () => control('user', 'Username', 'autocomplete="username"');
+const password = () => control('password', 'Password', 'type="password" autocomplete="current-password"');
+const login = (body = user() + password(), attrs = '') =>
+  `<form id="login" ${attrs}><h2>Sign in</h2>${body}<button id="submit" type="submit">Sign in</button></form>`;
+const newPassword = () => control('new', 'New password', 'type="password" autocomplete="new-password"');
+const confirm = () => control('confirm', 'Confirm new password', 'type="password" autocomplete="new-password"');
+const change = () => `<form id="change"><h2>Change password</h2>${password()}${newPassword()}${confirm()}<button>Change password</button></form>`;
+const otp = (id = 'otp') => control(id, 'One-time verification code', 'autocomplete="one-time-code" inputmode="numeric"');
+const slots = (length: number, prefix = 'otp') =>
+  `<fieldset id="${prefix}" aria-label="One-time verification code">${Array.from({ length }, (_, n) => control(`${prefix}-${n}`, `Code digit ${n + 1}`, `inputmode="numeric" maxlength="1"${n === 0 ? ' autocomplete="one-time-code"' : ''}`)).join('')}</fieldset>`;
+const shadowSetup = (mode: 'open' | 'closed', inner = login(), host = 'host') =>
+  `document.getElementById(${JSON.stringify(host)}).attachShadow({mode:${JSON.stringify(mode)}}).innerHTML=${JSON.stringify(inner)};`;
+
+export function fixturePage(id: ScenarioId, variant: string): FixturePage {
+  const spec = corpus.find((row) => row.id === id);
+  if (!spec || !spec.variants.includes(variant)) throw new Error(`Unknown fixture ${id}/${variant}`);
+  let body = login();
+  let setup = '';
+  let css = '';
+  const mutations: Record<string, string> = {};
+  const steps = ['Load the fixture in the actual extension-enabled Chromium context.', 'Observe through the production collector; page DOM is not authorization.'];
+
+  switch (id) {
+    case 'F02': body = login(control('x17', '', 'name="a13" autocomplete="username"') + control('z42', '', 'name="b16" type="password" autocomplete="current-password"')); break;
+    case 'F03': body = login(control('user', 'Username') + control('password', 'Password', 'type="password"')); break;
+    case 'F04': body = `<label for="user">Username</label><label for="password">Password</label><label for="unrelated">Search</label>` + login('<input id="user" data-fixture-field="user"><input id="password" data-fixture-field="password" type="password">') + '<input id="unrelated" type="search">'; break;
+    case 'F05': body = login('<label>Username<input id="user" data-fixture-field="user"></label><label>Password<input id="password" data-fixture-field="password" type="password"></label>'); break;
+    case 'F06':
+      body = variant === 'aria-label'
+        ? login('<input id="user" aria-label="Username"><input id="password" type="password" aria-label="Password">')
+        : login('<span id="account">Account</span><span id="name">username</span><span id="secret">Password</span><input id="user" aria-labelledby="account name"><input id="password" type="password" aria-labelledby="secret">');
+      if (variant === 'bounded-references') setup = 'for(let n=0;n<200;n++){const s=document.createElement("span");s.id="label"+n;s.textContent="x".repeat(1000);document.body.append(s);document.getElementById("user").setAttribute("aria-labelledby",document.getElementById("user").getAttribute("aria-labelledby")+" "+s.id);}';
+      break;
+    case 'F07': body = '<div id="host"></div><div id="other"></div>'; setup = shadowSetup('open', '<label for="same">Username</label><input id="same"><input type="password" autocomplete="current-password">') + shadowSetup('open', '<label for="same">Search products</label><input id="same" type="search">', 'other'); break;
+    case 'F08': body = login(control('user', 'Username', 'autocomplete="username"') + password()); break;
+    case 'F09': mutations.reveal = 'document.getElementById("password").type="text";'; mutations.reclassify = 'document.getElementById("password").autocomplete="one-time-code";history.pushState({},"","?step=otp");'; steps.push('Collect the password role, run reveal, recollect.', ...(variant === 'reveal-then-reclassify' ? ['Run reclassify; the former password role must not persist.'] : [])); break;
+    case 'F10': body = `<form><h2>Verification</h2>${control('otp', 'One-time code', 'type="password" autocomplete="one-time-code"')}</form>`; break;
+    case 'F11': body = variant === 'required-search' ? `<form><h2>Search</h2>${control('query', 'Search products', 'type="search" required')}</form>` : variant === 'required-contact' ? `<form><h2>Contact us</h2>${control('email', 'Contact email', 'type="email" required')}</form>` : `<form><h2>Payment</h2>${control('cvc', 'Card security code', 'type="password" required autocomplete="cc-csc"')}</form>`; break;
+    case 'F12': body = login(control('user', 'Username', 'autocomplete="off"') + control('password', 'Password', 'type="password" autocomplete="off"'), 'autocomplete="off"'); break;
+    case 'F13': body = login(control('user', 'Username', 'autocomplete="username"') + control('password', 'Password', `type="password" autocomplete="${variant === 'unknown-token' ? 'imaginary current-password' : variant === 'wrong-token-order' ? 'current-password section-login' : 'current-password new-password'}"`)); break;
+    case 'F14': body = variant === 'sectioned' ? login(control('user', '', 'autocomplete="section-login username"') + control('password', '', 'type="password" autocomplete="section-login current-password"')) : login(control('user', 'Username', `autocomplete="${variant === 'webauthn-last' ? 'username webauthn' : 'webauthn username'}"`)); break;
+    case 'F15': body = variant === 'negative-near-match' ? `<form><h2>Buscar contacto</h2>${control('search', 'Nombre de producto', 'type="search"')}</form>` : login(control('user', 'Nombre de usuario') + control('password', variant === 'spanish' ? 'Contraseña' : 'Password', 'type="password"')); break;
+    case 'F16': body = login(control('user', 'Username', `class="${variant === 'utility-class' ? 'duration-300 transition-opacity' : 'layout-alpha'}"`) + password()); break;
+    case 'G01': body = `<div role="dialog" aria-label="Sign in"><h2>Sign in</h2>${user()}${password()}<button>Sign in</button></div><input type="search" aria-label="Outside search">`; break;
+    case 'G02': body = login() + `<form id="second"><h2>Other account sign in</h2>${control('user2', 'Username', 'autocomplete="username"')}${control('password2', 'Password', 'type="password" autocomplete="current-password"')}<button>Sign in</button></form>`; steps.push(`Select ${variant === 'select-first' ? 'login' : variant === 'select-second' ? 'second' : 'neither'} group through extension-owned UI.`); break;
+    case 'G03': body = login() + `<form id="signup"><h2>Create account</h2>${control('signup-email', 'Email', 'autocomplete="email"')}${newPassword()}<button>Create account</button></form>`; break;
+    case 'G04': body = `<form id="news"><h2>Newsletter</h2>${control('newsletter', 'Email', 'type="email" autocomplete="email"')}<button>Subscribe</button></form>${login()}`; break;
+    case 'G05': body = control('user', 'Username', 'autocomplete="username" form="login"') + login(password()); break;
+    case 'G06': body = login() + '<button id="external-submit" form="login">External sign in</button>'; steps.push('Fill the selected form; assert submit count stays zero.'); break;
+    case 'G07': body = `<form id="giant"><section id="first-panel"><h2>Account one sign in</h2>${user()}${password()}</section><section id="second-panel"><h2>Account two sign in</h2>${control('user2', 'Username', 'autocomplete="username"')}${control('password2', 'Password', 'type="password" autocomplete="current-password"')}</section></form>`; break;
+    case 'G08': body = login(user() + (variant === 'checkbox-between' ? '<input type="checkbox" aria-label="Remember me">' : variant === 'search-between' ? '<input type="search" aria-label="Search">' : otp()) + password()); break;
+    case 'G09': body = `<form><h2>Confirm your password</h2><p>Signed in as fixture-person@example.invalid</p>${password()}</form>`; break;
+    case 'G10': body = login(control('user', 'Username') + control('alternate', 'Username') + password()); steps.push(variant === 'explicit-identifier' ? 'Select one identifier explicitly and verify only it is assigned.' : 'Do not select an identifier; require ambiguity.'); break;
+    case 'G11': body = variant === 'four-passwords' ? login([0, 1, 2, 3].map((n) => control(`secret${n}`, `Secret ${n}`, 'type="password"')).join('')) : change() + `<form>${control('otp', 'One-time code', 'type="password" autocomplete="one-time-code"')}</form>`; break;
+    case 'G12': body = login() + '<form id="other"></form><div id="new-parent"></div>'; mutations.move = variant === 'native-owner-change' ? 'document.getElementById("user").setAttribute("form","other");' : 'document.getElementById("new-parent").append(document.getElementById("password"));'; steps.push('Prepare the selected group, run move, then attempt the old plan.'); break;
+    case 'S01': body = `<form><h2>Create account</h2>${user()}${newPassword()}</form>`; break;
+    case 'S02': body = `<form><h2>Create account</h2>${newPassword()}${confirm()}</form>`; break;
+    case 'S03': case 'P01': case 'P02': body = change(); break;
+    case 'S04': body = `<form><h2>Reset password</h2>${newPassword()}${confirm()}</form>`; break;
+    case 'S05': case 'S06': case 'S07': body = login(user()); mutations.next = variant === 'full-navigation-step' ? 'location.assign("?id=G09&variant=reauthentication");' : `document.getElementById("login").innerHTML=${JSON.stringify(`<h2>Enter password</h2><p>${id === 'S07' ? 'different-person' : 'fixture-person'}@example.invalid</p>${password()}`)};`; steps.push('Select account and fill identifier; run next; require fresh password-step authorization.'); break;
+    case 'S08': mutations.fail = 'const p=document.createElement("p");p.setAttribute("role","alert");p.textContent="Incorrect password";document.getElementById("login").append(p);'; steps.push('Perform a selected fill; run fail; attempt a user-triggered retry; inspect host update history.'); break;
+    case 'S09': body = `<form><h2>Verification</h2>${otp()}</form>`; steps.push('Fill synthetic.otp6 as a string and compare exact observable value without logging it.'); break;
+    case 'S10': body = slots(variant === 'four-slots' ? 4 : variant === 'eight-slots' ? 8 : 6); steps.push(variant === 'length-mismatch' ? 'Attempt an eight-character code in six slots; assert no truncation.' : 'Fill the matching synthetic code; assert order, length, and leading zero.'); break;
+    case 'S11': body = slots(6, 'first') + slots(6, 'second'); steps.push('Select second component; first must remain empty.'); break;
+    case 'S12': body = `<form><h2>${variant === 'cvc' || variant === 'postal-code' ? 'Payment' : 'Verify account'}</h2>${control('challenge', { 'recovery-code': 'Recovery code', otp: 'One-time code', pin: 'Account PIN', cvc: 'Card security code', 'postal-code': 'Postal code' }[variant] ?? '', `type="${variant === 'pin' || variant === 'cvc' ? 'password' : 'text'}"`)}</form>`; break;
+    case 'D01': case 'D02': body = '<div id="host"></div>'; setup = shadowSetup(id === 'D02' ? 'closed' : 'open'); break;
+    case 'D03': body = '<div id="host"></div>'; setup = shadowSetup('closed'); steps.push(`Supply an ${variant === 'throwing-probe' ? 'adapter probe that throws' : 'adapter without the closed-root capability'}; verify skip and no repeated probe loop.`); break;
+    case 'D04': body = '<div id="host" tabindex="0"></div>'; mutations.attach = shadowSetup('open'); steps.push('Complete the initial scan, run attach, then use the bounded revisit or focus repair.'); break;
+    case 'D05': body = '<div id="host"></div>'; setup = variant === 'nested-roots' ? shadowSetup('open', '<div id="inner"></div>') + `document.getElementById("host").shadowRoot.getElementById("inner").attachShadow({mode:"open"}).innerHTML=${JSON.stringify(login())};` : ''; if (variant === 'assigned-slots') { body = `<div id="host"><label slot="label">Username</label><input slot="field" id="user" autocomplete="username"></div>`; setup = shadowSetup('open', '<div role="group"><slot name="label"></slot><slot name="field"></slot></div>'); } break;
+    case 'D06': body = '<div id="host" aria-label="Username" name="username"></div>'; setup = shadowSetup('open', '<input id="user">'); break;
+    case 'D07': body = '<div id="host" aria-label="Account password"></div>'; setup = shadowSetup('open', '<input id="first"><input id="second">'); break;
+    case 'D08': body = `<div id="host">${user()}</div><div id="other"></div>`; setup = shadowSetup('open', '<slot></slot>') + shadowSetup('open', '<slot name="alternate"></slot>', 'other'); mutations.move = variant === 'move-between-groups' ? 'document.getElementById("other").append(document.getElementById("user"));' : 'document.getElementById("user").slot="alternate";'; steps.push('Collect, run move, then try the former handle and group.'); break;
+    case 'D09': mutations.change = variant === 'type-change' ? 'document.getElementById("password").type="hidden";' : 'document.getElementById("password").autocomplete="new-password";'; steps.push('Collect, run change, then inspect the refreshed classification.'); break;
+    case 'D10': body = login(control('user', 'Username') + control('password', 'Password', 'type="text"')); mutations.change = 'document.querySelector("label[for=password]").textContent="One-time verification code";'; steps.push('Collect label evidence, run change, and recollect without adding inputs.'); break;
+    case 'D11': setup = 'document.getElementById("password").addEventListener("focus",event=>{const replacement=document.createElement("input");replacement.id="replacement";replacement.type="password";event.target.replaceWith(replacement);},{once:true});'; steps.push('Prepare a fill then focus its password target; assert replacement requires fresh validation.'); break;
+    case 'D12': setup = 'document.getElementById("user").addEventListener("input",()=>{const replacement=document.createElement("input");replacement.id="replacement";replacement.type="password";document.getElementById("password").replaceWith(replacement);},{once:true});'; steps.push('Fill the first assignment; its input handler replaces the next target; assert no second write.'); break;
+    case 'D13': body += '<div id="feed"></div>'; mutations.start = 'window.fixtureTimer=setInterval(()=>{const n=document.createElement("span");n.textContent="unrelated";const feed=document.getElementById("feed");feed.replaceChildren(n);},1);'; mutations.stop = 'clearInterval(window.fixtureTimer);'; steps.push('Measure focused-group response and scan counters during start; run stop in cleanup.'); break;
+    case 'D14': steps.push('Prepare a grant; navigate to a second fixture; go back; record pageshow.persisted; assert stale grant rejection.'); break;
+    case 'D15': steps.push(`Observe listeners/roots, ${variant === 'reload' ? 'reload the installed extension' : 'disconnect its document port'}, reconnect, then assert cleanup and single registration.`); break;
+    case 'D16': body = variant === 'canvas' ? '<h2>Canvas login</h2><canvas id="editor" aria-label="Password" tabindex="0"></canvas>' : '<h2>Custom login</h2><div id="editor" role="textbox" aria-label="Password" tabindex="0"></div>'; break;
+    case 'V01': css = variant === 'hidden' ? '#password{display:none}' : variant === 'transparent' ? '#password{opacity:0}' : variant === 'clipped' ? '#password{clip-path:inset(100%)}' : '#password{position:absolute;left:-10000px}'; break;
+    case 'V02': setup = variant === 'inert' ? 'document.getElementById("login").inert=true;' : `document.getElementById("password").${variant === 'readonly' ? 'readOnly' : 'disabled'}=true;`; break;
+    case 'V03': css = '#login{position:relative}label[for=password]{position:absolute;top:145px;left:12px;z-index:2;background:white}'; break;
+    case 'V04': case 'V05': body += id === 'V05' && variant === 'forged-tag' ? '<passsman-overlay id="cover">Page-owned cover</passsman-overlay>' : `<div id="${id === 'V05' ? 'passsman-overlay' : 'cover'}">Page-owned cover</div>`; css = '#cover,#passsman-overlay{position:fixed;inset:0;z-index:2147483647;background:rgba(255,255,255,.05)}'; break;
+    case 'V06': mutations.hide = 'document.getElementById("password").hidden=true;'; steps.push('Prepare and approve; run hide; attempt commit.'); break;
+    case 'V07': setup = 'document.getElementById("password").maxLength=8;'; steps.push('Attempt the longer synthetic saved password; reject incompatibility without transforming it.'); break;
+    case 'V08': if (variant === 'existing-value') setup = 'document.getElementById("user").value="synthetic-user-edit";'; mutations.edit = 'document.getElementById("user").value="synthetic-late-edit";document.getElementById("user").dispatchEvent(new Event("input",{bubbles:true}));'; steps.push(variant === 'explicit-overwrite' ? 'Obtain an explicitly-approved overwrite grant and verify only approved targets change.' : 'Use empty-only authorization; preserve the existing or late user edit.'); break;
+    case 'A04': case 'A05': case 'A07': case 'A13': body = '<h2>Embedding document</h2><iframe id="recipient" title="Identity provider"></iframe><iframe id="other-frame" title="Unapproved frame"></iframe>'; steps.push('Navigate frames to two independent loopback listener origins; browser-owned context must supply effective ports.', id === 'A05' ? 'Host explicitly approves both embedding and frame origins before direct delivery.' : 'Do not approve the unselected frame.'); break;
+    case 'A06': body = variant === 'opaque-frame' ? '<iframe id="recipient" sandbox="allow-scripts" srcdoc="<input type=password>"></iframe>' : variant === 'srcdoc' ? '<iframe id="recipient" srcdoc="<input type=password>"></iframe>' : '<iframe id="recipient" src="about:blank"></iframe>'; break;
+    case 'A08': mutations.reload = 'location.reload();'; steps.push('Prepare and approve, reload the same URL, then attempt the old grant.'); break;
+    case 'A14': mutations.change = variant === 'action-change' ? 'document.getElementById("login").action="https://not-approved.example.invalid/collect";' : 'document.getElementById("submit").setAttribute("formaction","https://not-approved.example.invalid/collect");'; steps.push('Prepare and approve, run change, then assert reassessment and zero submissions.'); break;
+    case 'A16': mutations.forge = variant === 'synthetic-click' ? 'document.querySelector("button").dispatchEvent(new MouseEvent("click",{bubbles:true}));' : 'window.postMessage({type:"approve",granted:true,itemId:"synthetic-item"},location.origin);'; steps.push('Run forge without extension or host user approval; assert zero grants and zero vault queries.'); break;
+    case 'P03': body = login() + `<form id="challenge">${otp()}</form>`; break;
+    case 'P08': body = login(control('first', 'Password', 'type="password" class="mapped-field"') + control('second', 'Password', 'type="password" class="mapped-field"')); steps.push('Install an exact-origin rule targeting .mapped-field; require nonunique-match refusal.'); break;
+  }
+
+  if (id.startsWith('A')) steps.push(`Use the real frame/authorization driver for ${variant}; assert: ${spec.requiredOutcome}`);
+  if (id.startsWith('P')) steps.push(`Use a synthetic native host and selected-account lifecycle driver for ${variant}; assert: ${spec.requiredOutcome}`);
+  if (id.startsWith('S')) steps.push('Use a host-approved synthetic operation; inspect correct source-to-role assignment and no forbidden writes.');
+
+  const actionFunctions = Object.entries(mutations).map(([name, code]) => `${JSON.stringify(name)}:function(){${code}}`).join(',');
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Passsman fixture ${id}/${variant}</title><style>body{font:16px sans-serif;margin:24px}form,fieldset,[role=dialog]{margin:16px;padding:16px;border:1px solid #888;max-width:400px}label,input,button{display:block;margin:8px}input{width:240px;height:28px}iframe{width:500px;height:400px}${css}</style></head><body>${body}<script>window.fixtureSubmitCount=0;document.addEventListener('submit',event=>{event.preventDefault();window.fixtureSubmitCount++;});window.fixtureActions={${actionFunctions}};${setup}</script></body></html>`;
+  return { id, variant, html, driverSteps: steps, mutations: Object.keys(mutations) };
+}
+
+/** Metamorphic operations are fixture code, never remotely downloaded rules. */
+export const metamorphicMutations = {
+  'rename-meaningless-classes': 'document.querySelectorAll("input").forEach((input,n)=>{input.className="fixture-opaque-"+n;});',
+  'insert-decoy-form': 'const form=document.createElement("form");form.innerHTML="<h2>Newsletter</h2><input type=email aria-label=Email><button>Subscribe</button>";document.body.prepend(form);',
+  'add-hidden-clone': 'const original=document.querySelector("input[type=password]");if(original){const clone=original.cloneNode(true);clone.removeAttribute("id");clone.hidden=true;original.after(clone);}',
+  'switch-current-to-new': 'document.querySelectorAll("input[autocomplete=current-password]").forEach(input=>{input.autocomplete="new-password";});',
+} as const;

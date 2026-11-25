@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "Passsman fixture harness only",
+  "version": "0.0.1",
+  "description": "Test-only Chromium harness with production detector/lifecycle. No vault or native access.",
+  "permissions": ["tabs"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [{
+    "matches": ["http://127.0.0.1/*"],
+    "js": ["probe.js", "engine.js"],
+    "all_frames": true,
+    "run_at": "document_idle"
+  }]
+}

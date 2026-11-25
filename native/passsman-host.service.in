@@ -1,0 +1,13 @@
+[Unit]
+Description=Passsman host credential broker
+Requires=passsman-host.socket
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=@HOST_BINARY@
+UMask=0077
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=40

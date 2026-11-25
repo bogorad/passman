@@ -1,0 +1,5 @@
+export { normalizeText, parseAutocomplete } from './autocomplete.js';
+export { classifyField, classifyGroup, assignFields, selectGroup } from './classifier.js';
+export type { FieldFeatures, GroupFeatures, RoleResult, AssignmentResult } from './classifier.js';
+export { collectDocument, composedParent } from './collector.js';
+export type { CollectorOptions } from './collector.js';

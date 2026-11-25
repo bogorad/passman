@@ -1,0 +1,123 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type { FieldObservation, FieldRole } from '../contracts/index.js';
+import { assignFields, classifyField, classifyGroup, normalizeText, parseAutocomplete, selectGroup } from './index.js';
+
+test('autocomplete respects ordering, contact grammar and WebAuthn position', () => {
+  assert.deepEqual(parseAutocomplete('section-login username webauthn'), { valid: true, section: 'section-login', detail: 'username', webauthn: true });
+  assert.equal(parseAutocomplete('section-delivery shipping home email').valid, true);
+  for (const value of ['webauthn username', 'current-password section-login', 'home current-password', 'current-password new-password', 'imaginary current-password', 'section- username']) {
+    assert.equal(parseAutocomplete(value).valid, false, value);
+    assert.equal(parseAutocomplete(value).detail, null, value);
+  }
+  assert.equal(parseAutocomplete('off').valid, true);
+  assert.equal(parseAutocomplete('off').detail, null);
+});
+
+test('normalization preserves Unicode and separates camelCase without CSS evidence', () => {
+  assert.equal(normalizeText('  AccountUser_Name  '), 'account user name');
+  assert.equal(normalizeText('ＣＯＮＴＲＡＳＥÑＡ'), 'contraseña');
+});
+
+const features = (label: string, autocomplete: string | null = null, inputType = 'text') => ({
+  autocomplete: parseAutocomplete(autocomplete), inputType, labels: [label], identifiers: [], hints: [], maxLength: null, inputMode: '',
+});
+
+test('masked OTP, PIN, recovery and payment controls are distinct secret roles', () => {
+  const expected: [string, FieldRole][] = [['One-time code', 'otp'], ['Account PIN', 'pin'], ['Recovery code', 'recovery-code'], ['Card security code', 'other'], ['New password', 'new-password'], ['Confirm new password', 'confirm-new-password']];
+  for (const [label, role] of expected) assert.equal(classifyField(features(label, null, 'password')).semanticRole, role, label);
+  assert.equal(classifyField(features('OTP', 'current-password', 'password')).semanticRole, null);
+  assert.equal(classifyField(features('Search', 'username', 'search')).semanticRole, null);
+});
+
+test('autocomplete off permits local evidence, malformed semantics do not create authority', () => {
+  assert.equal(classifyField(features('Password', 'off', 'password')).semanticRole, 'current-password');
+  const unknown = classifyField(features('', 'unknown new-password'));
+  assert.equal(unknown.semanticRole, null);
+  assert.equal(unknown.featureIds.some((code) => code.startsWith('autocomplete-')), false);
+});
+
+test('new-password confirmation needs confirmation evidence', () => {
+  assert.equal(classifyField(features('', 'new-password', 'password')).semanticRole, 'new-password');
+  assert.equal(classifyField(features('Confirm password', 'new-password', 'password')).semanticRole, 'confirm-new-password');
+  assert.equal(classifyField(features('New password', 'current-password', 'password')).semanticRole, null);
+});
+
+test('conflicting login and reset context cannot select a generated password', () => {
+  const role = classifyField(features('Password', null, 'password'), { text: ['Sign in', 'Reset password'] });
+  assert.equal(role.semanticRole, 'current-password');
+  const assessment = classifyGroup([field('p', 'current-password')], { text: ['Sign in', 'Reset password'] });
+  assert.equal(assessment.selectedFlow, 'ambiguous');
+  assert.equal(assignFields(assessment, 'generate-new-password').assignments.length, 0);
+});
+
+test('localized labels use reviewable evidence without remote inference', () => {
+  assert.equal(classifyField(features('Nombre de usuario')).semanticRole, 'username');
+  assert.equal(classifyField(features('Contraseña')).semanticRole, 'current-password');
+  assert.equal(classifyField(features('Новый пароль')).semanticRole, 'new-password');
+  assert.equal(classifyField(features('Nombre de producto', null, 'search')).semanticRole, 'other');
+});
+
+function field(handle: string, role: FieldRole, overrides: Partial<FieldObservation> = {}): FieldObservation {
+  return { handle, rootHandle: 'root', nativeFormHandle: 'form', groupHandle: 'group', revision: 1,
+    elementKind: 'input', inputType: role.includes('password') ? 'password' : 'text',
+    autocomplete: parseAutocomplete(role), featureIds: [], roleScores: { [role]: 100 }, semanticRole: role,
+    editable: true, visibleAtCollection: true, emptyAtCollection: true, requiredByMarkup: false, ...overrides };
+}
+
+test('registration and reset use generated secret roles; changes keep two sources', () => {
+  const fresh = field('new', 'new-password');
+  const confirm = field('confirm', 'confirm-new-password');
+  const signup = classifyGroup([field('user', 'username'), fresh], { text: ['Create account'] });
+  assert.equal(signup.selectedFlow, 'registration');
+  assert.equal(assignFields(signup, 'login').reason, 'operation-flow-mismatch');
+  assert.equal(assignFields(signup, 'generate-new-password').assignments[0]?.source, 'generated-password');
+  const reset = classifyGroup([fresh, confirm], { text: ['Reset password'] });
+  assert.equal(reset.selectedFlow, 'password-reset');
+  assert.deepEqual(assignFields(reset, 'generate-new-password').assignments.map((entry) => entry.source), ['generated-password', 'generated-password']);
+  const change = classifyGroup([field('old', 'current-password'), fresh, confirm], { text: ['Change password'] });
+  assert.equal(change.selectedFlow, 'password-change');
+  assert.deepEqual(assignFields(change, 'change-password').assignments.map((entry) => entry.source), ['saved-password', 'generated-password', 'generated-password']);
+});
+
+test('unrelated contact and required payment fields do not request an account secret', () => {
+  const contact = classifyGroup([field('email', 'email-identifier', { requiredByMarkup: true })], { text: ['Contact us'] });
+  assert.equal(contact.selectedFlow, 'non-authentication');
+  const payment = classifyGroup([field('cvc', 'other', { inputType: 'password', requiredByMarkup: true })], { text: ['Payment'] });
+  assert.equal(payment.need, 'no-secret-control-observed');
+});
+
+test('ambiguous usernames and password counts abstain instead of arbitrary maxima', () => {
+  const ambiguous = classifyGroup([field('u1', 'username'), field('u2', 'username'), field('pass', 'current-password')], { text: ['Sign in'] });
+  assert.equal(ambiguous.selectedFlow, 'ambiguous');
+  assert.equal(assignFields(ambiguous, 'login').assignments.length, 0);
+  assert.deepEqual(assignFields(ambiguous, 'login', 'u2').assignments.map((entry) => entry.handle), ['u2', 'pass']);
+  const many = classifyGroup([0, 1, 2, 3].map((n) => field(`p${n}`, 'current-password')), { text: ['Sign in'] });
+  assert.equal(many.selectedFlow, 'ambiguous');
+  assert.equal(assignFields(many, 'login', 'p0').assignments.length, 0);
+});
+
+test('selection stays in one group and a login never assigns an adjacent OTP', () => {
+  const login = classifyGroup([field('u', 'username'), field('p', 'current-password'), field('otp', 'otp')], { text: ['Sign in'] });
+  const other = { ...login, groupHandle: 'second', fields: login.fields.map((value) => ({ ...value, handle: `other-${value.handle}`, groupHandle: 'second' })) };
+  assert.equal(selectGroup([login, other]).reason, 'ambiguous-group');
+  assert.equal(selectGroup([login, other], 'other-p').group?.groupHandle, 'second');
+  assert.deepEqual(assignFields(login, 'login').assignments.map((entry) => entry.handle), ['u', 'p']);
+  assert.deepEqual(assignFields(login, 'login', 'p').assignments.map((entry) => entry.handle), ['u', 'p']);
+  assert.deepEqual(assignFields(login, 'login', 'otp').assignments.map((entry) => entry.handle), ['u', 'p']);
+});
+
+test('hidden duplicate controls cannot create additional assignments', () => {
+  const login = classifyGroup([field('u', 'username'), field('p', 'current-password'), field('clone', 'current-password', { visibleAtCollection: false })], { text: ['Sign in'] });
+  assert.equal(login.selectedFlow, 'login');
+  assert.deepEqual(assignFields(login, 'login').assignments.map((entry) => entry.handle), ['u', 'p']);
+  assert.equal(assignFields({ ...login, ruleState: 'unavailable' }, 'login').reason, 'site-rule-unavailable');
+  assert.equal(assignFields({ ...login, ruleState: 'blocked' }, 'login').reason, 'site-rule-blocked');
+});
+
+test('OTP slots preserve document order and unsupported counts abstain', () => {
+  const slots = classifyGroup(Array.from({ length: 6 }, (_, index) => field(`slot${index}`, 'otp-slot')), { text: ['Verification'] });
+  assert.equal(slots.selectedFlow, 'otp-challenge');
+  assert.deepEqual(assignFields(slots, 'otp').assignments.map((entry) => entry.handle), ['slot0', 'slot1', 'slot2', 'slot3', 'slot4', 'slot5']);
+  assert.equal(assignFields({ ...slots, fields: slots.fields.slice(0, 5) }, 'otp').reason, 'unsupported-otp-topology');
+});

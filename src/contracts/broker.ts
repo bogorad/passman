@@ -1,0 +1,96 @@
+import { CONTRACT_VERSION, parseBrowserContext, parseFillGrant, parseFillPlan, type BrowserContext, type FillGrant, type FillPlan, type LockStateMessage, type OperationIdentity } from './index.js';
+
+/** This is the native transport, not a page-facing authority interface.
+ * Unlock and approval invoke host UI; the browser cannot submit a PIN. */
+export type BrokerRequest = {
+  readonly version: typeof CONTRACT_VERSION;
+  readonly requestId: string;
+} & (
+  | { readonly type: 'native-associate' | 'native-status' | 'native-lock' | 'native-unlock' }
+  | { readonly type: 'native-approve'; readonly context: BrowserContext; readonly plan: FillPlan }
+  | { readonly type: 'native-release'; readonly context: BrowserContext; readonly operation: OperationIdentity; readonly grantId: string }
+  | { readonly type: 'native-cancel'; readonly grantId: string }
+);
+
+export type BrokerResponse = {
+  readonly version: typeof CONTRACT_VERSION;
+  readonly requestId: string;
+} & (
+  | { readonly type: 'native-approved'; readonly grantId: string; readonly grant: FillGrant }
+  | { readonly type: 'native-released'; readonly grant: FillGrant; readonly values: Readonly<Record<string, string>> }
+  | { readonly type: 'native-status'; readonly lock: LockStateMessage }
+  | { readonly type: 'native-cancelled' }
+  | { readonly type: 'native-error'; readonly code: string }
+);
+
+function record(value: unknown, allowed: readonly string[]): Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new TypeError('invalid native object');
+  if (new TextEncoder().encode(JSON.stringify(value)).length > 64_000) throw new RangeError('native message too large');
+  for (const key of Object.keys(value)) if (!allowed.includes(key)) throw new TypeError('unknown native field');
+  return value as Record<string, unknown>;
+}
+function text(value: unknown, max = 512): string {
+  if (typeof value !== 'string' || value.length === 0 || value.length > max) throw new TypeError('invalid native string');
+  return value;
+}
+function operation(value: unknown): OperationIdentity {
+  const item = record(value, ['operationId', 'planDigest']);
+  return { operationId: text(item.operationId), planDigest: text(item.planDigest, 128) };
+}
+
+export function parseBrokerRequest(value: unknown): BrokerRequest {
+  const header = record(value, ['version', 'requestId', 'type', 'context', 'operation', 'plan', 'grantId']);
+  if (header.version !== CONTRACT_VERSION) throw new TypeError('invalid native version');
+  const base = { version: CONTRACT_VERSION, requestId: text(header.requestId) };
+  const simple = ['native-associate', 'native-status', 'native-lock', 'native-unlock'] as const;
+  if (simple.some((type) => type === header.type)) {
+    record(value, ['version', 'requestId', 'type']);
+    return { ...base, type: header.type as typeof simple[number] };
+  }
+  switch (header.type) {
+    case 'native-approve':
+      record(value, ['version', 'requestId', 'type', 'context', 'plan']);
+      return { ...base, type: header.type, context: parseBrowserContext(header.context), plan: parseFillPlan(header.plan) };
+    case 'native-release':
+      record(value, ['version', 'requestId', 'type', 'context', 'operation', 'grantId']);
+      return { ...base, type: header.type, context: parseBrowserContext(header.context), operation: operation(header.operation), grantId: text(header.grantId) };
+    case 'native-cancel':
+      record(value, ['version', 'requestId', 'type', 'grantId']);
+      return { ...base, type: header.type, grantId: text(header.grantId) };
+    default: throw new TypeError('unknown native operation');
+  }
+}
+
+export function parseBrokerResponse(value: unknown): BrokerResponse {
+  const header = record(value, ['version', 'requestId', 'type', 'grantId', 'grant', 'values', 'lock', 'code']);
+  if (header.version !== CONTRACT_VERSION) throw new TypeError('invalid native version');
+  const base = { version: CONTRACT_VERSION, requestId: text(header.requestId) };
+  switch (header.type) {
+    case 'native-approved':
+      record(value, ['version', 'requestId', 'type', 'grantId', 'grant']);
+      return { ...base, type: header.type, grantId: text(header.grantId), grant: parseFillGrant(header.grant) };
+    case 'native-released': {
+      record(value, ['version', 'requestId', 'type', 'grant', 'values']);
+      if (typeof header.values !== 'object' || header.values === null || Array.isArray(header.values)) throw new TypeError('invalid native values');
+      const values: Record<string, string> = Object.create(null) as Record<string, string>;
+      const entries = Object.entries(header.values);
+      if (entries.length === 0 || entries.length > 32) throw new TypeError('invalid value count');
+      for (const [handle, value] of entries) values[text(handle)] = text(value, 16_000);
+      return { ...base, type: header.type, grant: parseFillGrant(header.grant), values };
+    }
+    case 'native-status': {
+      record(value, ['version', 'requestId', 'type', 'lock']);
+      const lock = record(header.lock, ['version', 'type', 'locked', 'expiresAt']);
+      if (lock.version !== CONTRACT_VERSION || lock.type !== 'lock-state' || typeof lock.locked !== 'boolean' ||
+          !(lock.expiresAt === null || (Number.isSafeInteger(lock.expiresAt) && (lock.expiresAt as number) >= 0))) throw new TypeError('invalid lock state');
+      return { ...base, type: header.type, lock: { version: CONTRACT_VERSION, type: 'lock-state', locked: lock.locked, expiresAt: lock.expiresAt as number | null } };
+    }
+    case 'native-cancelled':
+      record(value, ['version', 'requestId', 'type']);
+      return { ...base, type: header.type };
+    case 'native-error':
+      record(value, ['version', 'requestId', 'type', 'code']);
+      return { ...base, type: header.type, code: text(header.code, 96) };
+    default: throw new TypeError('unknown native response');
+  }
+}

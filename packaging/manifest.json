@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "Passsman development prototype",
+  "version": "0.1.0",
+  "description": "Host-approved credential filling for Internet and Developer rooms.",
+  "minimum_chrome_version": "106",
+  "permissions": ["nativeMessaging", "webNavigation", "activeTab", "storage"],
+  "host_permissions": ["http://*/*", "https://*/*"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "Passsman", "default_popup": "popup.html" },
+  "content_scripts": [{ "matches": ["http://*/*", "https://*/*"], "js": ["content.js"], "all_frames": true, "run_at": "document_idle" }],
+  "incognito": "split",
+  "content_security_policy": { "extension_pages": "script-src 'self'; object-src 'none'; base-uri 'none'" }
+}

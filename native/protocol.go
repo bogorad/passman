@@ -1,0 +1,432 @@
+// Package broker implements the host-owned credential-release boundary.
+package broker
+
+import (
+	"bytes"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/url"
+	"strings"
+	"unicode/utf8"
+)
+
+const Version = "passsman/1"
+const MaxMessageBytes = 64_000
+
+type DocumentIdentity struct {
+	DocumentID      *string `json:"documentId"`
+	RegisteredNonce string  `json:"registeredNonce"`
+	NavigationEpoch int64   `json:"navigationEpoch"`
+	TopOrigin       string  `json:"topOrigin"`
+	FrameOrigin     string  `json:"frameOrigin"`
+	PrivateContext  bool    `json:"privateContext"`
+}
+type BrowserContext struct {
+	DocumentIdentity
+	TabID   int64 `json:"tabId"`
+	FrameID int64 `json:"frameId"`
+}
+type OperationIdentity struct {
+	OperationID string `json:"operationId"`
+	PlanDigest  string `json:"planDigest"`
+}
+type Assignment struct {
+	Handle string `json:"handle"`
+	Role   string `json:"role"`
+	Source string `json:"source"`
+}
+type FillPlan struct {
+	OperationIdentity
+	GroupHandle string           `json:"groupHandle"`
+	Revision    int64            `json:"revision"`
+	Document    DocumentIdentity `json:"document"`
+	Operation   string           `json:"operation"`
+	Assignments []Assignment     `json:"assignments"`
+	Overwrite   string           `json:"overwrite"`
+	Submit      bool             `json:"submit"`
+}
+type Binding struct {
+	BrowserContext
+	GroupHandle string `json:"groupHandle"`
+	Revision    int64  `json:"revision"`
+}
+type FillGrant struct {
+	OperationIdentity
+	Binding   Binding `json:"binding"`
+	ItemID    string  `json:"itemId"`
+	ExpiresAt int64   `json:"expiresAt"`
+	State     string  `json:"state"`
+}
+type Request struct {
+	Version   string             `json:"version"`
+	Type      string             `json:"type"`
+	RequestID string             `json:"requestId"`
+	Context   *BrowserContext    `json:"context,omitempty"`
+	Operation *OperationIdentity `json:"operation,omitempty"`
+	Plan      *FillPlan          `json:"plan,omitempty"`
+	GrantID   string             `json:"grantId,omitempty"`
+	Flow      *FlowCommand       `json:"flow,omitempty"`
+}
+type LockState struct {
+	Version   string `json:"version"`
+	Type      string `json:"type"`
+	Locked    bool   `json:"locked"`
+	ExpiresAt *int64 `json:"expiresAt"`
+}
+type Response struct {
+	Version   string            `json:"version"`
+	Type      string            `json:"type"`
+	RequestID string            `json:"requestId"`
+	GrantID   string            `json:"grantId,omitempty"`
+	Code      string            `json:"code,omitempty"`
+	Grant     *FillGrant        `json:"grant,omitempty"`
+	Values    map[string]string `json:"values,omitempty"`
+	Lock      *LockState        `json:"lock,omitempty"`
+	Flow      *FlowReply        `json:"flow,omitempty"`
+}
+
+var errInvalid = errors.New("invalid-request")
+
+func validText(s string, max int) bool {
+	return s != "" && len(s) <= max && utf8.ValidString(s) && !strings.ContainsAny(s, "\x00\r\n")
+}
+
+// The browser must send an already canonical HTTP(S) origin. Paths, userinfo,
+// opaque origins, Unicode host spellings and alternate default-port spellings
+// are rejected, never interpreted as broader credential scope.
+func ValidOrigin(s string) bool {
+	u, err := url.Parse(s)
+	if err != nil || !validText(s, 512) || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" {
+		return false
+	}
+	if s != u.Scheme+"://"+u.Host || u.Host != strings.ToLower(u.Host) {
+		return false
+	}
+	for _, c := range u.Host {
+		if c > 127 || c <= 32 {
+			return false
+		}
+	}
+	if (u.Scheme == "https" && u.Port() == "443") || (u.Scheme == "http" && u.Port() == "80") {
+		return false
+	}
+	return u.Hostname() != ""
+}
+
+func validDocument(d DocumentIdentity) bool {
+	return (d.DocumentID == nil || validText(*d.DocumentID, 512)) && validText(d.RegisteredNonce, 512) && d.NavigationEpoch >= 0 && ValidOrigin(d.TopOrigin) && ValidOrigin(d.FrameOrigin)
+}
+func sameDocument(a, b DocumentIdentity) bool {
+	if (a.DocumentID == nil) != (b.DocumentID == nil) {
+		return false
+	}
+	return (a.DocumentID == nil || *a.DocumentID == *b.DocumentID) && a.RegisteredNonce == b.RegisteredNonce && a.NavigationEpoch == b.NavigationEpoch && a.TopOrigin == b.TopOrigin && a.FrameOrigin == b.FrameOrigin && a.PrivateContext == b.PrivateContext
+}
+func sameContext(a, b BrowserContext) bool {
+	return a.TabID == b.TabID && a.FrameID == b.FrameID && sameDocument(a.DocumentIdentity, b.DocumentIdentity)
+}
+
+func validateRequest(r Request) error {
+	if r.Version != Version || !validText(r.RequestID, 512) {
+		return errInvalid
+	}
+	if r.Type == "native-flow" {
+		if r.Context != nil || r.Operation != nil || r.Plan != nil || r.GrantID != "" || r.Flow == nil {
+			return errInvalid
+		}
+		return validateFlowCommand(*r.Flow)
+	}
+	if r.Flow != nil {
+		return errInvalid
+	}
+	switch r.Type {
+	case "native-associate", "native-lock", "native-unlock", "native-status":
+		if r.Context != nil || r.Operation != nil || r.Plan != nil || r.GrantID != "" {
+			return errInvalid
+		}
+	case "native-approve", "native-release":
+		if r.Context == nil || !validDocument(r.Context.DocumentIdentity) || r.Context.TabID < 0 || r.Context.FrameID < 0 {
+			return errInvalid
+		}
+		if r.Type == "native-approve" {
+			if r.Operation != nil || r.GrantID != "" || r.Plan == nil || !validText(r.Plan.OperationID, 512) || !validText(r.Plan.PlanDigest, 128) || !sameDocument(r.Plan.Document, r.Context.DocumentIdentity) || validatePlan(*r.Plan) != nil {
+				return errInvalid
+			}
+		} else if r.Plan != nil || r.Operation == nil || !validText(r.GrantID, 512) || !validText(r.Operation.OperationID, 512) || !validText(r.Operation.PlanDigest, 128) {
+			return errInvalid
+		}
+	case "native-cancel":
+		if !validText(r.GrantID, 512) || r.Plan != nil || r.Operation != nil || r.Context != nil {
+			return errInvalid
+		}
+	default:
+		return errInvalid
+	}
+	return nil
+}
+
+func validatePlan(p FillPlan) error {
+	if !validText(p.GroupHandle, 512) || p.Revision < 0 || p.Submit || (p.Overwrite != "empty-only" && p.Overwrite != "explicitly-approved") || len(p.Assignments) == 0 || len(p.Assignments) > 32 {
+		return errInvalid
+	}
+	seen := make(map[string]bool)
+	counts := make(map[string]int)
+	wholeOTP := 0
+	for _, a := range p.Assignments {
+		if !validText(a.Handle, 512) || seen[a.Handle] {
+			return errInvalid
+		}
+		seen[a.Handle] = true
+		counts[a.Source]++
+		switch a.Source {
+		case "username":
+			if a.Role != "username" && a.Role != "email-identifier" {
+				return errInvalid
+			}
+		case "saved-password":
+			if a.Role != "current-password" {
+				return errInvalid
+			}
+		case "generated-password":
+			if a.Role != "new-password" && a.Role != "confirm-new-password" {
+				return errInvalid
+			}
+		case "otp":
+			if a.Role != "otp" && a.Role != "otp-slot" {
+				return errInvalid
+			}
+			if a.Role == "otp" {
+				wholeOTP++
+			}
+		default:
+			return errInvalid
+		}
+	}
+	if counts["username"] > 1 || counts["saved-password"] > 1 {
+		return errInvalid
+	}
+	if wholeOTP > 0 && counts["otp"] != 1 {
+		return errInvalid
+	}
+	switch p.Operation {
+	case "login":
+		if counts["saved-password"] != 1 || counts["generated-password"] != 0 || counts["otp"] != 0 {
+			return errInvalid
+		}
+	case "identifier":
+		if len(p.Assignments) != 1 || counts["username"] != 1 {
+			return errInvalid
+		}
+	case "otp":
+		if counts["otp"] != len(p.Assignments) {
+			return errInvalid
+		}
+	case "manual-single-field":
+		if len(p.Assignments) != 1 {
+			return errInvalid
+		}
+	case "generate-new-password":
+		if counts["generated-password"] == 0 || counts["saved-password"] != 0 || counts["otp"] != 0 {
+			return errInvalid
+		}
+	case "change-password":
+		if counts["generated-password"] == 0 || counts["saved-password"] != 1 || counts["otp"] != 0 {
+			return errInvalid
+		}
+	default:
+		return errInvalid
+	}
+	return nil
+}
+
+func ReadFrame(r io.Reader) ([]byte, error) {
+	var head [4]byte
+	if _, err := io.ReadFull(r, head[:]); err != nil {
+		return nil, err
+	}
+	n := binary.LittleEndian.Uint32(head[:])
+	if n == 0 || n > MaxMessageBytes {
+		return nil, errInvalid
+	}
+	data := make([]byte, n)
+	_, err := io.ReadFull(r, data)
+	return data, err
+}
+func WriteFrame(w io.Writer, v any) error {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	if len(data) > MaxMessageBytes {
+		return errInvalid
+	}
+	var head [4]byte
+	binary.LittleEndian.PutUint32(head[:], uint32(len(data)))
+	if err := writeAll(w, head[:]); err != nil {
+		return err
+	}
+	return writeAll(w, data)
+}
+func writeAll(w io.Writer, data []byte) error {
+	for len(data) > 0 {
+		n, err := w.Write(data)
+		if err != nil {
+			return err
+		}
+		if n <= 0 || n > len(data) {
+			return io.ErrShortWrite
+		}
+		data = data[n:]
+	}
+	return nil
+}
+
+// Reject duplicate keys and null/missing required fields before typed decoding.
+// Encoding/json otherwise accepts duplicate keys and silently leaves zero values.
+func DecodeRequest(data []byte) (Request, error) {
+	var r Request
+	if len(data) == 0 || len(data) > MaxMessageBytes || !utf8.Valid(data) {
+		return r, errInvalid
+	}
+	d := json.NewDecoder(bytes.NewReader(data))
+	if err := checkJSON(d, 0); err != nil {
+		return r, errInvalid
+	}
+	if _, err := d.Token(); err != io.EOF {
+		return r, errInvalid
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(data, &fields) != nil || required(fields, "version", "type", "requestId") != nil {
+		return r, errInvalid
+	}
+	var kind string
+	if json.Unmarshal(fields["type"], &kind) != nil {
+		return r, errInvalid
+	}
+	if kind == "native-flow" {
+		return decodeFlowEnvelope(data, fields)
+	}
+	allowed := map[string]bool{"version": true, "type": true, "requestId": true}
+	switch kind {
+	case "native-approve":
+		allowed["context"] = true
+		allowed["plan"] = true
+	case "native-release":
+		allowed["context"] = true
+		allowed["operation"] = true
+		allowed["grantId"] = true
+	case "native-cancel":
+		allowed["grantId"] = true
+	case "native-associate", "native-status", "native-lock", "native-unlock":
+	default:
+		return r, errInvalid
+	}
+	for field := range fields {
+		if !allowed[field] {
+			return r, errInvalid
+		}
+	}
+	if raw, ok := fields["context"]; ok {
+		if requireObject(raw, "tabId", "frameId", "registeredNonce", "navigationEpoch", "topOrigin", "frameOrigin", "privateContext") != nil || requireNullable(raw, "documentId") != nil {
+			return r, errInvalid
+		}
+	}
+	if raw, ok := fields["operation"]; ok {
+		if requireObject(raw, "operationId", "planDigest") != nil {
+			return r, errInvalid
+		}
+	}
+	if raw, ok := fields["plan"]; ok {
+		if requireObject(raw, "groupHandle", "revision", "operationId", "planDigest", "document", "operation", "assignments", "overwrite", "submit") != nil {
+			return r, errInvalid
+		}
+		var p map[string]json.RawMessage
+		_ = json.Unmarshal(raw, &p)
+		if requireObject(p["document"], "registeredNonce", "navigationEpoch", "topOrigin", "frameOrigin", "privateContext") != nil || requireNullable(p["document"], "documentId") != nil {
+			return r, errInvalid
+		}
+		var assignments []json.RawMessage
+		if json.Unmarshal(p["assignments"], &assignments) != nil {
+			return r, errInvalid
+		}
+		for _, a := range assignments {
+			if requireObject(a, "handle", "role", "source") != nil {
+				return r, errInvalid
+			}
+		}
+	}
+	d = json.NewDecoder(bytes.NewReader(data))
+	d.DisallowUnknownFields()
+	if d.Decode(&r) != nil || validateRequest(r) != nil {
+		return Request{}, errInvalid
+	}
+	return r, nil
+}
+func required(m map[string]json.RawMessage, keys ...string) error {
+	for _, k := range keys {
+		if v, ok := m[k]; !ok || bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
+			return errInvalid
+		}
+	}
+	return nil
+}
+func requireObject(raw json.RawMessage, keys ...string) error {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(raw, &m) != nil || m == nil {
+		return errInvalid
+	}
+	return required(m, keys...)
+}
+func requireNullable(raw json.RawMessage, key string) error {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(raw, &m) != nil {
+		return errInvalid
+	}
+	if _, ok := m[key]; !ok {
+		return errInvalid
+	}
+	return nil
+}
+func checkJSON(d *json.Decoder, depth int) error {
+	if depth > 16 {
+		return errInvalid
+	}
+	t, err := d.Token()
+	if err != nil {
+		return err
+	}
+	delim, ok := t.(json.Delim)
+	if !ok {
+		return nil
+	}
+	switch delim {
+	case '{':
+		seen := map[string]bool{}
+		for d.More() {
+			key, err := d.Token()
+			if err != nil {
+				return err
+			}
+			k, ok := key.(string)
+			if !ok || seen[k] {
+				return errInvalid
+			}
+			seen[k] = true
+			if err := checkJSON(d, depth+1); err != nil {
+				return err
+			}
+		}
+	case '[':
+		for d.More() {
+			if err := checkJSON(d, depth+1); err != nil {
+				return err
+			}
+		}
+	default:
+		return errInvalid
+	}
+	_, err = d.Token()
+	return err
+}
