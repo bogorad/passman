@@ -27,6 +27,12 @@ type RBWBackend struct {
 	mu        sync.Mutex
 	active    context.Context
 	cancel    context.CancelFunc
+
+	// Origin-count index for native-count; see count.go.
+	rebuild         sync.Mutex
+	imu             sync.Mutex
+	index           *originIndex
+	indexGeneration uint64
 }
 
 var rbwID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -67,6 +73,10 @@ func (r *RBWBackend) Revoke() {
 	}
 	r.active, r.cancel = context.WithCancel(context.Background())
 	r.mu.Unlock()
+	r.imu.Lock()
+	r.index = nil
+	r.indexGeneration++
+	r.imu.Unlock()
 }
 
 // Ready reports whether rbw is unlocked: `rbw unlocked` exits zero.

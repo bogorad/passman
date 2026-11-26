@@ -105,22 +105,31 @@ type Response struct {
 	Flow      *FlowReply        `json:"flow,omitempty"`
 	// Items is sent only for native-matches (as [] when empty).
 	Items []MatchItem `json:"-"`
+	// Count is sent only for native-count (also when 0).
+	Count int `json:"-"`
 }
 
-// MarshalJSON adds "items" only for native-matches, even when it is empty.
+// MarshalJSON adds "items" only for native-matches, even when it is empty,
+// and "count" only for native-count, even when it is 0.
 func (r Response) MarshalJSON() ([]byte, error) {
 	type plain Response
-	if r.Type != "native-matches" {
-		return json.Marshal(plain(r))
+	switch r.Type {
+	case "native-matches":
+		items := r.Items
+		if items == nil {
+			items = []MatchItem{}
+		}
+		return json.Marshal(struct {
+			plain
+			Items []MatchItem `json:"items"`
+		}{plain(r), items})
+	case "native-count":
+		return json.Marshal(struct {
+			plain
+			Count int `json:"count"`
+		}{plain(r), r.Count})
 	}
-	items := r.Items
-	if items == nil {
-		items = []MatchItem{}
-	}
-	return json.Marshal(struct {
-		plain
-		Items []MatchItem `json:"items"`
-	}{plain(r), items})
+	return json.Marshal(plain(r))
 }
 
 var errInvalid = errors.New("invalid-request")
@@ -185,7 +194,7 @@ func validateRequest(r Request, fixtureIDs bool) error {
 		if r.Context != nil || r.Operation != nil || r.Plan != nil || r.GrantID != "" {
 			return errInvalid
 		}
-	case "native-match":
+	case "native-match", "native-count":
 		if r.Context == nil || !validDocument(r.Context.DocumentIdentity) || r.Context.TabID < 0 || r.Context.FrameID < 0 || r.Operation != nil || r.Plan != nil || r.GrantID != "" {
 			return errInvalid
 		}
@@ -356,7 +365,7 @@ func decodeRequest(data []byte, fixtureIDs bool) (Request, error) {
 	}
 	allowed := map[string]bool{"version": true, "type": true, "requestId": true}
 	switch kind {
-	case "native-match":
+	case "native-match", "native-count":
 		allowed["context"] = true
 	case "native-approve":
 		allowed["context"] = true
