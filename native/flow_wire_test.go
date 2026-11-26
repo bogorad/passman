@@ -458,7 +458,7 @@ func TestFlowWireStrictDecoderRejectsExtrasMissingFieldsAndRoleSwap(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = DecodeRequest(data); err != nil {
+	if _, err = decodeRequest(data, true); err != nil {
 		t.Fatal("valid flow envelope rejected")
 	}
 	for _, mutate := range []func(map[string]any){
@@ -480,12 +480,12 @@ func TestFlowWireStrictDecoderRejectsExtrasMissingFieldsAndRoleSwap(t *testing.T
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err = DecodeRequest(changed); err == nil {
+		if _, err = decodeRequest(changed, true); err == nil {
 			t.Fatal("invalid flow envelope accepted")
 		}
 	}
 	duplicate := []byte(`{"version":"passsman/1","type":"native-flow","requestId":"one","flow":{"action":"capture","action":"generate"}}`)
-	if _, err = DecodeRequest(duplicate); err == nil {
+	if _, err = decodeRequest(duplicate, true); err == nil {
 		t.Fatal("duplicate flow action accepted")
 	}
 }

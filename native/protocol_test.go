@@ -24,7 +24,7 @@ func TestStrictNativeMessages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := DecodeRequest(valid); err != nil {
+	if _, err := decodeRequest(valid, true); err != nil {
 		t.Fatalf("valid request rejected: %v", err)
 	}
 	bad := [][]byte{
@@ -42,7 +42,7 @@ func TestStrictNativeMessages(t *testing.T) {
 		bytes.Repeat([]byte("界"), 22_000),
 	}
 	for index, data := range bad {
-		if _, err := DecodeRequest(data); err == nil {
+		if _, err := decodeRequest(data, true); err == nil {
 			t.Errorf("invalid case %d accepted", index)
 		}
 	}
@@ -78,7 +78,7 @@ func TestFramingLimitsAndShortWrites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := DecodeRequest(data); err != nil {
+	if _, err := decodeRequest(data, true); err != nil {
 		t.Fatal(err)
 	}
 	for _, size := range []uint32{0, MaxMessageBytes + 1, ^uint32(0)} {
@@ -241,7 +241,7 @@ func TestOTPPlanHasOneWholeCodeOrOnlySegments(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = DecodeRequest(data)
+			_, err = decodeRequest(data, true)
 			if (err == nil) != tc.valid {
 				t.Fatalf("valid=%t, error=%v", tc.valid, err)
 			}
@@ -259,7 +259,7 @@ func TestRelayCarriesFramesAndStops(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := DecodeRequest(data); err != nil {
+	if _, err := decodeRequest(data, true); err != nil {
 		t.Fatal(err)
 	}
 	cancel()

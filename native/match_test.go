@@ -101,7 +101,7 @@ func TestNativeMatchAndItemIDStrictFields(t *testing.T) {
 	c := target()
 	ctx, _ := json.Marshal(c)
 	ok := fmt.Sprintf(`{"version":"passsman/1","type":"native-match","requestId":"r","context":%s}`, ctx)
-	if _, err := DecodeRequest([]byte(ok)); err != nil {
+	if _, err := decodeRequest([]byte(ok), true); err != nil {
 		t.Fatal("valid match rejected")
 	}
 	p, _ := json.Marshal(plan(c))
@@ -118,12 +118,12 @@ func TestNativeMatchAndItemIDStrictFields(t *testing.T) {
 		`{"version":"passsman/1","type":"native-cancel","requestId":"r","grantId":"g","itemId":"fixture-account"}`,
 	}
 	for i, text := range bad {
-		if _, err := DecodeRequest([]byte(text)); err == nil {
+		if _, err := decodeRequest([]byte(text), true); err == nil {
 			t.Fatal("accepted invalid request", i)
 		}
 	}
 	good := fmt.Sprintf(`{"version":"passsman/1","type":"native-approve","requestId":"r","itemId":"018f2e42-aaaa-7bbb-8ccc-0123456789ab","context":%s,"plan":%s}`, ctx, p)
-	if q, err := DecodeRequest([]byte(good)); err != nil || q.ItemID != "018f2e42-aaaa-7bbb-8ccc-0123456789ab" {
+	if q, err := decodeRequest([]byte(good), true); err != nil || q.ItemID != "018f2e42-aaaa-7bbb-8ccc-0123456789ab" {
 		t.Fatal("valid approve rejected")
 	}
 	// Handle also validates, for callers that skip DecodeRequest.

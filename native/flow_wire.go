@@ -192,14 +192,14 @@ func decodeFlowEnvelope(data []byte, fields map[string]json.RawMessage) (Request
 	if action == "prepare" {
 		// Reuse the complete strict plan/context decoder through a value-free legacy
 		// approval envelope, then apply the additional explicit flow constraints.
-		probe, _ := json.Marshal(map[string]any{"version": Version, "type": "native-approve", "requestId": "flow-schema", "itemId": "fixture-account", "context": flow["context"], "plan": flow["plan"]})
+		probe, _ := json.Marshal(map[string]any{"version": Version, "type": "native-approve", "requestId": "flow-schema", "itemId": "018f2e42-ffff-7bbb-8ccc-0123456789ab", "context": flow["context"], "plan": flow["plan"]})
 		if _, err := DecodeRequest(probe); err != nil {
 			return result, errInvalid
 		}
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&result) != nil || validateRequest(result) != nil {
+	if decoder.Decode(&result) != nil || validateRequest(result, false) != nil {
 		return Request{}, errInvalid
 	}
 	return result, nil

@@ -19,7 +19,15 @@ const (
 	inhibitWho      = "Passman"
 	inhibitWhy      = "Expire vault PIN authorization before sleep"
 	signalQueueSize = 16
+	dbusDaemon      = "org.freedesktop.DBus"
 )
+
+// isLogindOwnerChange reports a NameOwnerChanged signal for logind. Any owner
+// change means logind restarted or vanished: signals and the lock are lost.
+func isLogindOwnerChange(s *dbus.Signal) bool {
+	return s.Sender == dbusDaemon && s.Name == dbusDaemon+".NameOwnerChanged" &&
+		len(s.Body) >= 1 && s.Body[0] == logindService
+}
 
 // WatchSleep blocks until ctx is done or the bus fails. It calls onSleep
 // synchronously on PrepareForSleep(true) while a logind delay lock is held,
@@ -124,6 +132,16 @@ func dialLogind() (*dbusLogind, error) {
 		_ = conn.Close()
 		return nil, fmt.Errorf("add match: %w", err)
 	}
+	if err := conn.AddMatchSignal(
+		dbus.WithMatchSender(dbusDaemon),
+		dbus.WithMatchInterface(dbusDaemon),
+		dbus.WithMatchMember("NameOwnerChanged"),
+		dbus.WithMatchOption("arg0", logindService),
+	); err != nil {
+		conn.RemoveSignal(d.raw)
+		_ = conn.Close()
+		return nil, fmt.Errorf("add owner match: %w", err)
+	}
 	d.wg.Add(1)
 	go d.pump()
 	return d, nil
@@ -141,6 +159,9 @@ func (d *dbusLogind) pump() {
 		case s, ok := <-d.raw:
 			if !ok {
 				return
+			}
+			if isLogindOwnerChange(s) {
+				return // closes out: the watcher treats it as bus failure
 			}
 			if s.Sender != d.owner || s.Path != logindPath ||
 				s.Name != logindManager+"."+logindSignal || len(s.Body) != 1 {

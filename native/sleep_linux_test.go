@@ -8,7 +8,38 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/godbus/dbus/v5"
 )
+
+func TestPumpClosesOnLogindOwnerChange(t *testing.T) {
+	d := &dbusLogind{raw: make(chan *dbus.Signal, 1), out: make(chan bool, 1), done: make(chan struct{})}
+	d.wg.Add(1)
+	go d.pump()
+	d.raw <- &dbus.Signal{Sender: "org.freedesktop.DBus", Name: "org.freedesktop.DBus.NameOwnerChanged",
+		Body: []any{"org.freedesktop.login1", ":1.5", ":1.9"}}
+	select {
+	case _, ok := <-d.out:
+		if ok {
+			t.Fatal("unexpected value")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("pump did not close out")
+	}
+}
+
+func TestOwnerChangeFilter(t *testing.T) {
+	s := &dbus.Signal{Sender: "org.freedesktop.DBus", Name: "org.freedesktop.DBus.NameOwnerChanged",
+		Body: []any{"org.example", "", ":1.9"}}
+	if isLogindOwnerChange(s) {
+		t.Fatal("other name must not count")
+	}
+	s.Sender = ":1.77"
+	s.Body = []any{"org.freedesktop.login1"}
+	if isLogindOwnerChange(s) {
+		t.Fatal("wrong sender must not count")
+	}
+}
 
 type fakeSleepBus struct {
 	mu         sync.Mutex

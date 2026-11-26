@@ -152,6 +152,11 @@ func (d *DuxServer) Serve(ctx context.Context, l *net.UnixListener) error {
 	defer func() {
 		close(stop)
 		<-watcherDone
+		d.mu.Lock()
+		if d.cur != nil {
+			_ = d.cur.c.Close()
+		}
+		d.mu.Unlock()
 		wg.Wait()
 	}()
 	for {

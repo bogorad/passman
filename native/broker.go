@@ -61,6 +61,8 @@ type Config struct {
 	// Historical unit fixtures can explicitly retain standalone unlock. Live
 	// hosts and browser E2E fixtures use first-request approval instead.
 	FixtureStandaloneUnlock bool
+	// FixtureItemIDs accepts the synthetic fixture item IDs. Fixture hosts only.
+	FixtureItemIDs bool
 	// Nil disables generation/capture/save wire operations. A configured flow
 	// service requires protected storage and explicit host approval adapters.
 	Flows *FlowConfig
@@ -161,7 +163,7 @@ func (s *Session) Handle(ctx context.Context, r Request) Response {
 	reject := func(code string) Response {
 		return Response{Version: Version, RequestID: r.RequestID, Type: "native-error", Code: code}
 	}
-	if validateRequest(r) != nil {
+	if validateRequest(r, s.broker.config.FixtureItemIDs) != nil {
 		return reject("invalid-request")
 	}
 	b := s.broker

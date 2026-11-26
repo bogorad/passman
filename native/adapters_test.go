@@ -175,7 +175,7 @@ func TestRealAdaptersDoNotExtractOnHostDeny(t *testing.T) {
 	uiCommand := command
 	uiCommand.Environment = append(append([]string{}, command.Environment...), "PASSSMAN_COMMAND_DENY=1")
 	ui := &HostUI{Command: uiCommand}
-	b, err := New(Config{AllowedExtensions: map[string]bool{extension: true}, Attempts: &MemoryAttempts{}, FixtureStandaloneUnlock: true}, backend, &testPIN{version: "v1", allow: true}, ui)
+	b, err := New(Config{AllowedExtensions: map[string]bool{extension: true}, Attempts: &MemoryAttempts{}, FixtureStandaloneUnlock: true, FixtureItemIDs: true}, backend, &testPIN{version: "v1", allow: true}, ui)
 	if err != nil {
 		t.Fatal(err)
 	}

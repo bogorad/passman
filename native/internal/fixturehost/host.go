@@ -306,7 +306,7 @@ func Run(mode Mode, args []string, getenv func(string) string, conn io.ReadWrite
 			host.confirmDelay = time.Duration(ms) * time.Millisecond
 		}
 	}
-	config := broker.Config{AllowedExtensions: map[string]bool{ext: true}, Attempts: &broker.MemoryAttempts{}, FirstRequestUI: host}
+	config := broker.Config{AllowedExtensions: map[string]bool{ext: true}, Attempts: &broker.MemoryAttempts{}, FirstRequestUI: host, FixtureItemIDs: true}
 	if parent != "" {
 		if !filepath.IsAbs(parent) {
 			return 2

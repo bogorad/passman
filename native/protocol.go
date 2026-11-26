@@ -83,7 +83,9 @@ const MaxMatchItems = 64
 
 var fixtureItemID = regexp.MustCompile(`^fixture-account(-2)?$`)
 
-func validItemID(s string) bool { return rbwID.MatchString(s) || fixtureItemID.MatchString(s) }
+func validItemID(s string, fixture bool) bool {
+	return rbwID.MatchString(s) || (fixture && fixtureItemID.MatchString(s))
+}
 
 type LockState struct {
 	Version   string `json:"version"`
@@ -162,7 +164,7 @@ func sameContext(a, b BrowserContext) bool {
 	return a.TabID == b.TabID && a.FrameID == b.FrameID && sameDocument(a.DocumentIdentity, b.DocumentIdentity)
 }
 
-func validateRequest(r Request) error {
+func validateRequest(r Request, fixtureIDs bool) error {
 	if r.Version != Version || !validText(r.RequestID, 512) {
 		return errInvalid
 	}
@@ -192,7 +194,7 @@ func validateRequest(r Request) error {
 			return errInvalid
 		}
 		if r.Type == "native-approve" {
-			if !validItemID(r.ItemID) || r.Operation != nil || r.GrantID != "" || r.Plan == nil || !validText(r.Plan.OperationID, 512) || !validText(r.Plan.PlanDigest, 128) || !sameDocument(r.Plan.Document, r.Context.DocumentIdentity) || validatePlan(*r.Plan) != nil {
+			if !validItemID(r.ItemID, fixtureIDs) || r.Operation != nil || r.GrantID != "" || r.Plan == nil || !validText(r.Plan.OperationID, 512) || !validText(r.Plan.PlanDigest, 128) || !sameDocument(r.Plan.Document, r.Context.DocumentIdentity) || validatePlan(*r.Plan) != nil {
 				return errInvalid
 			}
 		} else if r.Plan != nil || r.Operation == nil || !validText(r.GrantID, 512) || !validText(r.Operation.OperationID, 512) || !validText(r.Operation.PlanDigest, 128) {
@@ -326,7 +328,10 @@ func writeAll(w io.Writer, data []byte) error {
 
 // Reject duplicate keys and null/missing required fields before typed decoding.
 // Encoding/json otherwise accepts duplicate keys and silently leaves zero values.
-func DecodeRequest(data []byte) (Request, error) {
+func DecodeRequest(data []byte) (Request, error) { return decodeRequest(data, false) }
+
+// decodeRequest accepts the synthetic fixture item IDs only when fixtureIDs is set.
+func decodeRequest(data []byte, fixtureIDs bool) (Request, error) {
 	var r Request
 	if len(data) == 0 || len(data) > MaxMessageBytes || !utf8.Valid(data) {
 		return r, errInvalid
@@ -403,7 +408,7 @@ func DecodeRequest(data []byte) (Request, error) {
 	}
 	d = json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
-	if d.Decode(&r) != nil || validateRequest(r) != nil {
+	if d.Decode(&r) != nil || validateRequest(r, fixtureIDs) != nil {
 		return Request{}, errInvalid
 	}
 	return r, nil

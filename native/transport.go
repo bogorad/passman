@@ -39,7 +39,7 @@ func Serve(ctx context.Context, conn io.ReadWriteCloser, s *Session) error {
 			}
 			return err
 		}
-		r, err := DecodeRequest(data)
+		r, err := decodeRequest(data, s.broker.config.FixtureItemIDs)
 		clear(data)
 		if err != nil || seen[r.RequestID] || len(seen) >= 4096 {
 			cancel()

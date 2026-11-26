@@ -96,7 +96,7 @@ func setup(t *testing.T) *rig {
 	p := &testPIN{version: "v1", allow: true}
 	backend := &testBackend{FixtureBackend: &FixtureBackend{Origin: fixtureOrigin}}
 	a := &testApprover{allow: true}
-	b, err := New(Config{AllowedExtensions: map[string]bool{extension: true}, Now: c.now, GrantLifetime: 10 * time.Second, Attempts: &MemoryAttempts{}, FixtureStandaloneUnlock: true}, backend, p, a)
+	b, err := New(Config{AllowedExtensions: map[string]bool{extension: true}, Now: c.now, GrantLifetime: 10 * time.Second, Attempts: &MemoryAttempts{}, FixtureStandaloneUnlock: true, FixtureItemIDs: true}, backend, p, a)
 	if err != nil {
 		t.Fatal(err)
 	}

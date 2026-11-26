@@ -49,7 +49,7 @@ func TestSocketBrokerRetainsPINAcrossConnectionsAndRevokesOnDesktopLock(t *testi
 	}
 	state := desktopState{runtime: runtime}
 	host := &fixtureAccount{origin: testOrigin, locked: true, revision: 1, username: "synthetic-user", password: "synthetic-password-no-account", approve: true, desktopLocked: state.locked}
-	b, err := broker.New(broker.Config{AllowedExtensions: map[string]bool{testExtension: true}, Attempts: &broker.MemoryAttempts{}, FirstRequestUI: host}, host, interactivePIN{}, host)
+	b, err := broker.New(broker.Config{AllowedExtensions: map[string]bool{testExtension: true}, Attempts: &broker.MemoryAttempts{}, FirstRequestUI: host, FixtureItemIDs: true}, host, interactivePIN{}, host)
 	if err != nil {
 		t.Fatal(err)
 	}
