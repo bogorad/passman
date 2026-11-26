@@ -33,10 +33,11 @@ This small maintenance pass does not migrate or rewrite the parent catalog.
 - [Firefox future plan](FUTURE-PLAN-firefox-research.md): deferred Research work.
 
 Binding decision dependencies:
-[PROJECT-012](../../../docs/adr/project/012-production-cutover-readiness.md),
-[PROVISIONER-006](../../../docs/adr/provisioner/006-vaultwarden-per-person-vault-identity.md),
-[HP-ELITE-007](../../../docs/adr/hp-elite/007-screen-unlock-pin-and-session-lock.md),
-[SERVER-026](../../../docs/adr/server/026-host-side-password-generation.md).
+[PROJECT-012](docs/adr/project/012-production-cutover-readiness.md),
+[PROVISIONER-006](docs/adr/provisioner/006-vaultwarden-per-person-vault-identity.md),
+[HP-ELITE-007](docs/adr/hp-elite/007-screen-unlock-pin-and-session-lock.md),
+[SERVER-026](docs/adr/server/026-host-side-password-generation.md),
+[HP-ELITE-005](docs/adr/hp-elite/005-yubikey-runtime-and-passkey-policy.md).
 These records retain their deployed/provisioning authority. The operator's
 2026-09-05 scoped Passsman ruling separates the vault PIN from the desktop PIN;
 it is recorded in the local design and open decisions, without ADR edits.
