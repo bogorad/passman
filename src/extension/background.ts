@@ -1,6 +1,7 @@
 import { ChromeFrameRegistry, sameContext } from '../chrome/index.js';
 import { parseBrowserContext, parseFieldObservation, type BrowserContext, type FillGrant, type FillOutcome, type FillPlan } from '../contracts/index.js';
 import { ManualSelectionSession, MappingRepository, parseRuleDefinition } from '../rules/index.js';
+import { FocusTracker, answerActiveOrigin } from './active-origin.js';
 import { NativeClient, token } from './native.js';
 import {
   EXTENSION_VERSION, UNAVAILABLE, assertFillable, assertListed, parseContentActivate, parseContentMatches, parseOutcome, parseManualConfirm, parseManualPreview, parsePopupActivate, parsePopupMatches, planReply, record, text,
@@ -22,12 +23,24 @@ const mappings = new MappingRepository({
   write: async (items) => mappingStorage.set({ 'passsman-mappings': items }),
 });
 
+// Site hint for the host explorer. Only a window ID and a time are kept.
+const focus = new FocusTracker({
+  incognitoContext: chrome.extension.inIncognitoContext,
+  getWindow: (windowId) => chrome.windows.get(windowId, { windowTypes: ['normal'] }),
+  activeTabs: (windowId) => chrome.tabs.query({ active: true, windowId }),
+});
+if (!chrome.extension.inIncognitoContext) {
+  chrome.windows.onFocusChanged.addListener((windowId) => { void focus.focusChanged(windowId); });
+  chrome.windows.onRemoved.addListener((windowId) => focus.windowClosed(windowId));
+  void chrome.windows.getLastFocused({ windowTypes: ['normal'] }).then((win) => (win.id === undefined ? undefined : focus.seed(win.id))).catch(() => {});
+}
+
 const native = new NativeClient(() => {
   associated = false; status = UNAVAILABLE;
   active.clear();
   manual.clear(); selections.clear();
   void broadcastStatus();
-});
+}, (query) => answerActiveOrigin(query, focus));
 const registry = new ChromeFrameRegistry(chrome, (context, reason) => {
   contexts.delete(key(context));
   const operation = active.get(key(context));

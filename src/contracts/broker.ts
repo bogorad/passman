@@ -1,4 +1,5 @@
 import { CONTRACT_VERSION, parseBrowserContext, parseFillGrant, parseFillPlan, type BrowserContext, type FillGrant, type FillPlan, type LockStateMessage, type OperationIdentity } from './index.js';
+import { canonicalWebOrigin } from '../chrome/frames.js';
 
 /** One saved login offered for the current site. `name` is the host display
  * string only. It is never a password and the browser never persists it. */
@@ -134,4 +135,48 @@ export function approveRequest(requestId: string, context: BrowserContext, plan:
 }
 export function matchesResponse(requestId: string, items: readonly MatchItem[]): BrokerResponse {
   return parseBrokerResponse({ version: CONTRACT_VERSION, type: 'native-matches', requestId, items });
+}
+
+/** Broker-initiated site hint. The broker asks; the extension answers on the
+ * same native port. The answer is only a filter hint and grants nothing. */
+export interface ActiveOriginQuery {
+  readonly version: typeof CONTRACT_VERSION;
+  readonly type: 'native-active-origin-query';
+  readonly requestId: string;
+}
+export interface ActiveOriginAnswer {
+  readonly version: typeof CONTRACT_VERSION;
+  readonly type: 'native-active-origin';
+  readonly requestId: string;
+  readonly origin: string | null;
+  readonly focusedAt: number | null;
+}
+const HINT_REQUEST_ID = /^h-[A-Za-z0-9-]{1,64}$/;
+
+/** Returns null for anything that is not an exact, well-formed query.
+ * It never throws: a bad query is ignored, not fatal. */
+export function parseActiveOriginQuery(value: unknown): ActiveOriginQuery | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+  const keys = Object.keys(value);
+  if (keys.length !== 3 || !['version', 'type', 'requestId'].every((key) => keys.includes(key))) return null;
+  const v = value as Record<string, unknown>;
+  if (v.version !== CONTRACT_VERSION || v.type !== 'native-active-origin-query') return null;
+  if (typeof v.requestId !== 'string' || !HINT_REQUEST_ID.test(v.requestId)) return null;
+  return { version: CONTRACT_VERSION, type: 'native-active-origin-query', requestId: v.requestId };
+}
+
+export function parseActiveOriginAnswer(value: unknown): ActiveOriginAnswer {
+  const v = record(value, ['version', 'type', 'requestId', 'origin', 'focusedAt']);
+  if (Object.keys(v).length !== 5 || v.version !== CONTRACT_VERSION || v.type !== 'native-active-origin') throw new TypeError('invalid active origin answer');
+  if (typeof v.requestId !== 'string' || !HINT_REQUEST_ID.test(v.requestId)) throw new TypeError('invalid active origin request id');
+  if (v.origin === null && v.focusedAt === null) return { version: CONTRACT_VERSION, type: 'native-active-origin', requestId: v.requestId, origin: null, focusedAt: null };
+  if (typeof v.origin !== 'string' || canonicalWebOrigin(v.origin) !== v.origin) throw new TypeError('invalid active origin');
+  if (typeof v.focusedAt !== 'number' || !Number.isSafeInteger(v.focusedAt) || v.focusedAt < 0) throw new TypeError('invalid active origin time');
+  return { version: CONTRACT_VERSION, type: 'native-active-origin', requestId: v.requestId, origin: v.origin, focusedAt: v.focusedAt };
+}
+
+/** Answer with an origin and its focus time, or with null for both. Any
+ * doubt must call this with null. */
+export function activeOriginAnswer(requestId: string, hint: { readonly origin: string; readonly focusedAt: number } | null): ActiveOriginAnswer {
+  return parseActiveOriginAnswer({ version: CONTRACT_VERSION, type: 'native-active-origin', requestId, origin: hint?.origin ?? null, focusedAt: hint?.focusedAt ?? null });
 }

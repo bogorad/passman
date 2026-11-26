@@ -1,5 +1,5 @@
 import { CONTRACT_VERSION } from '../contracts/index.js';
-import { parseBrokerRequest, parseBrokerResponse, type BrokerRequest, type BrokerResponse } from '../contracts/broker.js';
+import { parseActiveOriginQuery, parseBrokerRequest, parseBrokerResponse, type ActiveOriginAnswer, type ActiveOriginQuery, type BrokerRequest, type BrokerResponse } from '../contracts/broker.js';
 import { parseFlowRequest, parseFlowResponse, type FlowCommand, type FlowResponse } from '../contracts/flow-wire.js';
 
 export const NATIVE_HOST = 'com.kx71.passsman';
@@ -16,7 +16,7 @@ export class NativeClient {
   private port: chrome.runtime.Port | null = null;
   private readonly pending = new Map<string, { accept: (response: unknown) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
 
-  constructor(private readonly onDisconnect: () => void) {}
+  constructor(private readonly onDisconnect: () => void, private readonly onActiveOriginQuery?: (query: ActiveOriginQuery) => Promise<ActiveOriginAnswer>) {}
 
   request(body: RequestBody): Promise<BrokerResponse> {
     const request = parseBrokerRequest({ version: CONTRACT_VERSION, requestId: token(), ...body });
@@ -55,6 +55,15 @@ export class NativeClient {
     this.onDisconnect();
   }
 
+  /** A bad query is ignored. The answer goes only to the port that asked. */
+  private answerQuery(port: chrome.runtime.Port, message: unknown): void {
+    const query = parseActiveOriginQuery(message);
+    if (!query || !this.onActiveOriginQuery) return;
+    void this.onActiveOriginQuery(query).then((answer) => {
+      if (this.port === port) port.postMessage(answer);
+    }).catch(() => { /* No answer. The broker times out. */ });
+  }
+
   private connect(): chrome.runtime.Port {
     if (this.port) return this.port;
     const port = chrome.runtime.connectNative(NATIVE_HOST);
@@ -66,9 +75,15 @@ export class NativeClient {
     });
     port.onMessage.addListener((message: unknown) => {
       if (this.port !== port) return;
-      if (!message || typeof message !== 'object' || !('requestId' in message) || typeof message.requestId !== 'string') { this.disconnect(); return; }
+      // A broker query is not a response. It never touches a pending request.
+      if (message && typeof message === 'object' && 'type' in message && message.type === 'native-active-origin-query') {
+        this.answerQuery(port, message);
+        return;
+      }
+      if (!message || typeof message !== 'object' || !('requestId' in message) || typeof message.requestId !== 'string') return;
+      // Any other frame that answers no pending request is unsolicited. Drop it.
       const pending = this.pending.get(message.requestId);
-      if (!pending) { this.disconnect(); return; }
+      if (!pending) return;
       try { pending.accept(message); } catch { this.disconnect(); return; }
       clearTimeout(pending.timer);
       this.pending.delete(message.requestId);
