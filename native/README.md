@@ -70,6 +70,7 @@ Request types from the extension:
 | --- | --- |
 | `native-associate` | Start a session. The reply is `native-status`. |
 | `native-status` | The reply is `native-status` with `lock.locked`. The value is true when `rbw unlocked` fails. |
+| `native-count` | Needs `context`. The reply is `native-count` with `count`, an integer from 0 to 10000. It uses the same match rule as `native-match`. It needs no PIN and no Dux. The broker answers from an origin-to-count index that it builds again only when the `rbw` cache changes. |
 | `native-match` | Needs `context`. The reply is `native-matches` with `items`: a list of `{"id", "name"}`. It needs no PIN and no Dux. |
 | `native-approve` | Needs `context`, `plan`, and `itemId`. The reply is `native-approved` with `grantId` and `grant`. |
 | `native-release` | Needs `context`, `operation`, and `grantId`. The reply is `native-released` with `values`. |

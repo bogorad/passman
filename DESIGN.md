@@ -26,7 +26,19 @@ password. An item saved for another subdomain, scheme, or port does not match.
 
 The broker sends matching names only while `rbw` is unlocked.
 Otherwise, the list shows “Vault locked — click the Passman icon in the Dux
-bar”. Passive detection does no account lookup.
+bar”.
+
+Passive lookup gets a count only. For each tab, the worker sends
+`native-count` with the registered top-frame context when the tab becomes
+active, when the top frame registers or changes, and when the vault status
+changes. The broker returns a number and no names or IDs. The toolbar badge
+shows the number (`99+` above 99), nothing for 0, and `!` when the vault is
+locked. The in-field button shows only when its frame has a count above 0, or
+when the vault is locked. Names come only after a click (`native-match`).
+The broker keeps an origin-to-count index from `rbw list --raw` in memory and
+builds it again only when the `rbw` cache changes. The broker sees each top
+origin that the user visits. It does not log or store it. The count also shows
+in private windows.
 
 Selection sends an item ID, validated context, and a plan without values to the
 Go broker. It checks the request and asks Dux Shell for a popup from its Passman
@@ -228,6 +240,7 @@ lists the message types and error codes.
 | --- | --- | --- |
 | Associate (`native-associate`) | Version and request ID. | `native-status` with `rbw` lock state. |
 | Status (`native-status`) | Version and request ID. | `locked` only. Chrome never learns the PIN state. |
+| Count (`native-count`) | Validated current browser context. | `native-count`: the number of matching items for the recipient origin, or an error such as `vault-locked`. |
 | Match (`native-match`) | Validated current browser context. | `native-matches`: a list of `{id, name}` for the recipient origin, or an error such as `vault-locked`. |
 | Approve (`native-approve`) | Context, selected `itemId`, operation, and plan without values. | `native-approved` with an origin-bound one-use grant, or an error such as `item-not-found`, `dux-unavailable`, or `denied`. |
 | Release (`native-release`) | Exact context, operation ID, plan digest, and grant ID. | Approved handle/value pairs once, or a fixed error code. |

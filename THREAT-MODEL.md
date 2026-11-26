@@ -15,6 +15,13 @@ current site only while `rbw` is unlocked. A name shows whatever the user put
 in it, for example a username. The list never shows a password.
 Keep this metadata in memory for the current site.
 
+Before any click, the extension asks the broker for a count of matching
+items for each tab's top origin. So the broker sees every top origin that the
+user visits, also in private windows. It does not log or store them. The
+in-field button shows only when its frame has a count above 0, or when the
+vault is locked. So a page can learn that the user has a saved login for its
+own origin. Bitwarden shows the same information.
+
 The broker can ask the extension for the origin of the active tab, as a
 filter hint for the Dux explorer. The extension sends an origin and a focus
 time only. It stores no origin, and it answers `null` for private windows.
