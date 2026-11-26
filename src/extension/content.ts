@@ -2,7 +2,7 @@ import { DocumentLifecycle, newDocumentNonce, sameContext, chromeShadowRoot } fr
 import { collectDocument, assignFields, selectGroup } from '../detector/index.js';
 import { createFiller, type PreparedFill } from '../fill/index.js';
 import { parseBrowserContext, parseFillGrant, parseFillPlan, type BrowserContext, type FillGrant, type FillOperation, type GroupAssessment } from '../contracts/index.js';
-import { EXTENSION_VERSION, UNAVAILABLE, parseContextResponse, parseMatchesReply, parseStatus, record, text, type Status } from './protocol.js';
+import { EXTENSION_VERSION, UNAVAILABLE, parseContextResponse, parseCountReply, parseMatchesReply, parseStatus, record, text, type Status } from './protocol.js';
 import { InlineControl } from './inline.js';
 import { ManualSelectionSession, parseRuleDefinition, applyRuleToAssessment, resolveRule, type RuleDefinition } from '../rules/index.js';
 
@@ -84,7 +84,27 @@ function selection() {
 function render(): void {
   const selected = selection().group;
   const target = selected?.fields.find((field) => field.editable && field.visibleAtCollection && field.semanticRole)?.handle;
-  control.render(groups.some((group) => group.selectedFlow !== 'non-authentication'), status, target ? lifecycle.resolve(target) : null);
+  const detected = groups.some((group) => group.selectedFlow !== 'non-authentication');
+  if (detected && !countAsked) { countAsked = true; refreshCount(); }
+  if (!detected) resetCount();
+  control.render(detected, status, target ? lifecycle.resolve(target) : null, count);
+}
+/** The count only decides whether the button shows. It is held in memory,
+ * never stored, logged, or put in the page. */
+let count: number | null = null;
+let countAsked = false;
+let countEpoch = 0;
+function resetCount(): void { count = null; countAsked = false; countEpoch++; }
+/** Ask the worker for the count of this frame. This script sends no context. */
+function refreshCount(): void {
+  const epoch = ++countEpoch;
+  if (!status.available) { count = null; return; }
+  void request({ type: 'count' }).then((value) => {
+    if (epoch !== countEpoch) return;
+    const reply = parseCountReply(value);
+    count = 'count' in reply ? reply.count : null;
+    render();
+  }).catch(() => { if (epoch === countEpoch) { count = null; render(); } });
 }
 function cancel(): void {
   activeGrant = null;
@@ -125,10 +145,12 @@ async function register(): Promise<void> {
   })();
   try { await reconnecting; } finally { reconnecting = null; }
 }
-function unavailable(): void { status = UNAVAILABLE; context = null; cancel(); render(); }
+function unavailable(): void { status = UNAVAILABLE; context = null; resetCount(); cancel(); render(); }
 function updateStatus(next: Status): void {
   const becameLocked = !status.locked && next.locked;
+  const changed = status.available !== next.available || status.locked !== next.locked;
   status = next;
+  if (changed) { count = null; if (countAsked) refreshCount(); }
   // Repeated locked state may accompany a pending, value-free first request.
   if (!next.available || becameLocked) cancel();
 }
@@ -171,7 +193,7 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, respond) => {
       render(); return { ok: true };
     }
     if (v.type === 'invalidate') {
-      context = null; cancel(); lifecycle.routeChanged();
+      context = null; resetCount(); cancel(); lifecycle.routeChanged();
       void register(); return { ok: true };
     }
     if (v.type === 'register-again') { await register(); return { ok: context !== null }; }

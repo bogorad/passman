@@ -2,11 +2,12 @@ import { ChromeFrameRegistry, sameContext } from '../chrome/index.js';
 import { parseBrowserContext, parseFieldObservation, type BrowserContext, type FillGrant, type FillOutcome, type FillPlan } from '../contracts/index.js';
 import { ManualSelectionSession, MappingRepository, parseRuleDefinition } from '../rules/index.js';
 import { FocusTracker, answerActiveOrigin } from './active-origin.js';
+import { BADGE_COLOR, BadgeScheduler, badgeText } from './badge.js';
 import { NativeClient, token } from './native.js';
 import { Reconnector, startKeepAlive } from './reconnect.js';
 import {
-  EXTENSION_VERSION, UNAVAILABLE, assertFillable, assertListed, parseContentActivate, parseContentMatches, parseOutcome, parseManualConfirm, parseManualPreview, parsePopupActivate, parsePopupMatches, planReply, record, text,
-  type FrameSummary, type GroupSummary, type MatchesReply, type PopupSnapshot, type Status,
+  EXTENSION_VERSION, UNAVAILABLE, assertFillable, assertListed, parseContentActivate, parseContentCount, parseContentMatches, parseOutcome, parseManualConfirm, parseManualPreview, parsePopupActivate, parsePopupMatches, planReply, record, text,
+  type CountReply, type FrameSummary,type GroupSummary, type MatchesReply, type PopupSnapshot, type Status,
 } from './protocol.js';
 
 let status: Status = UNAVAILABLE;
@@ -51,6 +52,7 @@ const native = new NativeClient(() => {
 }, (query) => answerActiveOrigin(query, focus));
 const registry = new ChromeFrameRegistry(chrome, (context, reason) => {
   contexts.delete(key(context));
+  if (context.frameId === 0) badges.schedule(context.tabId);
   const operation = active.get(key(context));
   if (operation?.grantId) void cancelOperation(operation);
   active.delete(key(context));
@@ -83,9 +85,25 @@ async function send(context: BrowserContext, body: Record<string, unknown>): Pro
 }
 async function broadcastStatus(): Promise<void> {
   await Promise.allSettled([...contexts.values()].map((context) => send(context, { type: 'status', status })));
-  await chrome.action.setBadgeText({ text: status.available ? (status.locked ? 'L' : '') : '!' });
-  await chrome.action.setBadgeBackgroundColor({ color: status.locked ? '#8f3030' : '#205b31' });
+  // Only a real change re-badges. Badge refresh itself asks for status.
+  const next = `${status.available}:${status.locked}`;
+  if (next === badgeStatus) return;
+  badgeStatus = next;
+  for (const context of contexts.values()) if (context.frameId === 0) badges.schedule(context.tabId);
 }
+let badgeStatus = '';
+/** The badge shows a number only for the top frame of each tab. Per-tab text
+ * is set on the browser badge and nowhere else. */
+const badges = new BadgeScheduler(
+  async (tabId) => {
+    const context = registry.get(tabId, 0);
+    return context ? badgeText(await count(context)) : '';
+  },
+  (tabId, text) => chrome.action.setBadgeText({ tabId, text }),
+);
+void chrome.action.setBadgeBackgroundColor({ color: BADGE_COLOR });
+chrome.tabs.onActivated.addListener(({ tabId }) => badges.schedule(tabId));
+chrome.tabs.onRemoved.addListener((tabId) => badges.forget(tabId));
 async function refreshStatus(): Promise<Status> {
   if (statusRequest) return statusRequest;
   statusRequest = (async () => {
@@ -159,6 +177,21 @@ async function matches(context: BrowserContext): Promise<MatchesReply> {
     const response = await native.request({ type: 'native-match', context });
     if (!registry.matches(context)) return { code: 'stale-document' };
     if (response.type === 'native-matches') return { items: response.items };
+    if (response.type === 'native-error' && SAFE_CODE.test(response.code)) return { code: response.code };
+  } catch { /* Fall through to the fixed unavailable code. */ }
+  return { code: 'native-unavailable' };
+}
+/** Ask the host how many saved logins match this exact frame. Only a number
+ * comes back. It is never stored or logged. */
+async function count(context: BrowserContext): Promise<CountReply> {
+  try {
+    const state = await refreshStatus();
+    if (!state.available) return { code: 'native-unavailable' };
+    if (!registry.matches(context)) return { code: 'stale-document' };
+    if (state.locked) return { code: 'vault-locked' };
+    const response = await native.request({ type: 'native-count', context });
+    if (!registry.matches(context)) return { code: 'stale-document' };
+    if (response.type === 'native-count') return { count: response.count };
     if (response.type === 'native-error' && SAFE_CODE.test(response.code)) return { code: response.code };
   } catch { /* Fall through to the fixed unavailable code. */ }
   return { code: 'native-unavailable' };
@@ -314,6 +347,7 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, respond) => {
       if (previous && previous.documentId === sender.documentId && previous.registeredNonce === v.nonce && previous.privateContext === sender.tab?.incognito) return { context: previous, status, rules: (await mappings.inspect(previous.privateContext)).map((item) => item.definition) };
       const context = await registry.registerSender(sender, text(v.nonce, 128));
       contexts.set(key(context), context);
+      if (context.frameId === 0) badges.schedule(context.tabId);
       void refreshStatus();
       return { context, status, rules: (await mappings.inspect(context.privateContext)).map((item) => item.definition) };
     }
@@ -321,6 +355,7 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, respond) => {
     // A content script never supplies a context. The worker uses the one it
     // registered for this sender frame and document.
     if (v.type === 'matches') { parseContentMatches(raw); return matches(context); }
+    if (v.type === 'count') { parseContentCount(raw); return count(context); }
     if (v.type === 'activate') {
       const picked = parseContentActivate(raw);
       return activate(context, picked.groupHandle, picked.itemId);
