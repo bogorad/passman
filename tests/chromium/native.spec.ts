@@ -123,7 +123,7 @@ test.beforeAll(async () => {
       extensionId = new URL(discovery.worker.url()).host;
       expect(extensionId).toMatch(/^[a-p]{32}$/);
       const manifest = await discovery.worker.evaluate(() => chrome.runtime.getManifest());
-      expect(manifest.name).toBe('Passsman development prototype');
+      expect(manifest.name).toBe('Passman');
       expect(manifest.permissions).toContain('nativeMessaging');
       expect(manifest.action?.default_popup).toBe('popup.html');
     } finally { await discovery.close(); }

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Passsman development prototype",
+  "name": "Passman",
   "version": "0.1.0",
-  "description": "Host-approved credential filling for Internet and Developer rooms.",
+  "description": "Fills saved logins after approval in Dux Shell.",
   "minimum_chrome_version": "106",
   "permissions": [
     "nativeMessaging",
@@ -18,7 +18,7 @@
     "service_worker": "background.js"
   },
   "action": {
-    "default_title": "Passsman",
+    "default_title": "Passman",
     "default_popup": "popup.html"
   },
   "content_scripts": [
