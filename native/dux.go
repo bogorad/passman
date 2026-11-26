@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 )
@@ -45,6 +46,12 @@ type duxResult struct {
 type duxConn struct {
 	c   *net.UnixConn
 	wmu sync.Mutex // serializes wire writes
+	// ctx ends when the connection ends. Explorer work runs under it.
+	ctx       context.Context
+	cancel    context.CancelFunc
+	wg        sync.WaitGroup // explorer handlers
+	exploring atomic.Bool    // an explorer-open is running
+	inflight  atomic.Int32   // running password requests
 }
 
 type duxPending struct {
@@ -59,6 +66,7 @@ type DuxServer struct {
 	cur      *duxConn
 	pending  *duxPending
 	pinGiven bool
+	explorer DuxExplorer
 }
 
 func NewDuxServer() *DuxServer { return &DuxServer{} }
@@ -73,8 +81,20 @@ func (d *DuxServer) Connected() bool {
 // connection, which ends the reader and fails any waiting prompt.
 func (c *duxConn) write(v any) error {
 	line, err := json.Marshal(v)
-	if err == nil {
-		line = append(line, '\n')
+	if err != nil {
+		_ = c.c.Close()
+		return err
+	}
+	return c.writeLine(append(line, '\n'))
+}
+
+// writeLine sends one complete line (with its LF). The caller holds c.wmu.
+// A line over duxMaxOut is a broker bug: it is refused and the connection ends.
+func (c *duxConn) writeLine(line []byte) error {
+	var err error
+	if len(line) > duxMaxOut {
+		err = errInvalid
+	} else {
 		_ = c.c.SetWriteDeadline(time.Now().Add(duxWriteTimeout))
 		_, err = c.c.Write(line)
 	}
@@ -173,9 +193,11 @@ func (d *DuxServer) Serve(ctx context.Context, l *net.UnixListener) error {
 			continue
 		}
 		c := &duxConn{c: conn}
+		c.ctx, c.cancel = context.WithCancel(ctx)
 		d.mu.Lock()
 		if d.cur != nil || ctx.Err() != nil {
 			d.mu.Unlock()
+			c.cancel()
 			_ = conn.Close()
 			continue
 		}
@@ -210,6 +232,8 @@ func (d *DuxServer) readLoop(c *duxConn) {
 		}
 	}
 	_ = c.c.Close()
+	c.cancel()
+	c.wg.Wait()
 	d.mu.Lock()
 	if d.cur == c {
 		d.cur = nil
@@ -226,7 +250,12 @@ func (d *DuxServer) handleLine(c *duxConn, line []byte) bool {
 	id, approved, pin, ok := parseDuxAnswer(line)
 	defer clear(pin)
 	if !ok {
-		return false
+		kind, id, itemID, ok := parseDuxExplorerRequest(line)
+		if !ok {
+			return false
+		}
+		d.startExplorer(c, kind, id, itemID)
+		return true
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -354,6 +383,231 @@ func (d *DuxServer) Prompt(ctx context.Context, p DuxPrompt) (DuxAnswer, error) 
 		c.wmu.Unlock()
 		return DuxAnswer{}, ctx.Err()
 	}
+}
+
+// Vault explorer messages. Dux sends explorer-open and password requests. The
+// broker answers with explorer-items, password or explorer-error. Lines from
+// the broker may be longer than duxMaxLine, but never longer than duxMaxOut.
+
+const (
+	duxMaxOut        = 64 * 1024
+	duxItemsPerLine  = 100
+	duxChunkBytes    = 40 * 1024
+	duxMaxItemBytes  = 16 * 1024
+	duxMaxPasswordIO = 4
+)
+
+// ExplorerItem is one Login item for the explorer. It never holds a password.
+type ExplorerItem struct {
+	ID     string   `json:"id"`
+	Name   string   `json:"name"`
+	User   *string  `json:"user"`
+	Folder *string  `json:"folder"`
+	URIs   []string `json:"uris"`
+}
+
+// DuxExplorer is the broker side of the explorer. The code is empty on
+// success, else vault-locked, unavailable or (Password only) item-not-found.
+// The caller clears the password buffer.
+type DuxExplorer interface {
+	Open(ctx context.Context) (items []ExplorerItem, hint *string, code string)
+	Password(ctx context.Context, itemID string) (password []byte, code string)
+}
+
+// SetExplorer sets the explorer. Without one, requests get unavailable.
+func (d *DuxServer) SetExplorer(e DuxExplorer) {
+	d.mu.Lock()
+	d.explorer = e
+	d.mu.Unlock()
+}
+
+type duxItemsMsg struct {
+	Version string            `json:"version"`
+	Type    string            `json:"type"`
+	ID      string            `json:"id"`
+	Items   []json.RawMessage `json:"items"`
+	Done    bool              `json:"done"`
+}
+type duxItemsDoneMsg struct {
+	Version string            `json:"version"`
+	Type    string            `json:"type"`
+	ID      string            `json:"id"`
+	Items   []json.RawMessage `json:"items"`
+	Done    bool              `json:"done"`
+	Hint    *string           `json:"hint"`
+}
+type duxExplorerErrMsg struct {
+	Version string `json:"version"`
+	Type    string `json:"type"`
+	ID      string `json:"id"`
+	Code    string `json:"code"`
+}
+
+// parseDuxExplorerRequest strictly decodes explorer-open and password lines.
+func parseDuxExplorerRequest(line []byte) (kind, id, itemID string, ok bool) {
+	if len(line) == 0 || len(line) > duxMaxLine || !utf8.Valid(line) {
+		return
+	}
+	dec := json.NewDecoder(bytes.NewReader(line))
+	if checkJSON(dec, 0) != nil {
+		return
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return
+	}
+	var f map[string]json.RawMessage
+	if json.Unmarshal(line, &f) != nil || f == nil {
+		return
+	}
+	if required(f, "version", "type", "id") != nil {
+		return
+	}
+	var version string
+	if json.Unmarshal(f["version"], &version) != nil || version != duxVersion ||
+		json.Unmarshal(f["type"], &kind) != nil ||
+		json.Unmarshal(f["id"], &id) != nil || !validDuxID(id) {
+		return "", "", "", false
+	}
+	switch kind {
+	case "explorer-open":
+		if len(f) != 3 {
+			return "", "", "", false
+		}
+	case "password":
+		if len(f) != 4 || required(f, "itemId") != nil || json.Unmarshal(f["itemId"], &itemID) != nil || !rbwID.MatchString(itemID) {
+			return "", "", "", false
+		}
+	default:
+		return "", "", "", false
+	}
+	return kind, id, itemID, true
+}
+
+// startExplorer runs one explorer request off the read loop.
+func (d *DuxServer) startExplorer(c *duxConn, kind, id, itemID string) {
+	d.mu.Lock()
+	e := d.explorer
+	d.mu.Unlock()
+	fail := func(code string) { d.writeExplorerErr(c, id, code) }
+	if e == nil {
+		fail("unavailable")
+		return
+	}
+	if kind == "explorer-open" {
+		if !c.exploring.CompareAndSwap(false, true) {
+			fail("busy")
+			return
+		}
+	} else if c.inflight.Add(1) > duxMaxPasswordIO {
+		c.inflight.Add(-1)
+		fail("busy")
+		return
+	}
+	c.wg.Add(1)
+	go func() {
+		defer c.wg.Done()
+		if kind == "explorer-open" {
+			defer c.exploring.Store(false)
+			d.runOpen(c, e, id)
+		} else {
+			defer c.inflight.Add(-1)
+			d.runPassword(c, e, id, itemID)
+		}
+	}()
+}
+
+func (d *DuxServer) writeExplorerErr(c *duxConn, id, code string) {
+	c.wmu.Lock()
+	_ = c.write(duxExplorerErrMsg{duxVersion, "explorer-error", id, code})
+	c.wmu.Unlock()
+}
+
+func (d *DuxServer) runOpen(c *duxConn, e DuxExplorer, id string) {
+	items, hint, code := e.Open(c.ctx)
+	if c.ctx.Err() != nil {
+		return
+	}
+	if code != "" {
+		c.exploring.Store(false) // free before the reply, so Dux may reopen at once
+		d.writeExplorerErr(c, id, code)
+		return
+	}
+	if hint != nil && !ValidOrigin(*hint) {
+		hint = nil
+	}
+	var chunk []json.RawMessage
+	size := 0
+	send := func(done bool) bool {
+		if chunk == nil {
+			chunk = []json.RawMessage{}
+		}
+		var msg any = duxItemsMsg{duxVersion, "explorer-items", id, chunk, false}
+		if done {
+			c.exploring.Store(false) // free before the final line
+			msg = duxItemsDoneMsg{duxVersion, "explorer-items", id, chunk, true, hint}
+		}
+		c.wmu.Lock()
+		err := c.write(msg)
+		c.wmu.Unlock()
+		chunk, size = nil, 0
+		return err == nil
+	}
+	for _, item := range items {
+		if item.URIs == nil {
+			item.URIs = []string{}
+		}
+		raw, err := json.Marshal(item)
+		if err != nil || len(raw) > duxMaxItemBytes {
+			continue
+		}
+		if len(chunk) > 0 && (len(chunk) >= duxItemsPerLine || size+len(raw) > duxChunkBytes) && !send(false) {
+			return
+		}
+		chunk = append(chunk, raw)
+		size += len(raw)
+	}
+	send(true)
+}
+
+func (d *DuxServer) runPassword(c *duxConn, e DuxExplorer, id, itemID string) {
+	pw, code := e.Password(c.ctx, itemID)
+	defer clear(pw)
+	if c.ctx.Err() != nil {
+		return
+	}
+	if code == "" && (len(pw) == 0 || !utf8.Valid(pw)) {
+		code = "unavailable"
+	}
+	if code != "" {
+		d.writeExplorerErr(c, id, code)
+		return
+	}
+	line := make([]byte, 0, len(pw)*2+256)
+	line = append(line, `{"version":"`+duxVersion+`","type":"password","id":"`+id+`","itemId":"`+itemID+`","password":`...)
+	line = appendJSONBytes(line, pw)
+	line = append(line, '}', '\n')
+	c.wmu.Lock()
+	_ = c.writeLine(line)
+	c.wmu.Unlock()
+	clear(line)
+}
+
+// appendJSONBytes appends s as a JSON string without making a string copy.
+// s must be valid UTF-8.
+func appendJSONBytes(dst, s []byte) []byte {
+	const hexDigits = "0123456789abcdef"
+	dst = append(dst, '"')
+	for _, b := range s {
+		switch {
+		case b == '"' || b == '\\':
+			dst = append(dst, '\\', b)
+		case b < 0x20 || b == 0x7f:
+			dst = append(dst, '\\', 'u', '0', '0', hexDigits[b>>4], hexDigits[b&15])
+		default:
+			dst = append(dst, b)
+		}
+	}
+	return append(dst, '"')
 }
 
 func (d *DuxServer) clearPending(p *duxPending) {
