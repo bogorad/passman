@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "server",
+  "dolt_database": "passman",
+  "project_id": "9aa4aff4-4690-4b48-bef4-67648e895526"
+}
