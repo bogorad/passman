@@ -1,7 +1,9 @@
 {
   "name": "com.kx71.passsman",
-  "description": "Passman room-scoped native host",
+  "description": "Passman native host",
   "path": "__ABSOLUTE_NATIVE_HOST_PATH__",
   "type": "stdio",
-  "allowed_origins": ["chrome-extension://__EXACT_EXTENSION_ID__/" ]
+  "allowed_origins": [
+    "chrome-extension://__EXACT_EXTENSION_ID__/"
+  ]
 }
