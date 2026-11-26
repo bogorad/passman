@@ -235,6 +235,39 @@ the `logind` owner changes, the watcher stops. Then PIN approval fails with
 of the watcher uses a 1 s to 60 s backoff. A restart of the broker service
 also clears the PIN state.
 
+## Vault PIN helper
+
+[`passsman-pin`](cmd/passsman-pin/main.go) makes and checks the vault PIN
+verifier. The store holds only a salted scrypt hash (`N=131072`, `r=8`, `p=1`,
+16-byte salt, 32-byte key) in a versioned JSON file. The PIN is never stored,
+printed, or logged. This design may be revised.
+
+```text
+passsman-pin set --store <abs path> [--rbw <abs path>]
+passsman-pin verify [account] --store <abs path>
+passsman-pin status --store <abs path>
+```
+
+- `set` needs `rbw unlocked` to exit 0. The `rbw` master password is the root
+  of trust. Without `--rbw`, it uses `rbw` from `PATH`. It reads the PIN twice
+  from `/dev/tty` with no echo. It fails when there is no terminal. The PIN must
+  be six ASCII digits and both entries must match. To change or reset the PIN,
+  run `set` again.
+- `set` makes the parent directory with mode 0700 when it is missing. The
+  parent must be owned by you and have mode 0700. It refuses a symlink target.
+  It writes a temporary file, syncs it, and renames it to the store with mode
+  0600.
+- `verify` reads six digits and an optional newline from standard input (at
+  most 8 bytes). Exit 0 means match. Exit 1 means no match. Exit 2 means any
+  error (missing or corrupt store, bad input). It prints nothing on standard
+  output and one short line on standard error for errors.
+- `status` prints `set` or `unset`. A corrupt store gives exit 2.
+
+The broker runs `verify [account] --store <vaultPinStore>`. It checks the store
+metadata (owner is the broker user, file mode 0600, parent mode 0700) and
+drops PIN authorization when the store file changes. Set `vaultPinHelper` to
+the helper path and `vaultPinStore` to the store path.
+
 ## Current host adapters
 
 ### rbw adapter

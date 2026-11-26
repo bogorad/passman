@@ -21,7 +21,9 @@ for the command contract and its limits.
 | Go module | Version | License | Purpose |
 | --- | --- | --- | --- |
 | `github.com/godbus/dbus/v5` | v5.2.4 | BSD-2-Clause | System bus client for the [logind sleep watcher](native/sleep_linux.go). |
-| `golang.org/x/sys` | v0.27.0 | BSD-3-Clause | Indirect dependency of `dbus/v5`. |
+| `golang.org/x/sys` | v0.48.0 | BSD-3-Clause | Indirect dependency of `dbus/v5`, `x/crypto`, and `x/term`. |
+| `golang.org/x/crypto` | v0.46.0 | BSD-3-Clause | scrypt hash for the [vault PIN helper](native/cmd/passsman-pin/main.go). |
+| `golang.org/x/term` | v0.46.0 | BSD-3-Clause | No-echo PIN read from the terminal in the PIN helper. |
 
 ## Build and test
 

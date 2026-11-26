@@ -42,8 +42,6 @@ the socket units, or the relay has been installed or run as a live service.
   them. Check the `ProtectSystem=strict` and `ReadWritePaths` hardening against
   the paths that `rbw` and the verifier need. Check `native.sock` and
   `dux.sock` modes and the relay peer check.
-- Add the vault-PIN verifier with creation, change, and reset. The broker only
-  runs a configured verifier today.
 - Pick a stable extension ID and the native host manifest install path. See
   [open decisions](open-decisions.md).
 - Run the browser suite with the packaged UI in desktop Chrome. The suite in

@@ -95,6 +95,7 @@ func (p VaultPIN) Verify(ctx context.Context, pin []byte) (bool, error) {
 	if p.Account != "" {
 		args = append(args, p.Account)
 	}
+	args = append(args, "--store", p.StorePath)
 	data, err := p.Command.Run(ctx, args, pin, 32)
 	clear(data)
 	if err == nil {
@@ -127,7 +128,7 @@ func pinStoreVersion(ctx context.Context, storePath string) (string, error) {
 		return "", err
 	}
 	parentStat, ok := parent.Sys().(*syscall.Stat_t)
-	if !ok || !parent.IsDir() || parent.Mode().Perm() != 0755 || parentStat.Uid != 0 || parentStat.Gid != 0 {
+	if !ok || !parent.IsDir() || parent.Mode().Perm() != 0700 || parentStat.Uid != uint32(os.Geteuid()) {
 		return "", errInvalid
 	}
 	info, err := os.Lstat(storePath)
@@ -135,7 +136,7 @@ func pinStoreVersion(ctx context.Context, storePath string) (string, error) {
 		return "", err
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || stat.Uid != 0 || stat.Gid != 0 {
+	if !ok || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || stat.Uid != uint32(os.Geteuid()) {
 		return "", errInvalid
 	}
 	return fmt.Sprintf("%d:%d:%d:%d:%d:%d", stat.Dev, stat.Ino, stat.Size, stat.Mtim.Sec, stat.Mtim.Nsec, stat.Ctim.Nsec), nil

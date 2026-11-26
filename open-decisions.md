@@ -2,7 +2,9 @@
 
 The [Passman ADRs](docs/adr/README.md) record the accepted design.
 
-- **Vault PIN verifier.** Define how to create, change, and reset the verifier.
+- **Vault PIN verifier.** Set with `passsman-pin set`. `rbw` must be
+  unlocked. Reset is `set` again. The operator may revise this. See the
+  [native README](native/README.md#vault-pin-helper).
 - **Dux systemd unit.** Assess whether a dedicated unit should let the broker
   check the Dux peer cgroup. Beads issue `passman-9f0` tracks this work.
 - **Sway popup focus.** Verify live that the Dux approval popup can receive

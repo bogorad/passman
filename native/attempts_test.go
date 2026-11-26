@@ -113,11 +113,8 @@ func TestAttemptWriteFailurePreventsVerifier(t *testing.T) {
 	}
 }
 func TestPINStoreMetadataRevokesWithoutCopyingVerifier(t *testing.T) {
-	if os.Geteuid() != 0 {
-		t.Skip("installed PIN store is root-owned; exercise on a root test lane")
-	}
 	dir := filepath.Join(t.TempDir(), ".passman")
-	if err := os.Mkdir(dir, 0755); err != nil {
+	if err := os.Mkdir(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
 	store := filepath.Join(dir, "screen-unlock-pin")
