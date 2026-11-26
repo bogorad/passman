@@ -1,6 +1,5 @@
 import { parseBrowserContext, parseFillPlan, type AuthFlow, type BrowserContext, type FillOutcome, type FillPlan } from '../contracts/index.js';
 import { itemText, MAX_MATCH_ITEMS, type MatchItem } from '../contracts/broker.js';
-import type { AccountFlow } from '../contracts/flow-wire.js';
 
 export const EXTENSION_VERSION = 'passsman-extension/1';
 /** Exact text for a locked vault. The em dash is U+2014. */
@@ -14,10 +13,6 @@ export interface GroupSummary { readonly groupHandle: string; readonly flow: Aut
 export interface FrameSummary { readonly context: BrowserContext; readonly groups: readonly GroupSummary[] }
 export interface PopupSnapshot { readonly status: Status; readonly frames: readonly FrameSummary[] }
 
-export function accountFlow(value: unknown): AccountFlow {
-  if (typeof value !== 'string' || !['login', 'reauthentication', 'registration', 'password-change', 'password-reset'].includes(value)) throw new TypeError('unsupported-flow');
-  return value as AccountFlow;
-}
 export function planReply(value: unknown): { plan: FillPlan; authFlow: AuthFlow } {
   const data = record(value, ['plan', 'authFlow']);
   if (typeof data.authFlow !== 'string' || !['login', 'identifier-first', 'reauthentication', 'registration', 'password-change', 'password-reset', 'otp-challenge', 'recovery-challenge', 'non-authentication', 'ambiguous'].includes(data.authFlow)) throw new TypeError('unsupported-flow');
@@ -91,6 +86,39 @@ export function parsePopupActivate(raw: unknown): { context: unknown; groupHandl
   const v = record(raw, ['version', 'type', 'context', 'groupHandle', 'itemId']);
   if (v.version !== EXTENSION_VERSION || v.type !== 'activate') throw new TypeError('invalid-message');
   return { context: v.context, groupHandle: text(v.groupHandle), itemId: itemText(v.itemId) };
+}
+
+/** Manual single-field fill in version 1 has two sources only: username and
+ * saved password. There is no one-time-code source. */
+export type ManualRole = 'username' | 'email-identifier' | 'current-password';
+export type ManualSource = 'username' | 'saved-password';
+export function manualSource(role: string): ManualSource {
+  if (role === 'username' || role === 'email-identifier') return 'username';
+  if (role === 'current-password') return 'saved-password';
+  throw new TypeError('unsupported-role');
+}
+export function parseManualPreview(raw: unknown): { context: unknown; role: ManualRole; source: ManualSource; overwrite: 'empty-only' | 'explicitly-approved' } {
+  const v = record(raw, ['version', 'type', 'context', 'role', 'overwrite']);
+  if (v.version !== EXTENSION_VERSION || v.type !== 'manual-preview') throw new TypeError('invalid-message');
+  const role = text(v.role, 64);
+  const source = manualSource(role);
+  if (v.overwrite !== 'empty-only' && v.overwrite !== 'explicitly-approved') throw new TypeError('invalid-overwrite');
+  return { context: v.context, role: role as ManualRole, source, overwrite: v.overwrite };
+}
+/** The item ID is required. A confirm without it is rejected. */
+export function parseManualConfirm(raw: unknown): { selectionId: string; itemId: string } {
+  const v = record(raw, ['version', 'type', 'selectionId', 'itemId']);
+  if (v.version !== EXTENSION_VERSION || v.type !== 'manual-confirm') throw new TypeError('invalid-message');
+  return { selectionId: text(v.selectionId, 128), itemId: itemText(v.itemId) };
+}
+/** Version 1 fills saved logins and manual single fields. It never creates or changes a password. */
+export function assertFillable(operation: string): void {
+  if (operation === 'generate-new-password' || operation === 'change-password') throw new Error('unsupported-operation');
+}
+/** The picked item must be in the fresh host list for this exact context. */
+export function assertListed(listed: MatchesReply, itemId: string): void {
+  if ('code' in listed) throw new Error(listed.code);
+  if (!listed.items.some((item) => item.id === itemId)) throw new Error('item-not-found');
 }
 
 /** Message text is fixed local copy. Raw native errors and page strings stay out. */
