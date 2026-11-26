@@ -27,6 +27,19 @@ func Serve(ctx context.Context, conn io.ReadWriteCloser, s *Session) error {
 		}
 	}()
 	defer wg.Wait()
+	// The outbound path lets the broker send queries on this connection.
+	link := newSessionLink(func(v any) error {
+		writeMu.Lock()
+		err := WriteFrame(conn, v)
+		writeMu.Unlock()
+		if err != nil {
+			cancel()
+			_ = conn.Close()
+		}
+		return err
+	})
+	sessionLinks.Store(s, link)
+	defer sessionLinks.Delete(s)
 	seen := map[string]bool{}
 	active := make(chan struct{}, 4)
 	for {
@@ -38,6 +51,11 @@ func Serve(ctx context.Context, conn io.ReadWriteCloser, s *Session) error {
 				return nil
 			}
 			return err
+		}
+		if peekFrameType(data) == hintAnswerType {
+			link.deliver(data)
+			clear(data)
+			continue
 		}
 		r, err := decodeRequest(data, s.broker.config.FixtureItemIDs)
 		clear(data)

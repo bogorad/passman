@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"unicode/utf8"
 )
 
 // RBWBackend reads an already configured per-person rbw account. The rbw
@@ -204,6 +205,99 @@ func (r *RBWBackend) Extract(ctx context.Context, id string, sources []string) (
 		return nil, guard.Err()
 	}
 	return values, nil
+}
+
+const (
+	explorerMaxURIs     = 16
+	explorerMaxURIBytes = 1024
+	explorerMaxItemJSON = 16 * 1024
+)
+
+// List returns the Login items for the vault explorer from `rbw list --raw`.
+// The output holds no password. An item with a bad name is skipped; a bad
+// user, folder or URI is dropped from that item only.
+func (r *RBWBackend) List(ctx context.Context) ([]ExplorerItem, error) {
+	guard, cancel, err := r.guarded(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer cancel()
+	if _, err := r.Command.Run(guard, []string{"unlocked"}, nil, 4096); err != nil {
+		return nil, err
+	}
+	data, err := r.Command.Run(guard, []string{"list", "--raw"}, nil, 8_000_000)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(data)
+	var entries []rbwEntry
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.DisallowUnknownFields()
+	if d.Decode(&entries) != nil || len(entries) > 10_000 {
+		return nil, errInvalid
+	}
+	items := make([]ExplorerItem, 0, len(entries))
+	seen := map[string]bool{}
+	for _, entry := range entries {
+		if !rbwID.MatchString(entry.ID) || seen[entry.ID] {
+			return nil, errInvalid
+		}
+		seen[entry.ID] = true
+		if entry.Type == nil || *entry.Type != "Login" || entry.Name == nil || !validText(itemName(entry), 512) {
+			continue
+		}
+		item := ExplorerItem{ID: entry.ID, Name: itemName(entry), URIs: []string{}}
+		if entry.User != nil && validText(*entry.User, 512) {
+			item.User = entry.User
+		}
+		if entry.Folder != nil && validText(*entry.Folder, 512) {
+			item.Folder = entry.Folder
+		}
+		for _, uri := range entry.URIs {
+			if len(item.URIs) < explorerMaxURIs && validText(uri, explorerMaxURIBytes) {
+				item.URIs = append(item.URIs, uri)
+			}
+		}
+		if encoded, err := json.Marshal(item); err != nil || len(encoded) > explorerMaxItemJSON {
+			continue
+		}
+		items = append(items, item)
+	}
+	return items, nil
+}
+
+// Password returns only the password field of one item, as a buffer the caller
+// clears. It checks rbw is unlocked first and never trims the value.
+func (r *RBWBackend) Password(ctx context.Context, id string) ([]byte, error) {
+	if !rbwID.MatchString(id) {
+		return nil, errInvalid
+	}
+	guard, cancel, err := r.guarded(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer cancel()
+	if _, err = r.Command.Run(guard, []string{"unlocked"}, nil, 4096); err != nil {
+		return nil, err
+	}
+	data, err := r.Command.Run(guard, []string{"get", "--field=password", "--", id}, nil, 4097)
+	if err != nil {
+		return nil, err
+	}
+	if len(data) == 0 || data[len(data)-1] != '\n' {
+		clear(data)
+		return nil, errInvalid
+	}
+	data = data[:len(data)-1]
+	if len(data) == 0 || len(data) > 4096 || bytes.ContainsRune(data, 0) || !utf8.Valid(data) {
+		clear(data)
+		return nil, errInvalid
+	}
+	if guard.Err() != nil {
+		clear(data)
+		return nil, guard.Err()
+	}
+	return data, nil
 }
 
 // NonSecretEnvironment filters ambient credential channels and process-control
