@@ -86,6 +86,9 @@ func commandFixture() int {
 		if _, err := os.Stat(state); err != nil {
 			return 1
 		}
+		if os.Getenv("PASSSMAN_COMMAND_LIST_SLOW") != "" {
+			time.Sleep(300 * time.Millisecond)
+		}
 		if custom := os.Getenv("PASSSMAN_COMMAND_LIST"); custom != "" {
 			fmt.Fprint(os.Stdout, custom)
 			return 0

@@ -121,6 +121,12 @@ func (f *fixtureAccount) Matches(ctx context.Context, origin string) ([]broker.I
 	}
 	return items, nil
 }
+
+// Count matches Matches without building items.
+func (f *fixtureAccount) Count(ctx context.Context, origin string) (int, error) {
+	items, err := f.Matches(ctx, origin)
+	return len(items), err
+}
 func (f *fixtureAccount) Extract(ctx context.Context, id string, sources []string) (map[string]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

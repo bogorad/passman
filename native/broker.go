@@ -206,6 +206,13 @@ func (s *Session) Handle(ctx context.Context, r Request) Response {
 		}
 		result.Type = "native-matches"
 		result.Items = items
+	case "native-count":
+		n, code := s.count(ctx, *r.Context)
+		if code != "" {
+			return reject(code)
+		}
+		result.Type = "native-count"
+		result.Count = n
 	case "native-approve":
 		grantID, grant, code := s.approve(ctx, *r.Context, *r.Plan, r.ItemID)
 		if code != "" {

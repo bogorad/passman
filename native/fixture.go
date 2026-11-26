@@ -32,6 +32,16 @@ func (f *FixtureBackend) Matches(_ context.Context, origin string) ([]Item, erro
 	}
 	return []Item{{ID: "fixture-account", Label: "Synthetic account", Origin: f.Origin, Revision: "fixture-1"}}, nil
 }
+
+// Count matches Matches: one synthetic login for the fixture origin.
+func (f *FixtureBackend) Count(_ context.Context, origin string) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if origin != f.Origin || f.locked {
+		return 0, nil
+	}
+	return 1, nil
+}
 func (f *FixtureBackend) Extract(_ context.Context, id string, sources []string) (map[string]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
