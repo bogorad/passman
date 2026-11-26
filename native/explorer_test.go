@@ -16,11 +16,22 @@ const (
 	exID2 = "22222222222222222222222222222222"
 	exID3 = "33333333333333333333333333333333"
 	exUID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+	// exNoteUID is a Note item in the adapter tests.
+	exNoteUID = "cccccccc-cccc-cccc-cccc-cccccccccccc"
 )
 
 type fakeExplorer struct {
-	open func(ctx context.Context) ([]ExplorerItem, *string, string)
-	pw   func(ctx context.Context, id string) ([]byte, string)
+	open    func(ctx context.Context) ([]ExplorerItem, *string, string)
+	pw      func(ctx context.Context, id string) ([]byte, string)
+	details func(ctx context.Context, id string) (ItemDetails, string)
+	field   func(ctx context.Context, id string, index int) ([]byte, string)
+}
+
+func (f *fakeExplorer) Details(ctx context.Context, id string) (ItemDetails, string) {
+	return f.details(ctx, id)
+}
+func (f *fakeExplorer) Field(ctx context.Context, id string, index int) ([]byte, string) {
+	return f.field(ctx, id, index)
 }
 
 func (f *fakeExplorer) Open(ctx context.Context) ([]ExplorerItem, *string, string) {
@@ -90,7 +101,7 @@ func TestExplorerOpenChunks(t *testing.T) {
 func TestExplorerNullHintAndItemShape(t *testing.T) {
 	h := newDuxHarness(t)
 	h.d.SetExplorer(&fakeExplorer{open: func(context.Context) ([]ExplorerItem, *string, string) {
-		return []ExplorerItem{{ID: exUID, Name: "n", User: strp("u"), URIs: nil}}, nil, ""
+		return []ExplorerItem{{ID: exUID, Name: "n", User: strp("u"), URIs: nil, Type: "note"}}, nil, ""
 	}})
 	c := h.connect()
 	c.send(openLine(exID1))
@@ -99,7 +110,7 @@ func TestExplorerNullHintAndItemShape(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"version":"passman-dux/1","type":"explorer-items","id":"` + exID1 + `","items":[{"id":"` + exUID + `","name":"n","user":"u","folder":null,"uris":[]}],"done":true,"hint":null}` + "\n"
+	want := `{"version":"passman-dux/1","type":"explorer-items","id":"` + exID1 + `","items":[{"id":"` + exUID + `","name":"n","user":"u","folder":null,"uris":[],"type":"note"}],"done":true,"hint":null}` + "\n"
 	if line != want {
 		t.Fatalf("line %q", line)
 	}
@@ -305,6 +316,21 @@ func (b *explorerFakeBackend) Password(_ context.Context, id string) ([]byte, er
 	defer b.mu.Unlock()
 	return []byte(b.pws[id]), nil
 }
+func (b *explorerFakeBackend) Details(_ context.Context, id string) (ItemDetails, error) {
+	if id == exNoteUID {
+		return ItemDetails{Notes: strp("hello")}, nil
+	}
+	return ItemDetails{}, nil
+}
+func (b *explorerFakeBackend) Field(_ context.Context, _ string, index int) ([]byte, error) {
+	switch index {
+	case 0:
+		return []byte("fv"), nil
+	case 6:
+		return nil, errTooLarge
+	}
+	return nil, errFieldNotFound
+}
 func (b *explorerFakeBackend) Ready(context.Context) bool {
 	b.FixtureBackend.mu.Lock()
 	defer b.FixtureBackend.mu.Unlock()
@@ -321,12 +347,12 @@ func exBroker(t *testing.T, backend Backend) *Broker {
 }
 
 func TestExplorerAdapter(t *testing.T) {
-	be := &explorerFakeBackend{FixtureBackend: &FixtureBackend{}, items: []ExplorerItem{{ID: exUID, Name: "a"}}, pws: map[string]string{exUID: "secret"}}
+	be := &explorerFakeBackend{FixtureBackend: &FixtureBackend{}, items: []ExplorerItem{{ID: exUID, Name: "a", Type: "login"}, {ID: exNoteUID, Name: "n", Type: "note"}}, pws: map[string]string{exUID: "secret"}}
 	b := exBroker(t, be)
 	a := explorerAdapter{b}
 	ctx := context.Background()
 	items, hint, code := a.Open(ctx)
-	if code != "" || len(items) != 1 || hint != nil {
+	if code != "" || len(items) != 2 || hint != nil {
 		t.Fatal("open", items, hint, code)
 	}
 	pw, code := a.Password(ctx, exUID)
@@ -335,6 +361,24 @@ func TestExplorerAdapter(t *testing.T) {
 	}
 	if _, code := a.Password(ctx, "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"); code != "item-not-found" {
 		t.Fatal("unknown item", code)
+	}
+	if _, code := a.Password(ctx, exNoteUID); code != "item-not-found" {
+		t.Fatal("password of a note", code)
+	}
+	if det, code := a.Details(ctx, exNoteUID); code != "" || det.Notes == nil || *det.Notes != "hello" {
+		t.Fatal("note details", code)
+	}
+	if _, code := a.Details(ctx, "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"); code != "item-not-found" {
+		t.Fatal("unknown details", code)
+	}
+	if v, code := a.Field(ctx, exUID, 0); code != "" || string(v) != "fv" {
+		t.Fatal("field", code)
+	}
+	if _, code := a.Field(ctx, exUID, 5); code != "field-not-found" {
+		t.Fatal("field range", code)
+	}
+	if _, code := a.Field(ctx, exUID, 6); code != "too-large" {
+		t.Fatal("field large", code)
 	}
 	be.FixtureBackend.SetLocked(true)
 	if _, _, code := a.Open(ctx); code != "vault-locked" {
@@ -351,10 +395,16 @@ func TestExplorerAdapter(t *testing.T) {
 	if _, code := plain.Password(ctx, exUID); code != "unavailable" {
 		t.Fatal("plain password", code)
 	}
+	if _, code := plain.Details(ctx, exUID); code != "unavailable" {
+		t.Fatal("plain details", code)
+	}
+	if _, code := plain.Field(ctx, exUID, 0); code != "unavailable" {
+		t.Fatal("plain field", code)
+	}
 }
 
 func TestAttachExplorerEndToEnd(t *testing.T) {
-	be := &explorerFakeBackend{FixtureBackend: &FixtureBackend{}, items: []ExplorerItem{{ID: exUID, Name: "a", URIs: []string{"https://example.com/x"}}}, pws: map[string]string{exUID: "secret"}}
+	be := &explorerFakeBackend{FixtureBackend: &FixtureBackend{}, items: []ExplorerItem{{ID: exUID, Name: "a", URIs: []string{"https://example.com/x"}, Type: "login"}}, pws: map[string]string{exUID: "secret"}}
 	b := exBroker(t, be)
 	h := newDuxHarness(t)
 	b.AttachExplorer(h.d)

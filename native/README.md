@@ -190,17 +190,21 @@ Only one `explorer-open` runs at a time.
 
 The broker answers with one or more `explorer-items` lines, in chunks of at
 most 100 items and 40 KiB. The last line has `"done":true` and `hint`. `hint`
-is the active-tab origin from Chrome, or `null`. An item has `user` and
-`folder` as a string or `null`, and `uris` as a list. It never has a password.
+is the active-tab origin from Chrome, or `null`. An item has `type`: `"login"`
+or `"note"`. Cards and identities are not listed. An item has `user` and
+`folder` as a string or `null`, and `uris` as a list. A note usually has `user`
+`null` and `uris` empty. It never has a password.
 The broker skips an item whose JSON is over 16 KiB.
 
 ```json
-{"version":"passman-dux/1","type":"explorer-items","id":"<hex>","items":[{"id":"<UUID>","name":"Example","user":"me","folder":null,"uris":["https://example.com"]}],"done":false}
+{"version":"passman-dux/1","type":"explorer-items","id":"<hex>","items":[{"id":"<UUID>","name":"Example","user":"me","folder":null,"uris":["https://example.com"],"type":"login"}],"done":false}
 {"version":"passman-dux/1","type":"explorer-items","id":"<hex>","items":[],"done":true,"hint":"https://example.com"}
 ```
 
-Dux sends `password` to reveal or copy one password. At most four such requests
-run at once.
+Dux sends `password` to reveal or copy one password. It works only for a
+`login` item. For a note, the broker answers `item-not-found`. At most four
+`password`, `item-details` and `field` requests run at once on one connection
+in all.
 
 ```json
 {"version":"passman-dux/1","type":"password","id":"<hex>","itemId":"<UUID>"}
@@ -208,8 +212,34 @@ run at once.
 ```
 
 The broker reads only the password field of that ID with `rbw`, after it checks
-that the ID is in `rbw list --raw`. A failure gives `explorer-error`. The `code`
-is `vault-locked`, `unavailable`, `item-not-found`, or `busy`.
+that the ID is in `rbw list --raw`.
+
+Dux sends `item-details` to get the notes and the field names of a `login` or
+`note` item. The reply has `notes` (a string or `null`) and `fields`, one entry
+for each custom field, with its `index` and its `name` (a string or `null`).
+It has no field value. The broker runs `rbw get --raw -- <UUID>` and decodes only
+`notes` and the field names. It clears the output at once. It never keeps the
+password, the TOTP, or the history. Notes over 24 KiB give `too-large`. A reply
+line that would be over 64 KiB also gives `too-large`.
+
+```json
+{"version":"passman-dux/1","type":"item-details","id":"<hex>","itemId":"<UUID>"}
+{"version":"passman-dux/1","type":"item-details","id":"<hex>","itemId":"<UUID>","notes":"text","fields":[{"index":0,"name":"Question"},{"index":1,"name":null}]}
+```
+
+Dux sends `field` to get the value of one custom field. `index` is an integer
+from 0 to 9999. The broker runs `rbw get --raw -- <UUID>` again. A `null` value
+is the empty string. An index past the last field gives `field-not-found`. A
+value over 4096 bytes gives `too-large`. The broker clears the value buffer
+after it writes the reply.
+
+```json
+{"version":"passman-dux/1","type":"field","id":"<hex>","itemId":"<UUID>","index":0}
+{"version":"passman-dux/1","type":"field","id":"<hex>","itemId":"<UUID>","index":0,"value":"..."}
+```
+
+A failure gives `explorer-error`. The `code` is `vault-locked`, `unavailable`,
+`busy`, `item-not-found`, `field-not-found`, or `too-large`.
 
 ```json
 {"version":"passman-dux/1","type":"explorer-error","id":"<hex>","code":"vault-locked"}

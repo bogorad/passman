@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -223,7 +224,8 @@ const (
 	explorerMaxItemJSON = 16 * 1024
 )
 
-// List returns the Login items for the vault explorer from `rbw list --raw`.
+// List returns the Login and Note items for the vault explorer from
+// `rbw list --raw`.
 // The output holds no password. An item with a bad name is skipped; a bad
 // user, folder or URI is dropped from that item only.
 func (r *RBWBackend) List(ctx context.Context) ([]ExplorerItem, error) {
@@ -253,10 +255,14 @@ func (r *RBWBackend) List(ctx context.Context) ([]ExplorerItem, error) {
 			return nil, errInvalid
 		}
 		seen[entry.ID] = true
-		if entry.Type == nil || *entry.Type != "Login" || entry.Name == nil || !validText(itemName(entry), 512) {
+		if entry.Type == nil || (*entry.Type != "Login" && *entry.Type != "Note") || entry.Name == nil || !validText(itemName(entry), 512) {
 			continue
 		}
-		item := ExplorerItem{ID: entry.ID, Name: itemName(entry), URIs: []string{}}
+		kind := "login"
+		if *entry.Type == "Note" {
+			kind = "note"
+		}
+		item := ExplorerItem{ID: entry.ID, Name: itemName(entry), URIs: []string{}, Type: kind}
 		if entry.User != nil && validText(*entry.User, 512) {
 			item.User = entry.User
 		}
@@ -308,6 +314,120 @@ func (r *RBWBackend) Password(ctx context.Context, id string) ([]byte, error) {
 		return nil, guard.Err()
 	}
 	return data, nil
+}
+
+var (
+	errTooLarge      = errors.New("too-large")
+	errFieldNotFound = errors.New("field-not-found")
+)
+
+const (
+	explorerMaxNotes      = 24 * 1024
+	explorerMaxFieldValue = 4096
+	explorerMaxFieldName  = 512
+	explorerMaxRawGet     = 4_000_000
+)
+
+// rbwDetailsDoc is all that Details decodes from `rbw get --raw`. It has no
+// field for the password, the TOTP, the history or any field value.
+type rbwDetailsDoc struct {
+	Notes  *string `json:"notes"`
+	Fields []struct {
+		Name *string `json:"name"`
+	} `json:"fields"`
+}
+
+// rbwFieldDoc is all that Field decodes. Value stays raw bytes so that the
+// caller can clear them.
+type rbwFieldDoc struct {
+	Fields []struct {
+		Value json.RawMessage `json:"value"`
+	} `json:"fields"`
+}
+
+// getRaw runs `rbw get --raw -- <id>` and returns the raw JSON. The caller
+// clears it at once: it holds the password, the TOTP and the history.
+func (r *RBWBackend) getRaw(ctx context.Context, id string) ([]byte, error) {
+	if !rbwID.MatchString(id) {
+		return nil, errInvalid
+	}
+	guard, cancel, err := r.guarded(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer cancel()
+	if _, err = r.Command.Run(guard, []string{"unlocked"}, nil, 4096); err != nil {
+		return nil, err
+	}
+	data, err := r.Command.Run(guard, []string{"get", "--raw", "--", id}, nil, explorerMaxRawGet)
+	if err != nil {
+		return nil, err
+	}
+	if guard.Err() != nil {
+		clear(data)
+		return nil, guard.Err()
+	}
+	return data, nil
+}
+
+// Details returns the notes and the field names of one item. It never keeps
+// a field value, the password, the TOTP or the history.
+func (r *RBWBackend) Details(ctx context.Context, id string) (ItemDetails, error) {
+	data, err := r.getRaw(ctx, id)
+	if err != nil {
+		return ItemDetails{}, err
+	}
+	var doc rbwDetailsDoc
+	err = json.Unmarshal(data, &doc)
+	clear(data)
+	if err != nil {
+		return ItemDetails{}, errInvalid
+	}
+	if doc.Notes != nil && len(*doc.Notes) > explorerMaxNotes {
+		return ItemDetails{}, errTooLarge
+	}
+	det := ItemDetails{Notes: doc.Notes, FieldNames: make([]*string, len(doc.Fields))}
+	for i, f := range doc.Fields {
+		if f.Name != nil && len(*f.Name) <= explorerMaxFieldName {
+			det.FieldNames[i] = f.Name
+		}
+	}
+	return det, nil
+}
+
+// Field returns the value of one custom field as a buffer the caller clears.
+// A null value is an empty buffer.
+func (r *RBWBackend) Field(ctx context.Context, id string, index int) ([]byte, error) {
+	data, err := r.getRaw(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	var doc rbwFieldDoc
+	err = json.Unmarshal(data, &doc)
+	clear(data)
+	defer func() {
+		for _, f := range doc.Fields {
+			clear(f.Value)
+		}
+	}()
+	if err != nil {
+		return nil, errInvalid
+	}
+	if index < 0 || index >= len(doc.Fields) {
+		return nil, errFieldNotFound
+	}
+	raw := doc.Fields[index].Value
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		return []byte{}, nil
+	}
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
+		return nil, errInvalid
+	}
+	if len(s) > explorerMaxFieldValue {
+		return nil, errTooLarge
+	}
+	return []byte(s), nil
 }
 
 // NonSecretEnvironment filters ambient credential channels and process-control

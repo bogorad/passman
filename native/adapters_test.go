@@ -96,6 +96,16 @@ func commandFixture() int {
 		fmt.Fprintf(os.Stdout, `[{"id":%q,"name":"Synthetic account","user":"synthetic-user","folder":null,"uris":[%q],"type":"Login"}]`, syntheticItemID, fixtureOrigin+"/login")
 		return 0
 	case "get":
+		if len(args) == 4 && args[1] == "--raw" && args[2] == "--" {
+			if _, err := os.Stat(state); err != nil {
+				return 1
+			}
+			if custom := os.Getenv("PASSSMAN_COMMAND_GET"); custom != "" {
+				fmt.Fprint(os.Stdout, custom)
+				return 0
+			}
+			return 98
+		}
 		if len(args) != 4 || args[2] != "--" || args[3] != syntheticItemID {
 			return 95
 		}

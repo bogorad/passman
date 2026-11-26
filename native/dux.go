@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -250,11 +251,11 @@ func (d *DuxServer) handleLine(c *duxConn, line []byte) bool {
 	id, approved, pin, ok := parseDuxAnswer(line)
 	defer clear(pin)
 	if !ok {
-		kind, id, itemID, ok := parseDuxExplorerRequest(line)
+		req, ok := parseDuxExplorerRequest(line)
 		if !ok {
 			return false
 		}
-		d.startExplorer(c, kind, id, itemID)
+		d.startExplorer(c, req)
 		return true
 	}
 	d.mu.Lock()
@@ -397,21 +398,33 @@ const (
 	duxMaxPasswordIO = 4
 )
 
-// ExplorerItem is one Login item for the explorer. It never holds a password.
+// ExplorerItem is one Login or Note item for the explorer. It never holds a
+// password. Type is "login" or "note".
 type ExplorerItem struct {
 	ID     string   `json:"id"`
 	Name   string   `json:"name"`
 	User   *string  `json:"user"`
 	Folder *string  `json:"folder"`
 	URIs   []string `json:"uris"`
+	Type   string   `json:"type"`
+}
+
+// ItemDetails is the notes and the field names of one item. It holds no field
+// value, password, TOTP or history. A nil name is null on the wire.
+type ItemDetails struct {
+	Notes      *string
+	FieldNames []*string
 }
 
 // DuxExplorer is the broker side of the explorer. The code is empty on
-// success, else vault-locked, unavailable or (Password only) item-not-found.
-// The caller clears the password buffer.
+// success, else vault-locked, unavailable, item-not-found, field-not-found or
+// too-large (Password: only the first three). The caller clears the password
+// and field value buffers.
 type DuxExplorer interface {
 	Open(ctx context.Context) (items []ExplorerItem, hint *string, code string)
 	Password(ctx context.Context, itemID string) (password []byte, code string)
+	Details(ctx context.Context, itemID string) (details ItemDetails, code string)
+	Field(ctx context.Context, itemID string, index int) (value []byte, code string)
 }
 
 // SetExplorer sets the explorer. Without one, requests get unavailable.
@@ -443,8 +456,17 @@ type duxExplorerErrMsg struct {
 	Code    string `json:"code"`
 }
 
-// parseDuxExplorerRequest strictly decodes explorer-open and password lines.
-func parseDuxExplorerRequest(line []byte) (kind, id, itemID string, ok bool) {
+// duxExplorerReq is one decoded explorer request.
+type duxExplorerReq struct {
+	kind, id, itemID string
+	index            int
+}
+
+const duxMaxFieldIndex = 9999
+
+// parseDuxExplorerRequest strictly decodes explorer-open, password,
+// item-details and field lines.
+func parseDuxExplorerRequest(line []byte) (req duxExplorerReq, ok bool) {
 	if len(line) == 0 || len(line) > duxMaxLine || !utf8.Valid(line) {
 		return
 	}
@@ -464,27 +486,36 @@ func parseDuxExplorerRequest(line []byte) (kind, id, itemID string, ok bool) {
 	}
 	var version string
 	if json.Unmarshal(f["version"], &version) != nil || version != duxVersion ||
-		json.Unmarshal(f["type"], &kind) != nil ||
-		json.Unmarshal(f["id"], &id) != nil || !validDuxID(id) {
-		return "", "", "", false
+		json.Unmarshal(f["type"], &req.kind) != nil ||
+		json.Unmarshal(f["id"], &req.id) != nil || !validDuxID(req.id) {
+		return duxExplorerReq{}, false
 	}
-	switch kind {
+	switch req.kind {
 	case "explorer-open":
 		if len(f) != 3 {
-			return "", "", "", false
+			return duxExplorerReq{}, false
 		}
-	case "password":
-		if len(f) != 4 || required(f, "itemId") != nil || json.Unmarshal(f["itemId"], &itemID) != nil || !rbwID.MatchString(itemID) {
-			return "", "", "", false
+	case "password", "item-details", "field":
+		want := 4
+		if req.kind == "field" {
+			want = 5
+		}
+		if len(f) != want || required(f, "itemId") != nil || json.Unmarshal(f["itemId"], &req.itemID) != nil || !rbwID.MatchString(req.itemID) {
+			return duxExplorerReq{}, false
+		}
+		if req.kind == "field" && (required(f, "index") != nil || json.Unmarshal(f["index"], &req.index) != nil ||
+			req.index < 0 || req.index > duxMaxFieldIndex) {
+			return duxExplorerReq{}, false
 		}
 	default:
-		return "", "", "", false
+		return duxExplorerReq{}, false
 	}
-	return kind, id, itemID, true
+	return req, true
 }
 
 // startExplorer runs one explorer request off the read loop.
-func (d *DuxServer) startExplorer(c *duxConn, kind, id, itemID string) {
+func (d *DuxServer) startExplorer(c *duxConn, req duxExplorerReq) {
+	kind, id := req.kind, req.id
 	d.mu.Lock()
 	e := d.explorer
 	d.mu.Unlock()
@@ -511,9 +542,85 @@ func (d *DuxServer) startExplorer(c *duxConn, kind, id, itemID string) {
 			d.runOpen(c, e, id)
 		} else {
 			defer c.inflight.Add(-1)
-			d.runPassword(c, e, id, itemID)
+			switch kind {
+			case "password":
+				d.runPassword(c, e, id, req.itemID)
+			case "item-details":
+				d.runDetails(c, e, id, req.itemID)
+			default:
+				d.runField(c, e, id, req.itemID, req.index)
+			}
 		}
 	}()
+}
+
+type duxDetailsField struct {
+	Index int     `json:"index"`
+	Name  *string `json:"name"`
+}
+type duxDetailsMsg struct {
+	Version string            `json:"version"`
+	Type    string            `json:"type"`
+	ID      string            `json:"id"`
+	ItemID  string            `json:"itemId"`
+	Notes   *string           `json:"notes"`
+	Fields  []duxDetailsField `json:"fields"`
+}
+
+func (d *DuxServer) runDetails(c *duxConn, e DuxExplorer, id, itemID string) {
+	det, code := e.Details(c.ctx, itemID)
+	if c.ctx.Err() != nil {
+		return
+	}
+	var line []byte
+	if code == "" {
+		msg := duxDetailsMsg{duxVersion, "item-details", id, itemID, det.Notes, make([]duxDetailsField, len(det.FieldNames))}
+		for i, n := range det.FieldNames {
+			msg.Fields[i] = duxDetailsField{i, n}
+		}
+		var buf bytes.Buffer
+		enc := json.NewEncoder(&buf)
+		enc.SetEscapeHTML(false)
+		if enc.Encode(msg) != nil {
+			code = "unavailable"
+		} else if line = buf.Bytes(); len(line) > duxMaxOut {
+			clear(line)
+			line, code = nil, "too-large"
+		}
+	}
+	if code != "" {
+		d.writeExplorerErr(c, id, code)
+		return
+	}
+	c.wmu.Lock()
+	_ = c.writeLine(line)
+	c.wmu.Unlock()
+	clear(line)
+}
+
+func (d *DuxServer) runField(c *duxConn, e DuxExplorer, id, itemID string, index int) {
+	val, code := e.Field(c.ctx, itemID, index)
+	defer clear(val)
+	if c.ctx.Err() != nil {
+		return
+	}
+	if code == "" && !utf8.Valid(val) {
+		code = "unavailable"
+	}
+	if code != "" {
+		d.writeExplorerErr(c, id, code)
+		return
+	}
+	line := make([]byte, 0, len(val)*6+256)
+	line = append(line, `{"version":"`+duxVersion+`","type":"field","id":"`+id+`","itemId":"`+itemID+`","index":`...)
+	line = strconv.AppendInt(line, int64(index), 10)
+	line = append(line, `,"value":`...)
+	line = appendJSONBytes(line, val)
+	line = append(line, '}', '\n')
+	c.wmu.Lock()
+	_ = c.writeLine(line)
+	c.wmu.Unlock()
+	clear(line)
 }
 
 func (d *DuxServer) writeExplorerErr(c *duxConn, id, code string) {

@@ -6,8 +6,10 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"regexp"
+	"slices"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -21,6 +23,8 @@ import (
 type explorerBackend interface {
 	List(context.Context) ([]ExplorerItem, error)
 	Password(context.Context, string) ([]byte, error)
+	Details(context.Context, string) (ItemDetails, error)
+	Field(context.Context, string, int) ([]byte, error)
 }
 
 // AttachExplorer lets the Dux socket serve the vault explorer from b.
@@ -54,7 +58,9 @@ func (a explorerAdapter) Open(ctx context.Context) ([]ExplorerItem, *string, str
 	return items, <-hintCh, ""
 }
 
-func (a explorerAdapter) Password(ctx context.Context, itemID string) ([]byte, string) {
+// checkItem confirms in a fresh list that itemID is an item of one of the
+// allowed types ("login", "note"). It returns the backend or a code.
+func (a explorerAdapter) checkItem(ctx context.Context, itemID string, types ...string) (explorerBackend, string) {
 	be, ok := a.b.backend.(explorerBackend)
 	if !ok {
 		return nil, "unavailable"
@@ -66,21 +72,59 @@ func (a explorerAdapter) Password(ctx context.Context, itemID string) ([]byte, s
 	if err != nil {
 		return nil, a.failCode(ctx)
 	}
-	found := false
 	for _, item := range items {
-		if item.ID == itemID {
-			found = true
-			break
+		if item.ID == itemID && slices.Contains(types, item.Type) {
+			return be, ""
 		}
 	}
-	if !found {
-		return nil, "item-not-found"
+	return nil, "item-not-found"
+}
+
+// backendCode maps a Details or Field failure to a wire code.
+func (a explorerAdapter) backendCode(ctx context.Context, err error) string {
+	switch {
+	case errors.Is(err, errTooLarge):
+		return "too-large"
+	case errors.Is(err, errFieldNotFound):
+		return "field-not-found"
+	}
+	return a.failCode(ctx)
+}
+
+func (a explorerAdapter) Password(ctx context.Context, itemID string) ([]byte, string) {
+	be, code := a.checkItem(ctx, itemID, "login")
+	if code != "" {
+		return nil, code
 	}
 	pw, err := be.Password(ctx, itemID)
 	if err != nil {
 		return nil, a.failCode(ctx)
 	}
 	return pw, ""
+}
+
+func (a explorerAdapter) Details(ctx context.Context, itemID string) (ItemDetails, string) {
+	be, code := a.checkItem(ctx, itemID, "login", "note")
+	if code != "" {
+		return ItemDetails{}, code
+	}
+	det, err := be.Details(ctx, itemID)
+	if err != nil {
+		return ItemDetails{}, a.backendCode(ctx, err)
+	}
+	return det, ""
+}
+
+func (a explorerAdapter) Field(ctx context.Context, itemID string, index int) ([]byte, string) {
+	be, code := a.checkItem(ctx, itemID, "login", "note")
+	if code != "" {
+		return nil, code
+	}
+	val, err := be.Field(ctx, itemID, index)
+	if err != nil {
+		return nil, a.backendCode(ctx, err)
+	}
+	return val, ""
 }
 
 // Active-origin hint.
