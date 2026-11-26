@@ -4,14 +4,27 @@ Passman is designed to fill saved logins in Google Chrome on the desktop.
 The Chrome extension finds login forms. A Go broker owns vault access.
 Dux Shell asks the user to approve each fill.
 
+The broker is a systemd user service. It has two local sockets under
+`$XDG_RUNTIME_DIR/passman/`: `native.sock` for Chrome and `dux.sock` for Dux
+Shell. Chrome starts only a small relay, `passsman-bridge`. The relay checks the
+extension origin and copies messages to `native.sock`. It holds no vault data.
+
 Version 1 is fill only. Generation and save, save or update of typed
-credentials, one-time codes, and passkeys are out of scope. See
-[implementation status](IMPLEMENTATION-STATUS.md) for what the code supports today.
+credentials, one-time codes, and passkeys are out of scope. Dux Shell also
+gets a read-only vault explorer. See the
+[vault explorer ADR](docs/adr/vault-explorer.md).
+
+The broker side of this design is in the code. The Dux Shell plugin is not
+written yet. Without it, every fill ends with the message "Passman approval
+is not available". See [implementation status](IMPLEMENTATION-STATUS.md) for
+what the code supports today.
 
 ## Fill a login
 
 1. Click the button in the field or on the Chrome toolbar. Both show the
-   names of matching items, as `rbw get --raw` returns them in `.name`.
+   same list of names. A name is the `.name` of an item in `rbw list --raw`.
+   An item matches when one of its saved URIs has the same origin (scheme,
+   host, and port) as the page. Passman ignores the Bitwarden match type.
 2. Pick an identity. The extension sends its ID and the page origin to the
    broker. The form stays unchanged.
 3. The broker asks Dux Shell to open a popup below the Passman icon. The popup
@@ -31,9 +44,12 @@ credentials, one-time codes, and passkeys are out of scope. See
 | Green | `rbw` is unlocked. The broker has accepted the vault PIN. | Open the popup. |
 
 When the icon is red, the Chrome list directs you to the Passman icon in
-the Dux bar.
+the Dux bar. The broker never runs `rbw lock` or `rbw unlock`.
 
-PIN authorization expires on suspend, hibernate, or broker restart.
+The broker keeps the PIN state in memory only. PIN authorization expires on
+suspend, hibernate, or broker service restart. The broker holds a `logind`
+delay inhibitor lock to see suspend in time. It refuses PIN approval until it
+holds that lock.
 See the [vault states and PIN ADR](docs/adr/vault-states-and-pin.md).
 
 ## Documents
@@ -70,8 +86,8 @@ npm run typecheck:tests
 npm run test:unit
 ```
 
-Run `npm run test:browser` after you set up the browser and native test
-binaries. See the [test setup](tests/README.md#run-the-tests).
+Run `npm run test:browser` after you set up the browser and the native test
+hosts. See the [test setup](tests/README.md#run-the-tests).
 
 From `native/`:
 

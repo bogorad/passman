@@ -16,9 +16,13 @@ passkeys are outside version 1. Detection still distinguishes those roles.
 ## User interaction
 
 An in-field button and toolbar button open the same matching identity list.
-Each row shows the item name exactly as `rbw get --raw <id>` returns it in
-`.name`. The broker filters the JSON with `jq .name` and drops the rest,
-including the password, at once. Passman does not change the name.
+Each row shows the item name exactly as `rbw list --raw` returns it in
+`.name`. That output has no password. Passman does not change the name.
+
+An item matches when one of its saved URIs has the same origin (scheme,
+host, and port) as the recipient frame. Passman ignores the Bitwarden match
+type, because only `rbw get --raw` returns it and that output has the
+password. An item saved for another subdomain, scheme, or port does not match.
 
 The broker sends matching names only while `rbw` is unlocked.
 Otherwise, the list shows “Vault locked — click the Passman icon in the Dux
@@ -44,13 +48,19 @@ The page can cover or imitate it. The Dux popup is the trusted approval surface.
 The [vault-state ADR](docs/adr/vault-states-and-pin.md) defines icon colors and
 clicks. Dux uses only the `rbw unlocked` exit status for backend state. Non-zero
 means red. Clicking red runs `rbw unlock` with its graphical dialog. The broker
-supplies PIN state for yellow or green. `rbw` owns its backend lock timeout.
+supplies PIN state for yellow or green with a `state` message on the Dux
+socket. `rbw` owns its backend lock timeout. The broker never runs `rbw lock`
+or `rbw unlock`.
 
 The broker checks a stored verifier and never stores the PIN. The entered PIN
 passes only through Dux and the broker. Chrome receives no PIN or verifier.
+PIN authorization is a flag in broker memory.
 
 PIN authorization expires only on suspend, hibernate, or broker restart.
-The broker watches the `logind` sleep signal and cancels releases before sleep.
+The broker holds a `logind` delay inhibitor lock. On `PrepareForSleep` it
+expires the PIN, cancels pending approvals and grants, and tells Dux. It
+refuses PIN approval (`sleep-watch-unavailable`) until it holds the lock, and
+while the watcher is down. The watcher restarts with a 1 s to 60 s backoff.
 Screen lock and idle time do not expire PIN authorization. A locked backend
 prevents matching and release.
 
@@ -68,16 +78,24 @@ There is no second factor.
 | Chrome adapter | Establish context, track documents/roots, and target recipients. |
 | Content filler | Retain targets and check each approved write. |
 | Extension worker | Validate senders, coordinate requests, and cancel stale work. |
-| Broker native handler | Validate Chrome frames and return bounded responses. |
+| Relay (`passsman-bridge`) | Check the extension origin. Copy frames between Chrome and `native.sock`. |
+| Broker native handler | Validate frames and return bounded responses. |
 | Go broker | Own matching, origins, PIN, attempts, approval, grants, and `rbw`. |
-| Dux plugin | Show state and popup. Return the answer and PIN on the local socket. |
+| Dux plugin | Show state, popup, and explorer. Return the answer and PIN on `dux.sock`. Not written yet. |
 
-The Go broker is the Chrome native-messaging host and vault authority.
-Its local socket serves the Dux plugin.
+The Go broker is a systemd user service and the vault authority. It has two
+sockets under `%t/passman/`, from two socket units: `native.sock` for the
+relay and `dux.sock` for the Dux plugin. Chrome starts only the relay,
+`passsman-bridge`. The relay checks the extension origin argument against
+`/etc/passsman/native-bridge.json`, connects to `native.sock`, and copies
+bounded frames. It has no vault, PIN, or matching logic. The broker accepts a
+relay peer only with the same UID and the configured relay executable.
 
-Dux never runs `rbw get` or receives a login or password. The broker releases
-only one operation's approved fields. No vault database or other-site values
-reach Chrome. Credentials do not enter browser storage, attributes, clipboard,
+Dux never runs `rbw get`. For a fill, Dux receives no login or password. The
+broker releases only one operation's approved fields to Chrome. No vault
+database or other-site values reach Chrome. In the explorer, Dux receives item
+metadata (name, username, folder, URIs). It receives one password only when
+the user picks Reveal or Copy. See the [vault explorer ADR](docs/adr/vault-explorer.md). Credentials do not enter browser storage, attributes, clipboard,
 diagnostics, or durable queues. Keep item names in memory for the current
 site. Only reviewed mapping metadata can persist.
 
@@ -203,17 +221,21 @@ on Linux. The [TypeScript contract](src/contracts/broker.ts) and
 unknown keys before host operations. Malformed transport ends the connection.
 Reserve stdout for frames.
 
-The target exchanges follow. Name listing, Chrome item selection, and
-separate backend/PIN status still need schema work in the current contract.
+The exchanges follow. The [native README](native/README.md#native-protocol)
+lists the message types and error codes.
 
 | Exchange | Request content | Response content |
 | --- | --- | --- |
-| Associate | Version, request ID, allowed extension connection. | Connection result. |
-| Status | Version and request ID. | Backend availability and unlock state, plus PIN authorization state. |
-| Match | Validated current browser context. | Opaque item IDs and names for the recipient site, or locked/unavailable. |
-| Approve | Context, selected item ID, operation, and plan without values. | Denial, cancellation, or an origin-bound one-use grant. |
-| Release | Exact context, operation ID, plan digest, and grant ID. | Approved handle/value pairs once, or a fixed error code. |
-| Cancel | Request or grant identity. | Cancellation result. |
+| Associate (`native-associate`) | Version and request ID. | `native-status` with `rbw` lock state. |
+| Status (`native-status`) | Version and request ID. | `locked` only. Chrome never learns the PIN state. |
+| Match (`native-match`) | Validated current browser context. | `native-matches`: a list of `{id, name}` for the recipient origin, or an error such as `vault-locked`. |
+| Approve (`native-approve`) | Context, selected `itemId`, operation, and plan without values. | `native-approved` with an origin-bound one-use grant, or an error such as `item-not-found`, `dux-unavailable`, or `denied`. |
+| Release (`native-release`) | Exact context, operation ID, plan digest, and grant ID. | Approved handle/value pairs once, or a fixed error code. |
+| Cancel (`native-cancel`) | Grant identity. | Cancellation result. |
+| Active origin | Broker to extension: `native-active-origin-query`. | Extension to broker: `native-active-origin` with the origin and focus time, or `null`. Used for the explorer filter hint. |
+
+`native-lock` returns a status and changes nothing. `native-unlock` is
+rejected with `unsupported-operation`. Both exist for old extensions only.
 
 Bind each operation to session, profile/private context, tab/frame, document,
 origins, group revision, item/revision, digest, nonce, and expiry. The broker

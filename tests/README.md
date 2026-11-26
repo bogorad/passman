@@ -14,11 +14,14 @@ Use only synthetic values.
   exercises the production collector, lifecycle, and filler. Synthetic approval
   in this extension tests DOM behavior. The test extension has no native host
   permission or vault.
-- The native suite loads the packaged extension and separate synthetic hosts
-  through the browser's real native messaging transport. The configurable host
-  supports denial cases. The shim approves valid requests automatically.
-- Optional interactive tests use real Zenity windows with synthetic data.
-  This UI belongs to the current code. The target replaces it with Dux.
+- The native suite ([`native.spec.ts`](chromium/native.spec.ts)) loads the
+  packaged extension and separate synthetic hosts through the browser's real
+  native messaging transport. Each test picks a name in the popup list or the
+  in-field list. The synthetic host then acts as broker and fake Dux and
+  approves or denies. The configurable host supports denial, wrong PIN, a
+  later denial, and a second match. The shim approves valid requests
+  automatically. The suite does not test the Dux plugin, the user service, or
+  the sockets.
 
 The browser runner uses loopback HTTP with an ephemeral port and a disposable
 profile. It closes the browser and server before cleaning up. Two fixture
@@ -39,7 +42,6 @@ Build the browser test hosts from `native/`:
 mkdir -p ../build
 go build -o ../build/passsman-fixture-host ./cmd/passsman-fixture-host
 go build -o ../build/passsman-e2e-shim ./cmd/passsman-e2e-shim
-go build -o ../build/passsman-interactive-host ./cmd/passsman-interactive-host
 ```
 
 From the repository root, run `npm run test:browser`. It builds both extension
@@ -49,12 +51,13 @@ when a suitable display is available. The native suite sets
 A regular tab at `popup.html` fails the production sender check.
 See the [Playwright issue](https://github.com/microsoft/playwright/issues/26693).
 
-The interactive suite also needs `PASSSMAN_INTERACTIVE_UI_TESTS=1`,
-an isolated X11 `DISPLAY`, `GDK_BACKEND=x11`, `xdotool`, `maim`, and an
-absolute `PASSSMAN_INTERACTIVE_ZENITY` path. See the
+To run one file, add its name: `npm run test:browser -- native.spec.ts`.
+Run the native suite headless against a system Chromium with
+`PASSSMAN_CHROMIUM_EXECUTABLE=/path/to/chromium`. The hosts take their
+settings from the environment that `native.spec.ts` sets. See the
 [synthetic host contract](../native/README.md#synthetic-native-hosts).
-These tests exercise the existing host UI. Dux popup focus on Sway
-needs its own live check.
+No test here shows a real Dux popup. Dux popup focus on Sway needs its own
+live check.
 
 ## Add a behavior assertion
 

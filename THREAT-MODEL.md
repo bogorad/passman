@@ -15,6 +15,11 @@ current site only while `rbw` is unlocked. A name shows whatever the user put
 in it, for example a username. The list never shows a password.
 Keep this metadata in memory for the current site.
 
+The broker can ask the extension for the origin of the active tab, as a
+filter hint for the Dux explorer. The extension sends an origin and a focus
+time only. It stores no origin, and it answers `null` for private windows.
+The hint grants nothing.
+
 The Dux Shell popup is the trusted approval check. It opens from the Passman
 icon outside Chrome. It shows the item name and target site.
 Check both before you approve. For a distinct recipient frame origin, show both
@@ -32,10 +37,25 @@ clears all string copies. The extension leaves form submission to the user.
 ## Host and PIN
 
 Version 1 trusts all programs of the desktop user. A program of that user can
-act as the Dux socket peer and approve requests. Acting as a peer gives it no
-PIN from the broker. A same-user program can already read an unlocked `rbw`.
+act as the Dux socket peer and approve requests. The broker checks only that
+the Dux socket peer has its UID. Acting as a peer gives it no PIN from the
+broker, but it can supply a PIN guess. It can also use the vault explorer,
+which needs no PIN and returns any password on request while `rbw` is
+unlocked. A same-user program can already read an unlocked `rbw`.
 Beads issue `passman-9f0` tracks whether to run Dux in a dedicated systemd unit
-so the broker can check its peer cgroup.
+so the broker can check its peer cgroup. Version 1 accepts this risk. See the
+[vault explorer ADR](docs/adr/vault-explorer.md).
+
+Chrome starts the relay, `passsman-bridge`. The relay checks the extension
+origin argument. The broker accepts a relay connection only from its own UID
+and the configured relay executable. A program of the same user that runs
+that executable passes the check and can send browser requests. It still
+cannot give a PIN or an approval through that socket, because browser
+requests carry none and only Dux approves.
+
+Both sockets are mode `0600` in a `0700` directory under `%t/passman/`. The
+service runs with `NoNewPrivileges` and `ProtectSystem=strict`. This hardening
+is not tested on a live system yet.
 
 Dux sends the separate six-digit vault PIN to the broker when the icon is
 yellow. The broker keeps a verifier and enforces a strict attempt limit.
@@ -43,9 +63,10 @@ The attempt state persists on disk through restart. A failure to read or
 write that state must block verification. Keep the PIN out of native messages
 from Chrome. A valid PIN still requires a separate approval for each fill.
 
-PIN authorization expires on suspend, hibernate, or broker restart.
-The broker must watch the `logind` sleep signal. A screen lock leaves PIN
-authorization in place. The `rbw` agent owns its own lock state and timeout.
+PIN authorization is in broker memory. It expires on suspend, hibernate, or
+broker restart. The broker holds a `logind` delay inhibitor lock and watches
+the sleep signal. It refuses PIN approval until it holds that lock. A screen
+lock leaves PIN authorization in place. The `rbw` agent owns its own lock state and timeout.
 See the [vault states and PIN ADR](docs/adr/vault-states-and-pin.md).
 
 ## Fill guards

@@ -14,28 +14,34 @@ fallback for approval or release.
 
 The fixed host name is `com.kx71.passsman`. In the
 [template](native-host-manifest.template.json), replace the path placeholder
-with the absolute native executable path. Replace the ID placeholder with
-the exact extension ID. The manifest grants access to one extension origin.
-The native launcher must check the same origin. The stable ID and target
-install path are [open decisions](../open-decisions.md).
+with the absolute path of the relay executable, `passsman-bridge`. Replace the
+ID placeholder with the exact extension ID. The manifest grants access to one
+extension origin. The relay checks the same origin against
+`/etc/passsman/native-bridge.json`. The stable ID and target install path are
+[open decisions](../open-decisions.md). The `description` text in the template
+and in [manifest.json](manifest.json) still names rooms. That wording is old.
 
-The current room bridge and socket are prototype code that the target
-replaces. The existing manifest description still names that transport.
-The target Go native host talks to Dux Shell over a local socket for
-approval. See the [native README](../native/README.md).
+Chrome starts only the relay. The broker, `passsman-host`, is a systemd user
+service with two socket units (`native` and `dux`) under `%t/passman/`. The
+relay connects to `$XDG_RUNTIME_DIR/passman/native.sock`. The units and the
+two configuration files are described in the
+[native README](../native/README.md#processes-and-sockets). The
+[unit templates](../native/passsman-host.service.in) are not installed or
+tested on a live system yet.
 
-Use synthetic hosts only in disposable test profiles. The interactive host
-uses Zenity for real decisions with fake values. The test shim approves valid
-synthetic requests automatically. Neither host supplies the Dux integration.
+Use synthetic hosts only in disposable test profiles. They are the broker and
+a fake Dux in one process. The test shim approves valid synthetic requests
+automatically. Neither supplies the Dux integration.
 
 ## Current behavior
 
-- The field button and toolbar prepare a fill, request host approval,
-  revalidate the targets, and fill once in the selected document.
+- The field button and toolbar button show the same list of item names. A
+  pick asks the host for approval, revalidates the targets, and fills once in
+  the selected document.
 - The toolbar can preview manual assignments and import reviewed mappings.
   Mappings change field interpretation. The host still controls release.
-- Prototype generation, capture, and save controls exercise synthetic flows.
-  The [v1 design](../DESIGN.md) limits the release to fill.
+  Manual single-field fill uses the same name pick.
+- The version 1 UI has no generation, capture, save, or lock controls.
 - Cross-origin fills need both host approval and frame exposure proof.
   The current content adapter abstains when proof is missing.
 

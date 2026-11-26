@@ -1,42 +1,251 @@
 # Passman native broker
 
-This directory contains the Go broker, command adapters, native wire protocol,
-and synthetic test hosts. See the [design](../DESIGN.md) for the Dux approval
-path. See [implementation status](../IMPLEMENTATION-STATUS.md) for the gap
-between that design and the current code.
+This directory contains the Go broker, the relay, the wire protocols, and the
+synthetic test hosts. See the [design](../DESIGN.md) for the approval path.
+See [implementation status](../IMPLEMENTATION-STATUS.md) for the gap between
+that design and the current code. Nothing here has run as an installed
+service yet.
 
-## Current native protocol
+## Processes and sockets
+
+| Executable | Role |
+| --- | --- |
+| [`passsman-host`](cmd/passsman-host/main.go) | The broker. A systemd user service. It takes two sockets from socket activation and loads `/etc/passsman/host.json`. |
+| [`passsman-bridge`](cmd/passsman-bridge/main.go) | The relay. Chrome starts it as the native host. |
+
+The unit templates are [`passsman-host.service.in`](passsman-host.service.in),
+[`passsman-native.socket.in`](passsman-native.socket.in), and
+[`passsman-dux.socket.in`](passsman-dux.socket.in). The two socket units listen
+on `%t/passman/native.sock` and `%t/passman/dux.sock`. Each has mode `0600` in
+a `0700` directory. The file descriptor names are `native` and `dux`.
+`passsman-host` needs exactly these two descriptors (`LISTEN_FDS=2`).
+The service has hardening such as `NoNewPrivileges`, `PrivateTmp`, and
+`ProtectSystem=strict` with `ReadWritePaths`. The hardening is untested.
+
+The relay takes the extension origin from `argv[1]`, as Chrome supplies it. It
+reads `/etc/passsman/native-bridge.json`, which has one field:
+
+```json
+{"extensionOrigin": "chrome-extension://<32 letters a-p>/"}
+```
+
+The relay exits if `argv[1]` is not that origin. It connects to
+`$XDG_RUNTIME_DIR/passman/native.sock`. It checks that `XDG_RUNTIME_DIR` and
+`passman/` are owned by the user with mode `0700`, and that the broker peer has
+the same UID. Then it copies frames between Chrome and the broker.
+
+The broker accepts a relay connection only when the peer has the broker's UID
+and runs the configured relay executable. The Dux socket accepts one peer at a
+time, with the broker's UID. A second connection is closed at once.
+
+The broker reads `/etc/passsman/host.json`. Both files must be in a directory
+and file owned by root and not writable by group or others. The broker file
+has these fields. `host.json` rejects unknown fields.
+
+| Field | Meaning |
+| --- | --- |
+| `extensionOrigin` | The one allowed extension origin. |
+| `account` | Account name for the PIN verifier. Text, at most 128 bytes. |
+| `vaultPinHelper` | Absolute path of the vault-PIN verifier command. |
+| `vaultPinStore` | Absolute path of the verifier store. |
+| `rbw` | Absolute path of `rbw`. |
+| `rbwCache` | Absolute path of the `rbw` cache file. |
+| `attemptsPath` | Absolute path of the attempt counter file. |
+| `relayExecutable` | Absolute path of `passsman-bridge`. |
+
+All paths must be clean and absolute. See [`HostConfig`](host.go).
+
+## Native protocol
 
 The [Go protocol](protocol.go) and [TypeScript contract](../src/contracts/broker.ts)
-define bounded UTF-8 JSON with a four-byte little-endian length prefix on
-Linux. The maximum frame is 64,000 bytes. The broker validates required fields,
-rejects duplicate keys and unknown fields, and closes the connection on
-malformed frames. Errors use fixed codes. Requests cannot carry a PIN,
-a command, a socket path, an approval flag, or credential values.
+define bounded UTF-8 JSON with a four-byte little-endian length prefix. The
+maximum frame is 64,000 bytes. The version string is `passsman/1`. The broker
+rejects duplicate keys and unknown fields. It closes the connection on a
+malformed frame. Requests cannot carry a PIN, a command, a socket path, an
+approval flag, or credential values.
 
-The current protocol supports association, status, lock, approval, release,
-and cancellation. The host rejects standalone browser unlock. A second
-protocol supports synthetic generation and capture tests. The target still
-needs a name-list request and an approval request with a selection ID.
+Request types from the extension:
 
-Approval binds the plan to the session, origin, document, field handles and
-item revision. The broker reserves the operation before prompting. It consumes
-the grant before it reads any values. It checks state and item metadata again
-before release. The worker delivers once to the prepared document. A distinct
-embedding origin requires explicit approval for both origins and proof of
-frame exposure on the browser side. A new connection requires association and
-fresh approval.
+| Type | Use |
+| --- | --- |
+| `native-associate` | Start a session. The reply is `native-status`. |
+| `native-status` | The reply is `native-status` with `lock.locked`. The value is true when `rbw unlocked` fails. |
+| `native-match` | Needs `context`. The reply is `native-matches` with `items`: a list of `{"id", "name"}`. It needs no PIN and no Dux. |
+| `native-approve` | Needs `context`, `plan`, and `itemId`. The reply is `native-approved` with `grantId` and `grant`. |
+| `native-release` | Needs `context`, `operation`, and `grantId`. The reply is `native-released` with `values`. |
+| `native-cancel` | Needs `grantId`. The reply is `native-cancelled`. |
+| `native-lock` | Changes nothing. The reply is a `native-status`. Kept for old extensions. |
+| `native-unlock` | Rejected with `unsupported-operation`. |
+
+Example `native-match` exchange:
+
+```json
+{"version":"passsman/1","type":"native-match","requestId":"1","context":{"...":"..."}}
+{"version":"passsman/1","type":"native-matches","requestId":"1","items":[{"id":"<item UUID>","name":"Example"}]}
+```
+
+A reply has at most 64 items. A name is the `.name` of the item in
+`rbw list --raw`. An item matches when one of its saved URIs has the same
+origin as `context.frameOrigin`. The Bitwarden match type is ignored.
+`native-approve` fails with `item-not-found` unless the ID is in the current
+matches for that origin.
+
+Error replies have the type `native-error` and a fixed `code`. The codes for
+the pick-then-approve flow are:
+
+| Code | Meaning |
+| --- | --- |
+| `vault-locked` | `rbw unlocked` fails. |
+| `item-not-found` | The picked ID does not match this origin now. |
+| `dux-unavailable` | No Dux plugin is connected, or its connection ended. |
+| `dux-busy` | Dux already shows another prompt. |
+| `denied` | The user denied the fill, or the PIN was wrong. |
+| `rate-limited` | The PIN attempt delay is active, or another PIN prompt runs. |
+| `sleep-watch-unavailable` | The sleep watcher does not hold its inhibitor lock yet, so PIN approval is refused. |
+| `stale-context`, `replayed`, `expired`, `cancelled` | The operation, grant, or document is no longer valid. |
+| `invalid-request`, `not-associated`, `unsupported-operation`, `unavailable` | Bad input, a missing association, a refused operation, or a backend failure. |
+
+Other codes exist for the generation and capture protocol (`native-flow`). The
+real host has no adapter for that protocol, and no v1 UI uses it.
+
+The broker also sends one request of its own on the same port. The extension
+answers it. The answer is a filter hint for the explorer. It grants nothing.
+
+```json
+{"version":"passsman/1","type":"native-active-origin-query","requestId":"h-<hex>"}
+{"version":"passsman/1","type":"native-active-origin","requestId":"h-<hex>","origin":"https://example.com","focusedAt":1790000000000}
+```
+
+The extension answers with `"origin":null,"focusedAt":null` when it has no
+normal-window origin. The broker asks every associated session. It uses the
+answer with the latest `focusedAt` and waits at most one second in all.
+
+Approval binds the plan to the session, origin, document, field handles, and
+item. The broker reserves the operation before prompting. It consumes the grant
+before it reads any values. It checks state and item metadata again before
+release. The worker delivers once to the prepared document. A distinct
+embedding origin shows both origins in the Dux prompt. A new connection
+needs association and fresh approval.
+
+## Dux socket (`passman-dux/1`)
+
+The Dux plugin connects to `dux.sock`. Each message is one JSON object on one
+line, ended by LF, in UTF-8. The version is `passman-dux/1`. Dux sends lines of
+at most 4,096 bytes. The broker sends lines of at most 65,536 bytes. The broker
+rejects duplicate keys and unknown fields in a line from Dux. A bad line from
+Dux ends the connection. The `id` is 32 lowercase hex characters. The broker makes it for a
+prompt. Dux makes it for an explorer request.
+
+Dux checks `rbw unlocked` itself. The `state` message gives only the PIN state.
+
+### Broker to Dux: state, prompt, cancel
+
+The broker sends `state` when Dux connects, and after each change.
+`pin` is `"needed"` or `"given"`.
+
+```json
+{"version":"passman-dux/1","type":"state","pin":"needed"}
+```
+
+`prompt` asks for one approval. `embeddedIn` is present only for an embedded
+frame, and then `site` is the frame origin. `pinRequired` is true when the
+PIN is not authorized. `overwrite` is true when the fill may replace existing
+field values. `item` is the item name.
+
+```json
+{"version":"passman-dux/1","type":"prompt","id":"0123456789abcdef0123456789abcdef","item":"Example","site":"https://example.com","pinRequired":true,"overwrite":false}
+```
+
+`cancel` withdraws a prompt, for example when Chrome cancels or the PIN
+expires.
+
+```json
+{"version":"passman-dux/1","type":"cancel","id":"0123456789abcdef0123456789abcdef"}
+```
+
+### Dux to broker: answer
+
+Dux answers with the same `id`. `pin` is six ASCII digits. It must be present
+when the prompt had `pinRequired` true and `approved` is true. It must be absent
+otherwise. A mismatch ends the connection. An answer with an old `id` is
+ignored. After use the broker clears the PIN buffer.
+
+```json
+{"version":"passman-dux/1","type":"answer","id":"0123456789abcdef0123456789abcdef","approved":true,"pin":"123456"}
+{"version":"passman-dux/1","type":"answer","id":"0123456789abcdef0123456789abcdef","approved":false}
+```
+
+The broker shows one prompt at a time. A second fill gets `dux-busy`. A
+fill with no Dux gets `dux-unavailable`.
+
+### Explorer
+
+Dux sends `explorer-open` to get the items. It needs `rbw` unlocked and no PIN.
+Only one `explorer-open` runs at a time.
+
+```json
+{"version":"passman-dux/1","type":"explorer-open","id":"<hex>"}
+```
+
+The broker answers with one or more `explorer-items` lines, in chunks of at
+most 100 items and 40 KiB. The last line has `"done":true` and `hint`. `hint`
+is the active-tab origin from Chrome, or `null`. An item has `user` and
+`folder` as a string or `null`, and `uris` as a list. It never has a password.
+The broker skips an item whose JSON is over 16 KiB.
+
+```json
+{"version":"passman-dux/1","type":"explorer-items","id":"<hex>","items":[{"id":"<UUID>","name":"Example","user":"me","folder":null,"uris":["https://example.com"]}],"done":false}
+{"version":"passman-dux/1","type":"explorer-items","id":"<hex>","items":[],"done":true,"hint":"https://example.com"}
+```
+
+Dux sends `password` to reveal or copy one password. At most four such requests
+run at once.
+
+```json
+{"version":"passman-dux/1","type":"password","id":"<hex>","itemId":"<UUID>"}
+{"version":"passman-dux/1","type":"password","id":"<hex>","itemId":"<UUID>","password":"..."}
+```
+
+The broker reads only the password field of that ID with `rbw`, after it checks
+that the ID is in `rbw list --raw`. A failure gives `explorer-error`. The `code`
+is `vault-locked`, `unavailable`, `item-not-found`, or `busy`.
+
+```json
+{"version":"passman-dux/1","type":"explorer-error","id":"<hex>","code":"vault-locked"}
+```
+
+## Lock and PIN model
+
+The icon has three states. See the
+[vault states and PIN ADR](../docs/adr/vault-states-and-pin.md).
+
+- Red: `rbw unlocked` fails.
+- Yellow: `rbw` is unlocked and the PIN is not authorized.
+- Green: `rbw` is unlocked and the PIN is authorized.
+
+The broker never runs `rbw lock` or `rbw unlock`. `rbw` and its agent own the
+lock. The PIN state is in memory only.
+
+[`RunSleepWatch`](broker.go) runs the [`WatchSleep`](sleep_linux.go) watcher.
+It holds a `logind` delay inhibitor lock. On `PrepareForSleep` it expires the
+PIN, cancels pending approvals and grants, and tells Dux. If the bus fails, or
+the `logind` owner changes, the watcher stops. Then PIN approval fails with
+`sleep-watch-unavailable` until the watcher holds the lock again. A restart
+of the watcher uses a 1 s to 60 s backoff. A restart of the broker service
+also clears the PIN state.
 
 ## Current host adapters
 
 ### rbw adapter
 
 [`RBWBackend`](rbw.go) needs a configured `rbw` account and its pinentry.
-It lists metadata with `rbw list --raw`. It requests each approved field with
-`rbw get --field=username` or `rbw get --field=password` and passes the exact
-item UUID after `--`. It matches an exact canonical HTTP(S) origin.
-The adapter checks the cache revision and lock state. It filters the
-subprocess environment and preserves saved whitespace in returned fields.
+It lists metadata with `rbw list --raw`. The label of an item is its `.name`.
+It requests each approved field with `rbw get --field=username` or
+`rbw get --field=password` and passes the exact item UUID after `--`. It
+matches an exact canonical HTTP(S) origin from the saved URIs. The adapter
+checks the cache revision and `rbw unlocked`. The cache file must belong to the user. It
+may have group read, but no group write, no group execute, and no other bits. It filters the subprocess
+environment and preserves saved whitespace in returned fields.
 
 The adapter checks `rbw unlocked` before reads. The upstream list and get
 commands can invoke an unlock path. The broker also keeps a revocable gate,
@@ -45,12 +254,7 @@ fall back to name matching if the UUID disappears. Keep the item and cache
 revision checks around the read. The command paths are documented in the
 [upstream command implementation](https://github.com/doy/rbw/blob/master/src/bin/rbw/commands.rs).
 
-The current adapter builds the host label from `rbw list --raw` as name plus
-`(user)`. The target Chrome list shows only `.name` from `rbw get --raw <id>`,
-filtered with `jq .name`. The target Dux
-unlock action runs `rbw unlock` and lets `rbw` show its own dialog.
-
-### PIN and approval
+### PIN and attempts
 
 [`VaultPIN`](pin.go) calls the configured vault verifier with a fixed
 `verify` action and optional account argument. It sends six PIN digits on
@@ -61,32 +265,8 @@ verifier creation, change, and reset process is still open.
 atomically in a private directory. The current retry delay starts at one
 second and doubles up to 1,024 seconds. The broker persists the attempt before
 verification. Denial does not spend a PIN attempt. An error reading or writing
-the counter blocks verification. Success clears the counter.
-
-The current [Zenity `HostUI`](ui.go) combines the first PIN entry and
-approval. It lists vault matches after unlock and asks for an account if
-several match. Later requests still need approval. The current lock lifecycle
-belongs to this prototype. Dux replaces the dialogs, and the target expires
-PIN authorization on the `logind` sleep signal or broker restart. See the
-[vault states and PIN ADR](../docs/adr/vault-states-and-pin.md).
-
-### Prototype transport
-
-The current room bridge (`passsman-bridge`) relays framed messages to a
-Unix listener. The current room socket uses a peer policy that checks
-`SO_PEERCRED`, the exact executable, and a configured cgroup boundary.
-The relay checks the Chrome launch origin and the socket peer UID.
-Dux approval will use a separate local protocol. The target replaces
-this room bridge and socket.
-
-The current relay loads `/etc/passsman/native-bridge.json` with
-`extensionOrigin`, `socketPath`, and `hostUid`. The current
-[`passsman-host`](cmd/passsman-host/main.go) loads `/etc/passsman/host.json`
-and accepts one systemd listener. See [`HostConfig`](host.go) for the fields.
-Both loaders require protected host configuration. The real host uses a
-single broker lock beside the attempt counter. It clears inherited `rbw`
-unlock at startup and remains desktop-locked without a trusted session
-adapter. The socket and service templates describe this code path.
+the counter blocks verification. Success clears the counter. The host holds a
+file lock beside the counter, so only one broker runs per user.
 
 ## Synthetic native hosts
 
@@ -94,32 +274,24 @@ adapter. The socket and service templates describe this code path.
 | --- | --- |
 | `passsman-fixture-host` | Configurable allow and deny decisions. |
 | `passsman-e2e-shim` | Automatic approval of valid synthetic requests. |
-| `passsman-interactive-host` | Real Zenity dialogs with synthetic accounts and PIN. |
 
-Use only disposable browser profiles and fixture values with these binaries.
-They do not call `rbw` or load a real PIN store. See the
+These binaries are the broker and the fake Dux in one process. They serve
+fixed names (`Synthetic account`, and `Synthetic alternate account` when a
+second match is on) and read no vault. Chrome starts them as the native host
+with the extension origin as `argv[1]`. Use only disposable browser profiles
+and fixture values. See the
 [browser test setup](../tests/README.md#run-the-tests) for build commands.
 
 The launchers use `PASSSMAN_FIXTURE_MODE=synthetic-only`, an exact
-`PASSSMAN_FIXTURE_EXTENSION_ORIGIN`, an HTTP loopback
-`PASSSMAN_FIXTURE_ORIGIN`, and the literal test setting
-`PASSSMAN_FIXTURE_ROOM=internet`. The configurable host uses
-`PASSSMAN_FIXTURE_UNLOCK` and `PASSSMAN_FIXTURE_APPROVAL` to allow or deny.
-Set `PASSSMAN_FIXTURE_EMBEDDING=allow` only for fixture embedding approval.
-The shim and interactive host need an existing absolute
-`PASSSMAN_FIXTURE_TMPDIR`. Synthetic state is local to the fixture. The event
-log records counts of PIN prompts and approvals. It contains no values.
-
-The interactive host needs `PASSSMAN_INTERACTIVE_ZENITY` set to an absolute
-executable. Use `PASSSMAN_FIXTURE_MULTIPLE_MATCHES=allow` to test a second
-account. The exact extension-origin argument selects native stdio. Explicit
-`--listen` selects the current prototype room socket. The launcher supplies
-`PASSSMAN_INTERACTIVE_SOCKET`, `PASSSMAN_INTERACTIVE_BRIDGE`,
-`PASSSMAN_INTERACTIVE_PEER_UID`, and `PASSSMAN_INTERACTIVE_PEER_CGROUP`.
-The socket parent and `XDG_RUNTIME_DIR` must be private directories owned
-by the effective user. The fixture treats a lock record or invalid runtime
-directory as locked. The target removes this desktop-lock watcher and
-replaces the socket path described above.
+`PASSSMAN_FIXTURE_EXTENSION_ORIGIN`, and an HTTP loopback
+`PASSSMAN_FIXTURE_ORIGIN`. The configurable host uses
+`PASSSMAN_FIXTURE_UNLOCK` for the PIN check and `PASSSMAN_FIXTURE_APPROVAL`
+for the Dux answer. `PASSSMAN_FIXTURE_APPROVAL_AFTER_FIRST=deny` denies every
+approval after the first. Set `PASSSMAN_FIXTURE_EMBEDDING=allow` only for
+fixture embedding approval. Set `PASSSMAN_FIXTURE_MULTIPLE_MATCHES=allow` for
+a second item. The shim needs an existing absolute `PASSSMAN_FIXTURE_TMPDIR`.
+The event log there records counts of PIN prompts and approvals. It contains
+no values.
 
 ## Native checks
 
@@ -131,6 +303,8 @@ go test -race ./...
 go build ./cmd/...
 ```
 
-Go tests cover framing, origin authorization, denial, concurrent replay,
-item revision changes, attempt persistence, and lock transitions. Live Dux
-approval, PIN provisioning, and the target sleep watch need separate checks.
+Go tests cover framing, origin authorization, matching, denial, concurrent
+replay, item revision changes, attempt persistence, the Dux socket, the
+explorer, the relay peer check, and the sleep watcher on a fake bus. Live Dux
+approval, PIN provisioning, the installed units, and the real `logind` need
+separate checks.
