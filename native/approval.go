@@ -4,9 +4,14 @@ import "context"
 
 // approveRequest shows exactly one ALLOW/DENY decision. Before the first use of
 // this desktop-unlock period, the same dialog carries the separate vault PIN.
-// Metadata is unavailable until rbw unlock; multiple matches therefore require
-// one subsequent account-only chooser, without a second PIN or approval prompt.
-func (b *Broker) approveRequest(ctx context.Context, p Principal, c BrowserContext, plan FillPlan, authFlow, purpose string, regular func(context.Context, []Item) (Approval, error)) (Approval, []Item, string) {
+// Metadata is unavailable until rbw unlock, so a selected item is checked
+// against the matches only after the PIN step.
+//
+// selectedID is the item the user chose in the browser (fill requests). With
+// it, the host UI sees only that item and no account choice happens. Flow
+// requests pass "" and keep the old multi-item behaviour: after the first-request
+// PIN dialog, one match is taken, and several matches go to the regular approver.
+func (b *Broker) approveRequest(ctx context.Context, p Principal, c BrowserContext, plan FillPlan, authFlow, purpose, selectedID string, regular func(context.Context, []Item) (Approval, error)) (Approval, []Item, string) {
 	b.refresh(ctx)
 	b.mu.Lock()
 	locked, desktopLocked := b.locked, b.desktopLocked
@@ -24,7 +29,12 @@ func (b *Broker) approveRequest(ctx context.Context, p Principal, c BrowserConte
 			first = true
 			var pin []byte
 			var err error
-			approval, pin, err = b.config.FirstRequestUI.ApproveUnlock(ctx, p, c, plan, authFlow, purpose)
+			// The name is not readable yet; the host UI gets the ID only.
+			var selected Item
+			if selectedID != "" {
+				selected = Item{ID: selectedID, Origin: c.FrameOrigin}
+			}
+			approval, pin, err = b.config.FirstRequestUI.ApproveUnlock(ctx, p, c, plan, authFlow, purpose, selected)
 			defer clear(pin)
 			if err != nil {
 				return false, err
@@ -54,15 +64,24 @@ func (b *Broker) approveRequest(ctx context.Context, p Principal, c BrowserConte
 			allowed = append(allowed, item)
 		}
 	}
+	if selectedID != "" {
+		var chosen []Item
+		for _, item := range allowed {
+			if item.ID == selectedID {
+				chosen = []Item{item}
+				break
+			}
+		}
+		if chosen == nil {
+			return Approval{}, nil, "item-not-found"
+		}
+		allowed = chosen
+	}
 	if len(allowed) == 0 {
 		return Approval{}, nil, "denied"
 	}
-	if first {
-		if len(allowed) == 1 {
-			approval.ItemID = allowed[0].ID
-		} else {
-			approval.ItemID, err = b.config.FirstRequestUI.SelectAccount(ctx, p, c, plan, append([]Item(nil), allowed...))
-		}
+	if first && (selectedID != "" || len(allowed) == 1) {
+		approval.ItemID = allowed[0].ID
 	} else {
 		approval, err = regular(ctx, append([]Item(nil), allowed...))
 	}

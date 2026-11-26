@@ -48,7 +48,7 @@ type flowFirstPopup struct {
 	beforePrompt func()
 }
 
-func (p *flowFirstPopup) ApproveUnlock(ctx context.Context, _ Principal, _ BrowserContext, _ FillPlan, flow, purpose string) (Approval, []byte, error) {
+func (p *flowFirstPopup) ApproveUnlock(ctx context.Context, _ Principal, _ BrowserContext, _ FillPlan, flow, purpose string, _ Item) (Approval, []byte, error) {
 	p.prompts++
 	p.flow = flow
 	p.purpose = purpose
@@ -59,12 +59,6 @@ func (p *flowFirstPopup) ApproveUnlock(ctx context.Context, _ Principal, _ Brows
 		return Approval{}, nil, nil
 	}
 	return Approval{AllowOnce: true}, []byte(p.pin), nil
-}
-func (p *flowFirstPopup) SelectAccount(_ context.Context, _ Principal, _ BrowserContext, _ FillPlan, items []Item) (string, error) {
-	if len(items) != 1 {
-		return "", errors.New("synthetic account unavailable")
-	}
-	return items[0].ID, nil
 }
 
 func firstFlowRig(t *testing.T) (*rig, *flowHostFixture, *syntheticDiceware, *flowPINFixture, *flowFirstPopup) {

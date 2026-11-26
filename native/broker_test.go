@@ -73,12 +73,12 @@ type testApprover struct {
 	before           func()
 }
 
-func (a *testApprover) Approve(_ context.Context, _ Principal, _ BrowserContext, _ FillPlan, items []Item) (Approval, error) {
+func (a *testApprover) Approve(_ context.Context, _ Principal, _ BrowserContext, _ FillPlan, item Item) (Approval, error) {
 	a.calls.Add(1)
 	if a.before != nil {
 		a.before()
 	}
-	return Approval{ItemID: items[0].ID, AllowOnce: a.allow, AllowEmbedding: a.embedding}, nil
+	return Approval{ItemID: item.ID, AllowOnce: a.allow, AllowEmbedding: a.embedding}, nil
 }
 
 type rig struct {
@@ -133,6 +133,7 @@ func (r *rig) approve(t *testing.T) Response {
 	q := request("native-approve")
 	q.Context = &c
 	q.Plan = &p
+	q.ItemID = "fixture-account"
 	response := r.s.Handle(context.Background(), q)
 	if response.Type != "native-approved" {
 		t.Fatalf("approve: %+v", response)
@@ -158,6 +159,7 @@ func TestCompletedApprovalRequestDoesNotCancelRelease(t *testing.T) {
 	q := request("native-approve")
 	q.Context = &c
 	q.Plan = &p
+	q.ItemID = "fixture-account"
 	approval := r.s.Handle(ctx, q)
 	cancel()
 	if approval.Type != "native-approved" {
@@ -196,6 +198,7 @@ func TestDenyAndLockedHaveZeroExtraction(t *testing.T) {
 	q := request("native-approve")
 	q.Context = &c
 	q.Plan = &p
+	q.ItemID = "fixture-account"
 	if out := r.s.Handle(context.Background(), q); out.Code != "locked" {
 		t.Fatal("locked approve accepted")
 	}
@@ -246,6 +249,7 @@ func TestConcurrentApprovePromptsOnce(t *testing.T) {
 	q := request("native-approve")
 	q.Context = &c
 	q.Plan = &p
+	q.ItemID = "fixture-account"
 	done := make(chan Response)
 	go func() { done <- r.s.Handle(context.Background(), q) }()
 	<-entered
@@ -297,7 +301,8 @@ func TestExactOriginAndExplicitEmbedding(t *testing.T) {
 			q := request("native-approve")
 			q.Context = &c
 			q.Plan = &p
-			if out := r.s.Handle(context.Background(), q); out.Code != "denied" {
+			q.ItemID = "fixture-account"
+			if out := r.s.Handle(context.Background(), q); out.Code != "item-not-found" {
 				t.Fatal("non-exact origin accepted")
 			}
 		})
@@ -313,6 +318,7 @@ func TestExactOriginAndExplicitEmbedding(t *testing.T) {
 		q := request("native-approve")
 		q.Context = &c
 		q.Plan = &p
+		q.ItemID = "fixture-account"
 		out := r.s.Handle(context.Background(), q)
 		if (out.Type == "native-approved") != embedding {
 			t.Fatal("embedding decision ignored")
@@ -517,6 +523,7 @@ func TestRoleSourceRestrictions(t *testing.T) {
 		q := request("native-approve")
 		q.Context = &c
 		q.Plan = &p
+		q.ItemID = "fixture-account"
 		if out := r.s.Handle(context.Background(), q); out.Code != "invalid-request" {
 			t.Fatalf("saved password accepted for %s", role)
 		}

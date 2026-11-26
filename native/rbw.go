@@ -39,6 +39,11 @@ type rbwEntry struct {
 	Type   *string  `json:"type"`
 }
 
+// itemName is the one place that decides the label shown to the user: the
+// item's rbw .name, exactly as rbw returns it. No username or other suffix.
+// The caller must have checked entry.Name is not nil.
+func itemName(entry rbwEntry) string { return *entry.Name }
+
 func (r *RBWBackend) guarded(ctx context.Context) (context.Context, context.CancelFunc, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -147,12 +152,10 @@ func (r *RBWBackend) Matches(ctx context.Context, origin string) ([]Item, error)
 		if !match {
 			continue
 		}
-		label := *entry.Name
-		if entry.User != nil && *entry.User != "" {
-			label += " (" + *entry.User + ")"
-		}
+		// A bad name hides only this item; it does not fail the whole list.
+		label := itemName(entry)
 		if !validText(label, 512) {
-			return nil, errInvalid
+			continue
 		}
 		encoded, _ := json.Marshal(entry)
 		digest := sha256.Sum256(append(encoded, []byte(revision)...))

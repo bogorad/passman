@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net/url"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 )
@@ -68,7 +69,22 @@ type Request struct {
 	Plan      *FillPlan          `json:"plan,omitempty"`
 	GrantID   string             `json:"grantId,omitempty"`
 	Flow      *FlowCommand       `json:"flow,omitempty"`
+	ItemID    string             `json:"itemId,omitempty"`
 }
+
+// MatchItem is the only item metadata a native-match reply discloses.
+type MatchItem struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// MaxMatchItems bounds one native-match reply.
+const MaxMatchItems = 64
+
+var fixtureItemID = regexp.MustCompile(`^fixture-account(-2)?$`)
+
+func validItemID(s string) bool { return rbwID.MatchString(s) || fixtureItemID.MatchString(s) }
+
 type LockState struct {
 	Version   string `json:"version"`
 	Type      string `json:"type"`
@@ -85,6 +101,24 @@ type Response struct {
 	Values    map[string]string `json:"values,omitempty"`
 	Lock      *LockState        `json:"lock,omitempty"`
 	Flow      *FlowReply        `json:"flow,omitempty"`
+	// Items is sent only for native-matches (as [] when empty).
+	Items []MatchItem `json:"-"`
+}
+
+// MarshalJSON adds "items" only for native-matches, even when it is empty.
+func (r Response) MarshalJSON() ([]byte, error) {
+	type plain Response
+	if r.Type != "native-matches" {
+		return json.Marshal(plain(r))
+	}
+	items := r.Items
+	if items == nil {
+		items = []MatchItem{}
+	}
+	return json.Marshal(struct {
+		plain
+		Items []MatchItem `json:"items"`
+	}{plain(r), items})
 }
 
 var errInvalid = errors.New("invalid-request")
@@ -133,7 +167,7 @@ func validateRequest(r Request) error {
 		return errInvalid
 	}
 	if r.Type == "native-flow" {
-		if r.Context != nil || r.Operation != nil || r.Plan != nil || r.GrantID != "" || r.Flow == nil {
+		if r.Context != nil || r.Operation != nil || r.Plan != nil || r.GrantID != "" || r.ItemID != "" || r.Flow == nil {
 			return errInvalid
 		}
 		return validateFlowCommand(*r.Flow)
@@ -141,9 +175,16 @@ func validateRequest(r Request) error {
 	if r.Flow != nil {
 		return errInvalid
 	}
+	if r.ItemID != "" && r.Type != "native-approve" {
+		return errInvalid
+	}
 	switch r.Type {
 	case "native-associate", "native-lock", "native-unlock", "native-status":
 		if r.Context != nil || r.Operation != nil || r.Plan != nil || r.GrantID != "" {
+			return errInvalid
+		}
+	case "native-match":
+		if r.Context == nil || !validDocument(r.Context.DocumentIdentity) || r.Context.TabID < 0 || r.Context.FrameID < 0 || r.Operation != nil || r.Plan != nil || r.GrantID != "" {
 			return errInvalid
 		}
 	case "native-approve", "native-release":
@@ -151,7 +192,7 @@ func validateRequest(r Request) error {
 			return errInvalid
 		}
 		if r.Type == "native-approve" {
-			if r.Operation != nil || r.GrantID != "" || r.Plan == nil || !validText(r.Plan.OperationID, 512) || !validText(r.Plan.PlanDigest, 128) || !sameDocument(r.Plan.Document, r.Context.DocumentIdentity) || validatePlan(*r.Plan) != nil {
+			if !validItemID(r.ItemID) || r.Operation != nil || r.GrantID != "" || r.Plan == nil || !validText(r.Plan.OperationID, 512) || !validText(r.Plan.PlanDigest, 128) || !sameDocument(r.Plan.Document, r.Context.DocumentIdentity) || validatePlan(*r.Plan) != nil {
 				return errInvalid
 			}
 		} else if r.Plan != nil || r.Operation == nil || !validText(r.GrantID, 512) || !validText(r.Operation.OperationID, 512) || !validText(r.Operation.PlanDigest, 128) {
@@ -310,9 +351,12 @@ func DecodeRequest(data []byte) (Request, error) {
 	}
 	allowed := map[string]bool{"version": true, "type": true, "requestId": true}
 	switch kind {
+	case "native-match":
+		allowed["context"] = true
 	case "native-approve":
 		allowed["context"] = true
 		allowed["plan"] = true
+		allowed["itemId"] = true
 	case "native-release":
 		allowed["context"] = true
 		allowed["operation"] = true

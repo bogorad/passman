@@ -192,7 +192,7 @@ func decodeFlowEnvelope(data []byte, fields map[string]json.RawMessage) (Request
 	if action == "prepare" {
 		// Reuse the complete strict plan/context decoder through a value-free legacy
 		// approval envelope, then apply the additional explicit flow constraints.
-		probe, _ := json.Marshal(map[string]any{"version": Version, "type": "native-approve", "requestId": "flow-schema", "context": flow["context"], "plan": flow["plan"]})
+		probe, _ := json.Marshal(map[string]any{"version": Version, "type": "native-approve", "requestId": "flow-schema", "itemId": "fixture-account", "context": flow["context"], "plan": flow["plan"]})
 		if _, err := DecodeRequest(probe); err != nil {
 			return result, errInvalid
 		}
@@ -423,7 +423,7 @@ func (s *Session) prepareFlow(ctx context.Context, requestID string, command Flo
 		b.mu.Unlock()
 		return reject(code)
 	}
-	approval, allowed, code := b.approveRequest(callCtx, s.principal, *command.Context, plan, command.AuthFlow, command.Purpose, func(ctx context.Context, items []Item) (Approval, error) {
+	approval, allowed, code := b.approveRequest(callCtx, s.principal, *command.Context, plan, command.AuthFlow, command.Purpose, "", func(ctx context.Context, items []Item) (Approval, error) {
 		return b.config.Flows.Approver.ApproveFlow(ctx, s.principal, *command.Context, plan, command.AuthFlow, command.Purpose, items)
 	})
 	if code != "" {
