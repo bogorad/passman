@@ -1,14 +1,18 @@
 import { parseBrowserContext, parseFillPlan, type AuthFlow, type BrowserContext, type FillOutcome, type FillPlan } from '../contracts/index.js';
+import { itemText, MAX_MATCH_ITEMS, type MatchItem } from '../contracts/broker.js';
 import type { AccountFlow } from '../contracts/flow-wire.js';
 
 export const EXTENSION_VERSION = 'passsman-extension/1';
-export const LOCKED_TEXT = 'Form detected, but vault locked';
+/** Exact text for a locked vault. The em dash is U+2014. */
+export const LOCKED_LINE = 'Vault locked — click the Passman icon in the Dux bar';
+export const EMPTY_LINE = 'No saved logins for this site';
+/** A name list for one site, or one fixed error code. Names live in memory only. */
+export type MatchesReply = { readonly items: readonly MatchItem[] } | { readonly code: string };
 export interface Status { readonly available: boolean; readonly locked: boolean; readonly expiresAt: number | null; readonly code: string }
 export const UNAVAILABLE: Status = { available: false, locked: true, expiresAt: null, code: 'native-unavailable' };
 export interface GroupSummary { readonly groupHandle: string; readonly flow: AuthFlow; readonly fieldCount: number }
 export interface FrameSummary { readonly context: BrowserContext; readonly groups: readonly GroupSummary[] }
-export interface PendingSummary { readonly context: BrowserContext; readonly operationId: string; readonly groupHandle: string; readonly authFlow: AccountFlow; readonly state: 'generated' | 'captured'; readonly expiresAt: number }
-export interface PopupSnapshot { readonly status: Status; readonly frames: readonly FrameSummary[]; readonly pending: readonly PendingSummary[] }
+export interface PopupSnapshot { readonly status: Status; readonly frames: readonly FrameSummary[] }
 
 export function accountFlow(value: unknown): AccountFlow {
   if (typeof value !== 'string' || !['login', 'reauthentication', 'registration', 'password-change', 'password-reset'].includes(value)) throw new TypeError('unsupported-flow');
@@ -50,11 +54,53 @@ export function parseOutcome(value: unknown): FillOutcome {
   return v.status === 'filled' ? { status: v.status, completedHandles } : { status: v.status, completedHandles, reason: text(v.reason, 160) };
 }
 
+/** Strict parse of a worker reply. Throws on any unknown key or bad item. */
+export function parseMatchesReply(value: unknown): MatchesReply {
+  if (value && typeof value === 'object' && !Array.isArray(value) && 'code' in value) {
+    return { code: text(record(value, ['code']).code, 96) };
+  }
+  const v = record(value, ['items']);
+  if (!Array.isArray(v.items) || v.items.length > MAX_MATCH_ITEMS) throw new TypeError('invalid-items');
+  return { items: v.items.map((entry): MatchItem => {
+    const item = record(entry, ['id', 'name']);
+    return { id: itemText(item.id), name: itemText(item.name) };
+  }) };
+}
+/** The one line shown instead of a list, or null when rows are shown. */
+export function matchesLine(reply: MatchesReply): string | null {
+  if ('code' in reply) return explain(reply.code);
+  return reply.items.length === 0 ? EMPTY_LINE : null;
+}
+/** Messages from a content script never carry a context. The worker uses the
+ * context it registered for the sender frame. */
+export function parseContentMatches(raw: unknown): void {
+  const v = record(raw, ['version', 'type']);
+  if (v.version !== EXTENSION_VERSION || v.type !== 'matches') throw new TypeError('invalid-message');
+}
+export function parseContentActivate(raw: unknown): { groupHandle: string; itemId: string } {
+  const v = record(raw, ['version', 'type', 'groupHandle', 'itemId']);
+  if (v.version !== EXTENSION_VERSION || v.type !== 'activate') throw new TypeError('invalid-message');
+  return { groupHandle: text(v.groupHandle), itemId: itemText(v.itemId) };
+}
+export function parsePopupMatches(raw: unknown): unknown {
+  const v = record(raw, ['version', 'type', 'context']);
+  if (v.version !== EXTENSION_VERSION || v.type !== 'matches') throw new TypeError('invalid-message');
+  return v.context;
+}
+export function parsePopupActivate(raw: unknown): { context: unknown; groupHandle: string; itemId: string } {
+  const v = record(raw, ['version', 'type', 'context', 'groupHandle', 'itemId']);
+  if (v.version !== EXTENSION_VERSION || v.type !== 'activate') throw new TypeError('invalid-message');
+  return { context: v.context, groupHandle: text(v.groupHandle), itemId: itemText(v.itemId) };
+}
+
 /** Message text is fixed local copy. Raw native errors and page strings stay out. */
 export function explain(code: string): string {
   const copy: Readonly<Record<string, string>> = {
     'native-unavailable': 'Password manager unavailable. The host connection is not available.',
-    'vault-locked': 'Vault locked. Select a form to request host approval.',
+    'vault-locked': LOCKED_LINE,
+    'dux-unavailable': 'Passman approval is not available — start Dux Shell',
+    'item-not-found': 'This item no longer matches this site',
+    'no-matches': EMPTY_LINE,
     'rate-limited': 'The host PIN attempt limit was reached. No credentials were released.',
     'locked': 'The host is locked. Unlock the desktop, then select the form again.',
     'locked-or-expired': 'The host locked or this approval expired. Select the form again.',

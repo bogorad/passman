@@ -1,5 +1,13 @@
 import { CONTRACT_VERSION, parseBrowserContext, parseFillGrant, parseFillPlan, type BrowserContext, type FillGrant, type FillPlan, type LockStateMessage, type OperationIdentity } from './index.js';
 
+/** One saved login offered for the current site. `name` is the host display
+ * string only. It is never a password and the browser never persists it. */
+export interface MatchItem { readonly id: string; readonly name: string }
+export const MAX_MATCH_ITEMS = 64;
+/** Codes the host adds for the pick-then-approve flow. Other codes stay opaque. */
+export const MATCH_ERROR_CODES = ['vault-locked', 'item-not-found', 'dux-unavailable'] as const;
+export type MatchErrorCode = typeof MATCH_ERROR_CODES[number];
+
 /** This is the native transport, not a page-facing authority interface.
  * Unlock and approval invoke host UI; the browser cannot submit a PIN. */
 export type BrokerRequest = {
@@ -7,7 +15,8 @@ export type BrokerRequest = {
   readonly requestId: string;
 } & (
   | { readonly type: 'native-associate' | 'native-status' | 'native-lock' | 'native-unlock' }
-  | { readonly type: 'native-approve'; readonly context: BrowserContext; readonly plan: FillPlan }
+  | { readonly type: 'native-match'; readonly context: BrowserContext }
+  | { readonly type: 'native-approve'; readonly context: BrowserContext; readonly plan: FillPlan; readonly itemId: string }
   | { readonly type: 'native-release'; readonly context: BrowserContext; readonly operation: OperationIdentity; readonly grantId: string }
   | { readonly type: 'native-cancel'; readonly grantId: string }
 );
@@ -16,6 +25,7 @@ export type BrokerResponse = {
   readonly version: typeof CONTRACT_VERSION;
   readonly requestId: string;
 } & (
+  | { readonly type: 'native-matches'; readonly items: readonly MatchItem[] }
   | { readonly type: 'native-approved'; readonly grantId: string; readonly grant: FillGrant }
   | { readonly type: 'native-released'; readonly grant: FillGrant; readonly values: Readonly<Record<string, string>> }
   | { readonly type: 'native-status'; readonly lock: LockStateMessage }
@@ -33,13 +43,28 @@ function text(value: unknown, max = 512): string {
   if (typeof value !== 'string' || value.length === 0 || value.length > max) throw new TypeError('invalid native string');
   return value;
 }
+/** Mirrors the Go validText rule: non-empty, at most 512 UTF-8 bytes, well
+ * formed, and no NUL, CR or LF. */
+export function itemText(value: unknown): string {
+  if (typeof value !== 'string' || value.length === 0 || /[\u0000\r\n]/.test(value)) throw new TypeError('invalid native item text');
+  try { encodeURIComponent(value); } catch { throw new TypeError('invalid native item text'); }
+  if (new TextEncoder().encode(value).length > 512) throw new TypeError('invalid native item text');
+  return value;
+}
+export function parseMatchItems(value: unknown): readonly MatchItem[] {
+  if (!Array.isArray(value) || value.length > MAX_MATCH_ITEMS) throw new TypeError('invalid native items');
+  return value.map((entry): MatchItem => {
+    const item = record(entry, ['id', 'name']);
+    return { id: itemText(item.id), name: itemText(item.name) };
+  });
+}
 function operation(value: unknown): OperationIdentity {
   const item = record(value, ['operationId', 'planDigest']);
   return { operationId: text(item.operationId), planDigest: text(item.planDigest, 128) };
 }
 
 export function parseBrokerRequest(value: unknown): BrokerRequest {
-  const header = record(value, ['version', 'requestId', 'type', 'context', 'operation', 'plan', 'grantId']);
+  const header = record(value, ['version', 'requestId', 'type', 'context', 'operation', 'plan', 'grantId', 'itemId']);
   if (header.version !== CONTRACT_VERSION) throw new TypeError('invalid native version');
   const base = { version: CONTRACT_VERSION, requestId: text(header.requestId) };
   const simple = ['native-associate', 'native-status', 'native-lock', 'native-unlock'] as const;
@@ -48,9 +73,12 @@ export function parseBrokerRequest(value: unknown): BrokerRequest {
     return { ...base, type: header.type as typeof simple[number] };
   }
   switch (header.type) {
+    case 'native-match':
+      record(value, ['version', 'requestId', 'type', 'context']);
+      return { ...base, type: header.type, context: parseBrowserContext(header.context) };
     case 'native-approve':
-      record(value, ['version', 'requestId', 'type', 'context', 'plan']);
-      return { ...base, type: header.type, context: parseBrowserContext(header.context), plan: parseFillPlan(header.plan) };
+      record(value, ['version', 'requestId', 'type', 'context', 'plan', 'itemId']);
+      return { ...base, type: header.type, context: parseBrowserContext(header.context), plan: parseFillPlan(header.plan), itemId: itemText(header.itemId) };
     case 'native-release':
       record(value, ['version', 'requestId', 'type', 'context', 'operation', 'grantId']);
       return { ...base, type: header.type, context: parseBrowserContext(header.context), operation: operation(header.operation), grantId: text(header.grantId) };
@@ -62,10 +90,13 @@ export function parseBrokerRequest(value: unknown): BrokerRequest {
 }
 
 export function parseBrokerResponse(value: unknown): BrokerResponse {
-  const header = record(value, ['version', 'requestId', 'type', 'grantId', 'grant', 'values', 'lock', 'code']);
+  const header = record(value, ['version', 'requestId', 'type', 'grantId', 'grant', 'values', 'lock', 'code', 'items']);
   if (header.version !== CONTRACT_VERSION) throw new TypeError('invalid native version');
   const base = { version: CONTRACT_VERSION, requestId: text(header.requestId) };
   switch (header.type) {
+    case 'native-matches':
+      record(value, ['version', 'requestId', 'type', 'items']);
+      return { ...base, type: header.type, items: parseMatchItems(header.items) };
     case 'native-approved':
       record(value, ['version', 'requestId', 'type', 'grantId', 'grant']);
       return { ...base, type: header.type, grantId: text(header.grantId), grant: parseFillGrant(header.grant) };
@@ -93,4 +124,14 @@ export function parseBrokerResponse(value: unknown): BrokerResponse {
       return { ...base, type: header.type, code: text(header.code, 96) };
     default: throw new TypeError('unknown native response');
   }
+}
+
+export function matchRequest(requestId: string, context: BrowserContext): BrokerRequest {
+  return parseBrokerRequest({ version: CONTRACT_VERSION, type: 'native-match', requestId, context });
+}
+export function approveRequest(requestId: string, context: BrowserContext, plan: FillPlan, itemId: string): BrokerRequest {
+  return parseBrokerRequest({ version: CONTRACT_VERSION, type: 'native-approve', requestId, context, plan, itemId });
+}
+export function matchesResponse(requestId: string, items: readonly MatchItem[]): BrokerResponse {
+  return parseBrokerResponse({ version: CONTRACT_VERSION, type: 'native-matches', requestId, items });
 }
