@@ -157,3 +157,12 @@ test('without a handler a query is dropped and nothing is sent', async () => {
   assert.equal(drops.length, 0);
   native.disconnect();
 });
+
+test('seed uses focusedAt 1 and a later real focus uses the clock', async () => {
+  let clock = 5000;
+  const tracker = new FocusTracker(fake(), () => clock);
+  await tracker.seed(1);
+  assert.equal((await tracker.current())?.focusedAt, 1);
+  await tracker.focusChanged(1);
+  assert.equal((await tracker.current())?.focusedAt, 5000);
+});

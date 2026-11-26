@@ -3,6 +3,7 @@ import { parseBrowserContext, parseFieldObservation, type BrowserContext, type F
 import { ManualSelectionSession, MappingRepository, parseRuleDefinition } from '../rules/index.js';
 import { FocusTracker, answerActiveOrigin } from './active-origin.js';
 import { NativeClient, token } from './native.js';
+import { Reconnector, startKeepAlive } from './reconnect.js';
 import {
   EXTENSION_VERSION, UNAVAILABLE, assertFillable, assertListed, parseContentActivate, parseContentMatches, parseOutcome, parseManualConfirm, parseManualPreview, parsePopupActivate, parsePopupMatches, planReply, record, text,
   type FrameSummary, type GroupSummary, type MatchesReply, type PopupSnapshot, type Status,
@@ -35,11 +36,18 @@ if (!chrome.extension.inIncognitoContext) {
   void chrome.windows.getLastFocused({ windowTypes: ['normal'] }).then((win) => (win.id === undefined ? undefined : focus.seed(win.id))).catch(() => {});
 }
 
+// The normal instance keeps the native port open so the host can ask for the active origin.
+const keepOpen = !chrome.extension.inIncognitoContext;
+function connectNow(): void {
+  void refreshStatus().then((state) => { if (!state.available) reconnector.schedule(); });
+}
+const reconnector = new Reconnector(connectNow);
 const native = new NativeClient(() => {
   associated = false; status = UNAVAILABLE;
   active.clear();
   manual.clear(); selections.clear();
   void broadcastStatus();
+  if (keepOpen) reconnector.schedule();
 }, (query) => answerActiveOrigin(query, focus));
 const registry = new ChromeFrameRegistry(chrome, (context, reason) => {
   contexts.delete(key(context));
@@ -85,6 +93,7 @@ async function refreshStatus(): Promise<Status> {
       const result = await native.request({ type: associated ? 'native-status' : 'native-associate' });
       if (result.type !== 'native-status') throw new Error('native-unavailable');
       associated = true;
+      reconnector.success();
       const locked = result.lock.locked || (result.lock.expiresAt !== null && result.lock.expiresAt <= Date.now());
       const becameLocked = !status.locked && locked;
       status = { available: true, locked, expiresAt: result.lock.expiresAt, code: locked ? 'vault-locked' : 'unlocked' };
@@ -324,3 +333,4 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, respond) => {
   return true;
 });
 void broadcastStatus();
+startKeepAlive(chrome.extension.inIncognitoContext, connectNow);

@@ -19,18 +19,19 @@ export class FocusTracker {
   constructor(private readonly chromeApi: ActiveOriginChrome, private readonly now: () => number = Date.now) {}
 
   /** Call from `chrome.windows.onFocusChanged`. Focus loss and other windows keep the old value. */
-  async focusChanged(windowId: number): Promise<void> {
+  async focusChanged(windowId: number, at?: number): Promise<void> {
     if (windowId < 0) return;
     try {
       const win = await this.chromeApi.getWindow(windowId);
       if (!win || win.incognito || win.type !== 'normal') return;
       this.windowId = windowId;
-      this.focusedAt = this.now();
+      this.focusedAt = at ?? this.now();
     } catch { /* The window closed. Keep the old value. */ }
   }
 
-  /** Call once at worker start for the window that is already focused. */
-  seed(windowId: number): Promise<void> { return this.windowId === null ? this.focusChanged(windowId) : Promise.resolve(); }
+  /** Call once at worker start for the window that is already focused. The seed
+   * time is 1, so a real focus event in any profile always wins over it. */
+  seed(windowId: number): Promise<void> { return this.windowId === null ? this.focusChanged(windowId, 1) : Promise.resolve(); }
 
   windowClosed(windowId: number): void {
     if (this.windowId === windowId) { this.windowId = null; this.focusedAt = null; }
