@@ -20,7 +20,7 @@ func TestDesktopStateRejectsLiveStaleAndSupervisorMarkers(t *testing.T) {
 	if state.locked() {
 		t.Fatal("private runtime without lock records is not unlocked")
 	}
-	for _, name := range []string{"hp-elite-lock.client", "hp-elite-lock.supervisor"} {
+	for _, name := range []string{"desktop-lock.client", "desktop-lock.supervisor"} {
 		path := filepath.Join(runtime, name)
 		for _, contents := range []string{fmt.Sprintf("%d\n", os.Getpid()), "99999999\n", "", "invalid\n"} {
 			if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
@@ -106,7 +106,7 @@ func TestSocketBrokerRetainsPINAcrossConnectionsAndRevokesOnDesktopLock(t *testi
 	if host.pinPrompts != 1 || host.approvals != 2 {
 		t.Fatal("reconnection repeated the PIN or skipped approval")
 	}
-	marker := filepath.Join(runtime, "hp-elite-lock.supervisor")
+	marker := filepath.Join(runtime, "desktop-lock.supervisor")
 	if err = os.WriteFile(marker, []byte("99999999\n"), 0600); err != nil {
 		t.Fatal(err)
 	}

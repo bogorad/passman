@@ -1,55 +1,49 @@
 # Guarded filling
 
-`createFiller(adapter)` separates a value-free `prepare(plan)` from one
-`commit(prepared, grant, handleValues)`. The content adapter must retain the
-returned opaque token locally. A serialized plan cannot recreate it. The
-prepared state expires after 30 seconds and is cleared on commit, cancel,
-destruction, or expiry. It contains only selected target identity and the
-baseline needed to preserve an existing edit. No value enters an observation,
-DOM attribute, event payload, or diagnostic result.
+`createFiller(adapter)` separates value-free `prepare(plan)` from one
+`commit(prepared, grant, handleValues)`. The content adapter keeps the
+opaque token locally. A serialized plan cannot recreate it. The current
+prepared state expires after two minutes. Commit, cancellation, destruction,
+or expiry retires it. It holds selected target identity and the overwrite
+baseline. Keep credential values out of observations, DOM attributes, event
+payloads, and diagnostics.
 
-After host approval and before native release, call the value-free
-`revalidate(prepared)`. It checks the retained targets, original overwrite
-baseline, current document and expiry. It returns only `prepared` or an
-`abstained` reason, and retires invalid state. It never creates a new plan or
-extends the approval window. Commit still repeats all checks after delivery.
+After approval and before release, call `revalidate(prepared)` without values.
+It checks the retained targets, original baseline, current document, and
+expiry. It retires invalid state. It keeps the original plan and deadline.
+Commit repeats the checks after delivery.
 
-`resolve(handle)` must drain current lifecycle mutations and return the exact
-element, its current `FieldObservation`, and its current `GroupAssessment`.
-Recomputing the group matters: changing an input submitter's `.value` can change
-the flow without an attribute mutation. A stale cached group does not satisfy
-this interface. Mappings must be re-resolved in their exact scope on each call;
-manual filling requires a targeted group with no unresolved blockers.
+`resolve(handle)` must drain lifecycle mutations and return the exact element,
+current `FieldObservation`, and current `GroupAssessment`. Recompute the
+group. For example, a change to a submitter's `.value` can change the flow
+without an attribute mutation. Re-resolve mappings in their original scope.
+Manual filling also needs a group with no blocking condition.
 
-The host owns grant authority, item matching, approval and release. The content
-adapter's `isGrantActive` accepts only the particular direct delivery currently
-being processed. A grant's shape alone grants nothing. The host consumes its
-release authority and sends a reserved delivery projection; the local filler
-reserves the operation before focus, setters or events. Delivery cannot be
-replayed in the same filler. Document re-registration and host policy own
-restart invalidation.
+The host owns matching, approval, and release. The content adapter checks
+that `isGrantActive` applies to the direct delivery being processed.
+The host consumes the release grant. The local filler reserves the operation
+before focus, setters, or events. Replay fails. Document registration and
+host policy invalidate state after a restart.
 
-Values are keyed by the approved handles. Every handle must be present, and
-extra handles are refused. Two new/confirmation targets must receive the same
-generated value. Segmented OTP uses one digit per handle in approved slot order;
-the slot count must exactly represent the code. Sources cannot cross semantic
-roles, and manual mode cannot override these restrictions.
+Values are keyed by approved handles. The set of handles must match the plan.
+A value source must match the field role, including in manual mode. The
+current library also validates generated-password confirmation and segmented
+one-time-code payloads. Both features are outside v1.
 
-The current event sequence is native owner-realm value setter, `input`, then
-`change`. The filler verifies all selected targets before and after focus,
-setting, and each event. It stops on changed document, group, flow, owner,
-submitter, role, eligibility, grant, or value. It reports `partial` after any
-write rather than claiming rollback. A complete result proves the DOM retained
-the values through these events. It does not prove framework acceptance or
-successful authentication. Submission is never attempted.
+The filler uses the value setter from the element's own DOM realm. It then
+dispatches `input` and `change`. It checks all targets before and after focus,
+the setter, and each event. It stops on changed document, group, flow, owner,
+submitter, role, eligibility, grant, or value. If any write took place, it
+reports `partial` and leaves that write in place. A completed fill proves the
+DOM retained the values through these checks. Submit the form manually.
 
-Visibility checks include current geometry, composed ancestors, effective
-opacity, clipping, viewport intersection, and label-aware hit tests. CSS filters,
-masks and nontrivial clip paths currently abstain. Same-origin frame ancestors
-are checked too. A cross-origin embedding requires `isFrameExposed` proof from
-the browser adapter in addition to explicit host approval of both origins.
-Without that proof, filling abstains with `unverified-frame-exposure`.
+Exposure checks include geometry, composed ancestors, opacity, clipping,
+viewport intersection, and label-aware hit tests. CSS filters, masks, and
+complex clip paths cause abstention. The adapter also checks same-origin
+frame ancestors. A distinct origin requires explicit host approval of both
+origins and `isFrameExposed` proof. Missing proof yields
+`unverified-frame-exposure`.
 
-`fill.test.ts` covers pure role, operation, identity and payload guards. Browser
-tests must exercise actual setters, event reentrancy, frames and layout. All
-project builds and tests run on HPE, not on the control workstation.
+[Unit tests](fill.test.ts) cover roles, operations, identity, and payload
+guards. The browser suite in `tests/` exercises setters, events,
+frames, and layout.

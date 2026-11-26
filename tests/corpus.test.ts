@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
-import { corpus, executableVariants, initialExpectations, variantState } from './corpus.js';
+import { corpus, executableVariants, implementationOwners, initialExpectations, variantState } from './corpus.js';
 import { fixturePage, metamorphicMutations } from './fixtures.js';
 
 test('manifest preserves every one of the report matrix IDs, exactly once', async () => {
@@ -15,7 +15,9 @@ test('manifest preserves every one of the report matrix IDs, exactly once', asyn
 
 test('each requirement has one acceptance owner, explicit variants, and forbidden outcome', () => {
   for (const row of corpus) {
-    assert.match(row.acceptanceOwner, /^dpl-8gdn\.\d+$/);
+    for (const owner of [row.acceptanceOwner, ...row.supportingOwners]) {
+      assert.ok(implementationOwners.includes(owner), `${row.id}: unknown owner ${owner}`);
+    }
     assert.ok(!row.supportingOwners.includes(row.acceptanceOwner));
     assert.ok(row.requiredOutcome.trim().length > 0, row.id);
     assert.ok(row.forbiddenOutcome.trim().length > 0, row.id);

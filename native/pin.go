@@ -77,7 +77,7 @@ type VaultPIN struct {
 }
 
 func (p VaultPIN) valid() bool {
-	return filepath.IsAbs(p.Command.Path) && filepath.Clean(p.Command.Path) == p.Command.Path && filepath.IsAbs(p.StorePath) && filepath.Clean(p.StorePath) == p.StorePath && filepath.Base(p.Command.Path) != "hp-elite-pin" && !strings.HasPrefix(filepath.Base(p.Command.Path), "hp-elite-pin-") && filepath.Base(p.StorePath) != "screen-unlock-pin"
+	return filepath.IsAbs(p.Command.Path) && filepath.Clean(p.Command.Path) == p.Command.Path && filepath.IsAbs(p.StorePath) && filepath.Clean(p.StorePath) == p.StorePath && filepath.Base(p.Command.Path) != "desktop-pin" && !strings.HasPrefix(filepath.Base(p.Command.Path), "desktop-pin-") && filepath.Base(p.StorePath) != "screen-unlock-pin"
 }
 func (p VaultPIN) Verify(ctx context.Context, pin []byte) (bool, error) {
 	if !p.valid() {

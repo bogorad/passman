@@ -34,7 +34,7 @@ func (s desktopState) locked() bool {
 	if !privateOwnedDirectory(s.runtime) {
 		return true
 	}
-	for _, name := range []string{"hp-elite-lock.client", "hp-elite-lock.supervisor"} {
+	for _, name := range []string{"desktop-lock.client", "desktop-lock.supervisor"} {
 		if _, err := os.Lstat(filepath.Join(s.runtime, name)); !errors.Is(err, os.ErrNotExist) {
 			return true
 		}

@@ -1,0 +1,272 @@
+# Passman design
+
+This is the version 1 target for desktop Google Chrome. The
+[implementation status](IMPLEMENTATION-STATUS.md) records current source and
+remaining work. This design is not installation or runtime proof.
+
+The binding decisions are [host ownership](docs/adr/host-owns-the-vault.md),
+[vault states and PIN](docs/adr/vault-states-and-pin.md), and
+[deferred password generation](docs/adr/password-generation.md).
+
+Version 1 fills saved usernames and passwords for login, password-only
+reauthentication, identifier-first login, and compatible manual single fields.
+Generation and save, save/update of typed credentials, OTP filling, and
+passkeys are outside version 1. Detection still distinguishes those roles.
+
+## User interaction
+
+An in-field button and toolbar button open the same matching identity list.
+Rows show only item descriptions, with no separate username or password.
+A user can put a username in the description.
+
+The broker sends matching descriptions only while `rbw` is unlocked.
+Otherwise, the list shows “Vault locked — click the Passman icon in the Dux
+bar”. Passive detection does no account lookup.
+
+Selection sends an item ID, validated context, and a plan without values to the
+Go broker. It checks the request and asks Dux Shell for a popup from its Passman
+icon. The popup shows the description and site, plus both origins for embedded
+login. It asks for the separate six-digit vault PIN when yellow. The broker
+checks the PIN and attempt limit. After Approve, it reads with `rbw` and the
+extension fills once without submission. See the [interaction guide](README.md).
+
+Every fill needs approval, including a single match, green state, username-only
+step, or manual field. Chrome selection starts the request. The Dux popup
+grants approval. An absent Dux plugin causes immediate refusal with a clear
+extension message.
+
+The field button uses a closed shadow root and object identity for UI isolation.
+The page can cover or imitate it. The Dux popup is the trusted approval surface.
+
+## Vault state
+
+The [vault-state ADR](docs/adr/vault-states-and-pin.md) defines icon colors and
+clicks. Dux uses only the `rbw unlocked` exit status for backend state. Non-zero
+means red. Clicking red runs `rbw unlock` with its graphical dialog. The broker
+supplies PIN state for yellow or green. `rbw` owns its backend lock timeout.
+
+The broker checks a stored verifier and never stores the PIN. The entered PIN
+passes only through Dux and the broker. Chrome receives no PIN or verifier.
+
+PIN authorization expires only on suspend, hibernate, or broker restart.
+The broker watches the `logind` sleep signal and cancels releases before sleep.
+Screen lock and idle time do not expire PIN authorization. A locked backend
+prevents matching and release.
+
+The strict attempt limit is on disk and shared by all connections. Record an
+attempt before verification. Invalid or unwritable state prevents verification.
+Denial uses no attempt. Restart preserves the limit. PIN creation, change,
+and reset remain in [open decisions](open-decisions.md).
+There is no second factor.
+
+## Components and trust
+
+| Component | Responsibility |
+| --- | --- |
+| Detector | Observe semantics and groups. Classify roles and flows. Assign targets. |
+| Chrome adapter | Establish context, track documents/roots, and target recipients. |
+| Content filler | Retain targets and check each approved write. |
+| Extension worker | Validate senders, coordinate requests, and cancel stale work. |
+| Broker native handler | Validate Chrome frames and return bounded responses. |
+| Go broker | Own matching, origins, PIN, attempts, approval, grants, and `rbw`. |
+| Dux plugin | Show state and popup. Return the answer and PIN on the local socket. |
+
+The Go broker is the Chrome native-messaging host and vault authority.
+Its local socket serves the Dux plugin.
+
+Dux never runs `rbw get` or receives a login or password. The broker releases
+only one operation's approved fields. No vault database or other-site values
+reach Chrome. Credentials do not enter browser storage, attributes, clipboard,
+diagnostics, or durable queues. Keep descriptions in memory for the current
+site. Only reviewed mapping metadata can persist.
+
+Version 1 trusts all programs of the desktop user. They can act as the Dux
+peer and approve fills. They can already read an unlocked `rbw`. Issue
+`passman-9f0` tracks a dedicated Dux systemd unit and peer-cgroup checks.
+That protection is outside the version 1 trust claim.
+
+The broker cannot attest the DOM. Chrome and the approved page can read filled
+values. Drop references promptly. JavaScript cannot guarantee zeroization.
+Cancellation cannot retract delivered values.
+
+## Form detection and classification
+
+Use one browser-independent core and a thin Chrome adapter. Keep observation,
+classification, authorization, and insertion separate.
+The [detector](src/detector/index.ts) records emptiness and semantics without
+values. It sends no field values, HTML, or arbitrary page text to the broker.
+
+Parse ordered `autocomplete` tokens with validity, section, detail, and
+WebAuthn context. Malformed tokens are weak hints. Combine them with native
+labels, tree-scoped ARIA, identifiers, headings, submitter text, input type,
+and reviewed localized terms. Keep explainable evidence codes.
+
+Use native `.form` ownership, including external controls. Split large forms
+into bounded semantic groups and preserve autocomplete sections. Group ownerless
+controls by local structure. Do not use document-wide score maxima.
+
+Keep role scores, flow hypotheses, and credential need separate. Distinguish
+identifiers, current/new passwords, confirmations, OTP, PINs, recovery codes,
+payment codes, and non-login controls. Masking alone is insufficient.
+Conflicts, unsupported controls, incomplete collection, and ties cause abstention.
+
+Focus or explicit selection chooses one local group. Multiple plausible groups
+need user selection. Bound assignment within that group. Saved passwords target
+only current-password fields. Recognition of a deferred role enables no fill.
+
+Identifier-first continuation retains only selected-item metadata scoped to
+tab, profile/private context, origins, document lineage, and operation lifetime.
+Rediscover the next group. Account changes or unrelated navigation cancel it.
+Each fill step needs fresh Dux approval.
+
+## Documents, frames, and lifecycle
+
+The [Chrome adapter](src/chrome/index.ts) registers active frames from runtime
+sender data, navigation lookups, and tab state. Bind tab/frame IDs, document ID,
+registration nonce, navigation epoch, top/recipient origins, and private context.
+Page messages and DOM URLs cannot supply this authority.
+
+Top navigation invalidates child recipients. Frame navigation, route change,
+removal, tab closure, permission loss, native disconnect, and worker restart
+cancel affected grants. Register listeners before asynchronous setup. Restart
+retains no grants or values. Restored pages register again.
+
+Track documents and roots with weak handles and revisions. Retire handles on
+node, root, ancestry, owner, or removal/reinsertion changes. Watch relevant
+attributes, labels, ARIA/group text, visibility ancestors, slots, and controls.
+Drain mutations before using a target or revision.
+
+Use bounded discovery slices, hydration revisits, and focus repair. Clean up
+detached roots, listeners, timers, and targets. Closed-root access needs the
+Chrome capability adapter. Inspection failure produces unavailable or abstained.
+
+Cross-origin login needs exact top and recipient approval. Deliver directly
+to that document/frame. Require field visibility and frame-exposure proof.
+Opaque, sandboxed, `about:blank`, and `srcdoc` frames need reliable browser
+identity and explicit policy. Otherwise, abstain. No all-frame value broadcast
+or permission from an iframe's DOM `src` is allowed.
+
+## Guarded one-time fill
+
+The [filler](src/fill/index.ts) prepares a value-free plan. It binds document,
+group/revision, operation ID, plan digest, role/source assignments, live handles,
+and overwrite policy with `submit: false`. A local opaque preparation token
+retains the targets. A serialized plan cannot recreate it.
+
+1. Retain targets and the baseline for user edits. Fill empty fields by default.
+2. Obtain Dux approval. The broker creates a short-lived, one-use grant.
+3. Revalidate before release. A changed plan needs fresh approval.
+4. The broker rechecks context, item revision, backend/PIN state, and
+   cancellation. Reserve release authority before `rbw` reads.
+5. Deliver values only for approved handles. Reject missing/extra values and
+   role mismatches.
+6. Reserve locally before focus or writes. Recheck identity, group, owner, role,
+   eligibility, visibility, edits, grant, and expiry around every focus, setter,
+   event, and asynchronous boundary.
+
+Use the owner-realm native setter, then `input` and `change`. Test any added
+event. Never set the value attribute, substitute a selector match, trim a
+secret, or truncate it to fit.
+
+Overwrite needs explicit approval and a stable baseline. A changed target stops
+the next write. Return `filled`, `abstained`, `cancelled`, or `partial`, with
+completed handles. A partial result claims no rollback. Consume the grant and
+clear references on each terminal path. DOM writes do not prove login success.
+
+## Site rules and manual mappings
+
+The [rules module](src/rules/index.ts) uses reviewed local data. Bind exact
+top/frame origins, optional path, shadow-host chain, native owner, flow, role,
+fingerprint, review expiry, and one live match. Require positive and negative
+fixtures. Invalid, expired, disabled, or ambiguous rules block the operation.
+Out-of-scope rules leave ordinary detection available.
+
+Manual preview shows site, frame, role, and overwrite choice without values.
+The user confirms the target in extension UI, selects an identity, and requests
+Dux approval. Manual mode cannot override contradictory roles, blocked rules,
+unsupported controls, or invalid origins. Only username and saved-password
+sources are enabled in version 1.
+
+Persist only selector, scope, fingerprint, and review metadata. Separate
+profiles/private contexts. Support inspect, delete, and disable. Resolve again
+after revisions. Selectors find candidates. Live handles bind approved targets.
+Mappings grant no authority. Package rules and localized data locally.
+Remote executable rules and DOM inference are excluded.
+
+## Native protocol shape
+
+Native messaging uses UTF-8 JSON with a four-byte little-endian length prefix
+on Linux. The [TypeScript contract](src/contracts/broker.ts) and
+[Go protocol](native/protocol.go) use literal version `passsman/1` and a
+64,000-byte limit. Validate fields, types, enums, origins, duplicate keys, and
+unknown keys before host operations. Malformed transport ends the connection.
+Reserve stdout for frames.
+
+The target exchanges follow. Description listing, Chrome item selection, and
+separate backend/PIN status still need schema work in the current contract.
+
+| Exchange | Request content | Response content |
+| --- | --- | --- |
+| Associate | Version, request ID, allowed extension connection. | Connection result. |
+| Status | Version and request ID. | Backend availability and unlock state, plus PIN authorization state. |
+| Match | Validated current browser context. | Opaque item IDs and descriptions for the recipient site, or locked/unavailable. |
+| Approve | Context, selected item ID, operation, and plan without values. | Denial, cancellation, or an origin-bound one-use grant. |
+| Release | Exact context, operation ID, plan digest, and grant ID. | Approved handle/value pairs once, or a fixed error code. |
+| Cancel | Request or grant identity. | Cancellation result. |
+
+Bind each operation to session, profile/private context, tab/frame, document,
+origins, group revision, item/revision, digest, nonce, and expiry. The broker
+owns release. The worker checks the direct recipient. Retries cannot replay
+release or revive grants.
+
+Browser requests carry no PIN, approval boolean, executable/command, socket,
+or caller-selected principal. The Dux socket carries correlated popup requests,
+answers, and any PIN. Return fixed error codes and local UI copy. Diagnostics
+contain no raw input, subprocess stderr, values, or PIN details.
+
+## Broker services
+
+Separate transport, policy, backend, approval UI, and attempt storage with Go
+interfaces. One broker owns PIN state, attempts, request correlation, concurrency,
+and grants. Serialize verification and bound pending work. Denial or disconnect
+cancels without extraction.
+
+Use `rbw unlocked`, metadata lookup, and exact item IDs. Recheck metadata and
+item revision before extraction. Run `rbw get` after approval with fixed field
+arguments. Values enter no command arguments or shell. Cancel subprocesses and
+suppress late results. Preserve whitespace. Metadata lookup fetches no password.
+
+The Dux connector sends description and canonical origins, then accepts one
+correlated answer. A lost connection grants nothing. Verifier and attempt-store
+errors prevent release. Logs contain only bounded outcome codes and timings.
+
+## Test corpus and acceptance
+
+Use the [synthetic corpus](tests/corpus.ts) with production modules. Preserve
+the 88 research scenarios and variants as traceable inputs. Mark deferred
+operations outside version 1. Separate planned, executable, observed, and
+infrastructure results. Page loading is not feature acceptance.
+
+Cases define DOM/styles, roles, groups, flow, allowed/forbidden writes, frame
+context, and ordered mutations. Cover external controls, multiple/modal forms,
+identifier-first login, localization, reactive frameworks, shadow roots, slots,
+hydration, and approved frames. Report manual and automatic recognition separately.
+
+Cover wrong origins/ports, unapproved frames, navigation during approval,
+replacement, reentrant events, edits, restart, disconnect, replay, stale items,
+and permission loss. Denial and absent Dux must produce zero extraction calls.
+Require zero unauthorized-origin releases and forbidden-role writes.
+
+Host tests cover all icon states, unlock failure, wrong PIN, concurrent attempts,
+persistent limits, green-state approval, sleep expiry, and retained authorization
+after screen lock or idle time. Synthetic tests need separate live evidence.
+
+Test the packaged extension in desktop Google Chrome with synthetic credentials
+first. Exercise both buttons, descriptions, live Dux UI, and direct delivery.
+Record versions, permissions, source/build identity, results, limits, and rollback.
+Measure recognition, abstention, fill, mutation latency, work slices, and memory.
+DOM-only tests do not prove the packaged UI or `logind` handling.
+
+Record imported code/data revisions, files, licenses, and notices in the
+[source ledger](SOURCES.md). The [threat model](THREAT-MODEL.md) records trust
+limits. Research and fixtures alone do not prove release readiness.

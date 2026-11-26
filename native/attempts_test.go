@@ -114,9 +114,9 @@ func TestAttemptWriteFailurePreventsVerifier(t *testing.T) {
 }
 func TestPINStoreMetadataRevokesWithoutCopyingVerifier(t *testing.T) {
 	if os.Geteuid() != 0 {
-		t.Skip("installed PIN store is root-owned; exercise on HPE root test lane")
+		t.Skip("installed PIN store is root-owned; exercise on a root test lane")
 	}
-	dir := filepath.Join(t.TempDir(), ".hp-elite")
+	dir := filepath.Join(t.TempDir(), ".passman")
 	if err := os.Mkdir(dir, 0755); err != nil {
 		t.Fatal(err)
 	}

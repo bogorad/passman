@@ -1,95 +1,76 @@
-# Passsman synthetic corpus
+# Passman synthetic corpus
 
-`corpus.ts` preserves all 88 report scenarios, their variants, required and
-forbidden outcomes, and one acceptance owner per scenario. Supporting owners
-do not duplicate acceptance authority. `fixtures.ts` provides shared synthetic
-pages and named mutation actions. No fixture value is a real credential.
+[`corpus.ts`](corpus.ts) records the 88 scenarios from the
+[external report](../research/README.md). Each scenario lists variants, required
+and forbidden outcomes, and an acceptance owner.
+Owner names in `corpus.ts` identify implementation work areas.
+[`fixtures.ts`](fixtures.ts) provides synthetic pages and named mutations.
+Use only synthetic values.
 
-This harness tests an unfinished implementation. `executableVariants` records
-only connected behavior assertions; the remaining variants stay `planned`.
-Structural tests and page-loading tests do not count as feature acceptance.
+## What the suites cover
 
-## What can run now
+- Unit tests check the manifest, fixture variants, and temporal definitions.
+- Playwright loads a test extension in an isolated Chromium profile. It
+  exercises the production collector, lifecycle, and filler. Synthetic approval
+  in this extension tests DOM behavior. The test extension has no native host
+  permission or vault.
+- The native suite loads the packaged extension and separate synthetic hosts
+  through the browser's real native messaging transport. The configurable host
+  supports denial cases. The shim approves valid requests automatically.
+- Optional interactive tests use real Zenity windows with synthetic data.
+  This UI belongs to the current code. The target replaces it with Dux.
 
-- Node structural tests check the manifest against the preserved report,
-  ownership, variant pages, and temporal fixture definitions.
-- Playwright installs the test-only extension in a disposable Chromium profile.
-  It calls the production collector, lifecycle and filler, and separately checks
-  fixture infrastructure. Synthetic approvals in this entrypoint prove DOM fill
-  behavior, not native host authorization.
-- Separate rules/lifecycle tests run production libraries against fixture pages.
-  The native suite loads the packaged extension and a separate synthetic native
-  executable through Chrome's actual native messaging transport.
-- The test extension has no native-host permission or vault. Its synthetic fill
-  commands must never enter a production package.
+The browser runner uses loopback HTTP with an ephemeral port and a disposable
+profile. It closes the browser and server before cleaning up. Two fixture
+servers can model distinct origins or ports. Use `example.invalid` for fake
+hostnames and keep the fixtures off external services.
 
-The browser runner starts its HTTP server on `127.0.0.1` with an ephemeral port.
-It uses an isolated profile under this module's `tmp/` and closes both server
-and browser before removing the profile. It never uses a person's browser
-profile. Two separately started fixture servers provide distinct origins for
-future frame and effective-port policy tests. Fake hostnames belong to
-`example.invalid`; those cases must not use external network services.
+## Run the tests
 
-## Run on HPE only
+Install dependencies with `npm ci` and run `npm run test:unit` from the
+repository root. The full browser suite needs a Playwright Chromium build.
+Use `npx playwright install chromium` or set
+`PASSSMAN_CHROMIUM_EXECUTABLE` to an absolute Chromium executable path.
+Chromium is a test runner. The release target is desktop Chrome.
 
-The package scripts are coordinated with the contracts owner. The expected
-entry points from this module directory are `npm run test:unit` and
-`npm run test:browser`. Build `tests/extension/background.ts` and `probe.ts` as
-browser IIFEs into `build/test-extension/`, and copy its manifest there before
-the browser suite. The harness uses bundled Chromium by default. Set
-`PASSSMAN_CHROMIUM_EXECUTABLE` to an absolute available Chromium executable
-when HPE provides one. Set `PASSSMAN_HEADED=1` only when an appropriate display
-is available. Do not run these commands on nix-sp.
+Build the browser test hosts from `native/`:
 
-The browser reporter writes `tmp/corpus-results.json`. It distinguishes:
+```bash
+mkdir -p ../build
+go build -o ../build/passsman-fixture-host ./cmd/passsman-fixture-host
+go build -o ../build/passsman-e2e-shim ./cmd/passsman-e2e-shim
+go build -o ../build/passsman-interactive-host ./cmd/passsman-interactive-host
+```
 
-- `planned`: the production-behavior assertion is not connected;
-- `executable`: the production-behavior assertion exists;
-- `outcome`: the observed result of that exact assertion in this run;
-- `infrastructure`: harness results that never count as behavior passes.
-- `additionalChecks`: native, fill, lifecycle and mapping tests outside named
-  corpus variants, with their individual results and durations.
+From the repository root, run `npm run test:browser`. It builds both extension
+packages and starts Playwright. Set `PASSSMAN_HEADED=1` for a visible browser
+when a suitable display is available. The native suite sets
+`PW_CHROMIUM_ATTACH_TO_OTHER=1` to attach to the real toolbar popup.
+A regular tab at `popup.html` fails the production sender check.
+See the [Playwright issue](https://github.com/microsoft/playwright/issues/26693).
 
-Tests titled `native:`, `fill:`, `rules browser:` or `lifecycle browser:` provide
-additional evidence but do not silently satisfy a whole report matrix variant.
-The real toolbar popup requires Playwright's `PW_CHROMIUM_ATTACH_TO_OTHER=1`
-setting; source: [upstream guidance](https://github.com/microsoft/playwright/issues/26693).
-Normal tabs at `popup.html` are rejected by the production sender check and are
-not a substitute for this acceptance test. The native suite also requires
-`build/passsman-fixture-host` and `build/passsman-e2e-shim`; see
-[`native/README.md`](../native/README.md). The configurable fixture supplies
-rejection cases, while the E2E shim automatically accepts valid synthetic
-requests. Counter checks prove first-request PIN and later approval behavior;
-they do not prove the real host dialog or installed desktop-lock connection.
+The interactive suite also needs `PASSSMAN_INTERACTIVE_UI_TESTS=1`,
+an isolated X11 `DISPLAY`, `GDK_BACKEND=x11`, `xdotool`, `maim`, and an
+absolute `PASSSMAN_INTERACTIVE_ZENITY` path. See the
+[synthetic host contract](../native/README.md#synthetic-native-hosts).
+These tests exercise the existing host UI. Dux popup focus on Sway
+needs its own live check.
 
-An executable assertion must use `behavior: <ID>/<variant>` as its exact title.
-Add the corresponding key to `executableVariants` only when that test exists.
-Unknown or duplicate result titles must not become implicit acceptance. Record
-real browser versions and raw results with the release evidence; this directory
-does not keep mutable pass counters in source.
+## Add a behavior assertion
 
-## Connect the implementation
+Use the production collector and filler through the test entry point.
+Fixture IDs and `data-fixture-field` attributes are test oracles. Check the
+grouped roles, assignments, forbidden writes, and result. Run timed mutations
+through `window.fixtureActions.<name>()` in the order in `driverSteps`.
 
-Use the production collector and filler through a test-only entry point; do not
-write a second detector inside tests. Use the shared `src/contracts/index.ts`
-types and validators. Fixture IDs and `data-fixture-field` attributes are test
-oracle handles, not detector features or authorization. Assert grouped roles,
-flow, permitted assignments, forbidden writes, and the observed final outcome.
+Use the exact title `behavior: <ID>/<variant>` and list its key in
+`executableVariants` only when the assertion exists. The reporter writes
+`tmp/corpus-results.json`. It separates planned and executable variants,
+observed outcomes, infrastructure checks, and additional checks. A page load
+or a fixture probe does not establish production behavior.
 
-Run mutations through `window.fixtureActions.<name>()` on the synthetic page.
-Use the ordered `driverSteps` for each scenario to decide when to prepare,
-approve, mutate, commit, or inspect native state. Page-owned fixture actions
-are not extension commands. Origin policy, grant replay, capture, generation,
-save/update, and PIN tests need their actual feature drivers; a rendered login
-page does not prove them.
-
-Keep fixture validity and feature correctness separate. For example, the D12
-infrastructure test proves that an input event replaces the next field. Its
-production behavior test must prove that the filler stops before the next
-write and reports `partial` or `cancelled`. Similarly, the D02 probe proves
-Chrome exposes a closed root, not that production discovery handles it.
-
-Every feature owner supplies its behavior assertions and fixes. The release
-owner runs the full matrix, reports metrics and residual limitations, and
-requires zero unauthorized-origin releases and forbidden-role assignments.
-Automatic submission and Firefox remain outside this Chrome-first milestone.
+For D12, the fixture probe shows that an input event replaces the next field.
+The production assertion must show that the filler stops before the next
+write. Check `partial` or `cancelled` as applicable. For D02, the probe checks
+Chrome access to a closed shadow root. Production discovery needs its own
+assertion. Browser, host, and PIN behavior each need a driver for that boundary.

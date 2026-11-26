@@ -358,7 +358,7 @@ func TestSeparateVaultPINUsesConfiguredVerifierAndRejectsDesktopAuthority(t *tes
 		}
 	}
 	desktop := pin
-	desktop.Command.Path = "/protected/hp-elite-pin"
+	desktop.Command.Path = "/protected/desktop-pin"
 	if _, err := desktop.Verify(context.Background(), []byte("123456")); err == nil {
 		t.Fatal("desktop helper reused")
 	}

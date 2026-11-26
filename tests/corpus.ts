@@ -2,7 +2,14 @@ import type { AuthFlow, FieldRole, FillOutcome } from '../src/contracts/index.js
 
 /** The report's 88 rows are requirements, not 88 passing tests. */
 export type ScenarioId = `${'F' | 'G' | 'S' | 'D' | 'V' | 'A' | 'P'}${string}`;
-export type ImplementationOwner = `dpl-8gdn.${number}`;
+export type ImplementationOwner = 'contracts' | 'detector' | 'chrome-adapter' | 'authorized-fill'
+  | 'native-broker' | 'credential-operations' | 'compatibility';
+
+export const implementationOwners = [
+  'contracts', 'detector', 'chrome-adapter', 'authorized-fill',
+  'native-broker', 'credential-operations', 'compatibility',
+] as const satisfies readonly ImplementationOwner[];
+
 export interface Scenario {
   readonly id: ScenarioId;
   readonly scenario: string;
@@ -108,15 +115,15 @@ const rows: readonly Row[] = [
 ];
 
 function ownership(id: ScenarioId): readonly ImplementationOwner[] {
-  if (id === 'F15' || id === 'P08') return ['dpl-8gdn.7'];
-  if (id === 'P06') return ['dpl-8gdn.5'];
-  if (id === 'P07') return ['dpl-8gdn.1', 'dpl-8gdn.5'];
-  if (id === 'A12') return ['dpl-8gdn.4', 'dpl-8gdn.5'];
-  if (id.startsWith('A')) return ['dpl-8gdn.4'];
-  if (id.startsWith('P') || id.startsWith('S')) return ['dpl-8gdn.6'];
-  if (id.startsWith('V') || id === 'D11' || id === 'D12') return ['dpl-8gdn.3', 'dpl-8gdn.4'];
-  if (id.startsWith('D') || id === 'G12' || id === 'F07' || id === 'F09') return ['dpl-8gdn.3'];
-  return ['dpl-8gdn.2'];
+  if (id === 'F15' || id === 'P08') return ['compatibility'];
+  if (id === 'P06') return ['native-broker'];
+  if (id === 'P07') return ['contracts', 'native-broker'];
+  if (id === 'A12') return ['authorized-fill', 'native-broker'];
+  if (id.startsWith('A')) return ['authorized-fill'];
+  if (id.startsWith('P') || id.startsWith('S')) return ['credential-operations'];
+  if (id.startsWith('V') || id === 'D11' || id === 'D12') return ['chrome-adapter', 'authorized-fill'];
+  if (id.startsWith('D') || id === 'G12' || id === 'F07' || id === 'F09') return ['chrome-adapter'];
+  return ['detector'];
 }
 
 export const corpus: readonly Scenario[] = rows.map(([id, scenario, requiredOutcome, forbiddenOutcome, variants]) => ({
