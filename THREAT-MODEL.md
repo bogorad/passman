@@ -10,13 +10,13 @@ handlers. It can imitate the field button or trick the user into choosing an
 identity in Chrome. A click in Chrome only starts a request. Form detection
 uses bounded field metadata and empty or non-empty state.
 
-The broker owns matching. It sends descriptions and selection IDs for the
-current site only while `rbw` is unlocked. Descriptions can contain information
-the user puts in them. The list has no separate username or password fields.
+The broker owns matching. It sends item names and selection IDs for the
+current site only while `rbw` is unlocked. A name shows whatever the user put
+in it, for example a username. The list never shows a password.
 Keep this metadata in memory for the current site.
 
 The Dux Shell popup is the trusted approval check. It opens from the Passman
-icon outside Chrome. It shows the broker's identity description and target site.
+icon outside Chrome. It shows the item name and target site.
 Check both before you approve. For a distinct recipient frame origin, show both
 origins and require explicit approval of the embedding. The broker cannot
 inspect the browser's DOM. It depends on Chrome for browser context and the user

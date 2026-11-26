@@ -11,13 +11,13 @@ credentials, one-time codes, and passkeys are out of scope. See
 ## Fill a login
 
 1. Click the button in the field or on the Chrome toolbar. Both show the
-   descriptions of matching identities. The list shows only those descriptions.
+   names of matching items, as `rbw get --raw` returns them in `.name`.
 2. Pick an identity. The extension sends its ID and the page origin to the
    broker. The form stays unchanged.
 3. The broker asks Dux Shell to open a popup below the Passman icon. The popup
-   shows the identity description and the site. If the icon is yellow, enter
+   shows the item name and the site. If the icon is yellow, enter
    the separate six-digit vault PIN.
-4. Check the site and description. Approve or deny. Each fill needs approval,
+4. Check the site and name. Approve or deny. Each fill needs approval,
    even if there is only one match.
 5. After approval, the broker reads the login values with `rbw`. The extension
    fills the selected form once and leaves submission to you.

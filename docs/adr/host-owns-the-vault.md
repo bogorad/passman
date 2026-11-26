@@ -10,9 +10,9 @@ Passman fills logins in Google Chrome on the desktop. It has two parts:
 
 - **Chrome extension.** It finds login forms and shows a button in the field
   and on the toolbar. Both buttons show a list of the identities that match
-  the site. The list shows only the item description. It shows no username
-  and no password. A user who wants the username in the list puts it in the
-  description.
+  the site. Each row shows the item name exactly as `rbw` returns it: the
+  `.name` field of `rbw get --raw <id>`. Passman does not add, hide or remove
+  anything in the name. The list never shows a password.
 - **Host broker (Go).** It owns everything secret: `rbw`, matching, the vault
   PIN check, the attempt limit, approval and one-use release. It is also the
   Chrome native-messaging host.
@@ -22,7 +22,7 @@ A fill works like this:
 1. The user chooses an identity in the Chrome list. Nothing is filled yet.
 2. The extension sends the identity ID and the page origin to the broker.
 3. The broker asks Dux Shell to show a popup. The popup drops down from the
-   Passman vault icon in the Dux bar. It shows the identity description and
+   Passman vault icon in the Dux bar. It shows the item name and
    the site. It asks for the vault PIN when the icon is yellow (see
    [vault-states-and-pin](vault-states-and-pin.md)).
 4. The user approves or denies in the popup. Every fill needs this approval,
@@ -61,8 +61,10 @@ systemd unit for Dux would let the broker check the peer cgroup. Beads issue
 
 ## Consequences
 
-- The extension holds item descriptions for the current site, never values.
-- The broker sends the description list only when `rbw` is unlocked.
+- The broker runs `rbw get --raw` and keeps only `.name` (a `jq .name`
+  filter). It drops the rest of the JSON, including the password, at once.
+- The extension holds item names for the current site, never values.
+- The broker sends the name list only when `rbw` is unlocked.
   When it is locked, the Chrome list shows one line: "Vault locked — click
   the Passman icon in the Dux bar".
 - The Zenity dialogs and the browser-room bridge are not part of the target

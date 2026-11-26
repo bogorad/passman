@@ -16,16 +16,17 @@ passkeys are outside version 1. Detection still distinguishes those roles.
 ## User interaction
 
 An in-field button and toolbar button open the same matching identity list.
-Rows show only item descriptions, with no separate username or password.
-A user can put a username in the description.
+Each row shows the item name exactly as `rbw get --raw <id>` returns it in
+`.name`. The broker filters the JSON with `jq .name` and drops the rest,
+including the password, at once. Passman does not change the name.
 
-The broker sends matching descriptions only while `rbw` is unlocked.
+The broker sends matching names only while `rbw` is unlocked.
 Otherwise, the list shows “Vault locked — click the Passman icon in the Dux
 bar”. Passive detection does no account lookup.
 
 Selection sends an item ID, validated context, and a plan without values to the
 Go broker. It checks the request and asks Dux Shell for a popup from its Passman
-icon. The popup shows the description and site, plus both origins for embedded
+icon. The popup shows the item name and site, plus both origins for embedded
 login. It asks for the separate six-digit vault PIN when yellow. The broker
 checks the PIN and attempt limit. After Approve, it reads with `rbw` and the
 extension fills once without submission. See the [interaction guide](README.md).
@@ -77,7 +78,7 @@ Its local socket serves the Dux plugin.
 Dux never runs `rbw get` or receives a login or password. The broker releases
 only one operation's approved fields. No vault database or other-site values
 reach Chrome. Credentials do not enter browser storage, attributes, clipboard,
-diagnostics, or durable queues. Keep descriptions in memory for the current
+diagnostics, or durable queues. Keep item names in memory for the current
 site. Only reviewed mapping metadata can persist.
 
 Version 1 trusts all programs of the desktop user. They can act as the Dux
@@ -202,14 +203,14 @@ on Linux. The [TypeScript contract](src/contracts/broker.ts) and
 unknown keys before host operations. Malformed transport ends the connection.
 Reserve stdout for frames.
 
-The target exchanges follow. Description listing, Chrome item selection, and
+The target exchanges follow. Name listing, Chrome item selection, and
 separate backend/PIN status still need schema work in the current contract.
 
 | Exchange | Request content | Response content |
 | --- | --- | --- |
 | Associate | Version, request ID, allowed extension connection. | Connection result. |
 | Status | Version and request ID. | Backend availability and unlock state, plus PIN authorization state. |
-| Match | Validated current browser context. | Opaque item IDs and descriptions for the recipient site, or locked/unavailable. |
+| Match | Validated current browser context. | Opaque item IDs and names for the recipient site, or locked/unavailable. |
 | Approve | Context, selected item ID, operation, and plan without values. | Denial, cancellation, or an origin-bound one-use grant. |
 | Release | Exact context, operation ID, plan digest, and grant ID. | Approved handle/value pairs once, or a fixed error code. |
 | Cancel | Request or grant identity. | Cancellation result. |
@@ -236,7 +237,7 @@ item revision before extraction. Run `rbw get` after approval with fixed field
 arguments. Values enter no command arguments or shell. Cancel subprocesses and
 suppress late results. Preserve whitespace. Metadata lookup fetches no password.
 
-The Dux connector sends description and canonical origins, then accepts one
+The Dux connector sends the item name and canonical origins, then accepts one
 correlated answer. A lost connection grants nothing. Verifier and attempt-store
 errors prevent release. Logs contain only bounded outcome codes and timings.
 
@@ -262,7 +263,7 @@ persistent limits, green-state approval, sleep expiry, and retained authorizatio
 after screen lock or idle time. Synthetic tests need separate live evidence.
 
 Test the packaged extension in desktop Google Chrome with synthetic credentials
-first. Exercise both buttons, descriptions, live Dux UI, and direct delivery.
+first. Exercise both buttons, item names, live Dux UI, and direct delivery.
 Record versions, permissions, source/build identity, results, limits, and rollback.
 Measure recognition, abstention, fill, mutation latency, work slices, and memory.
 DOM-only tests do not prove the packaged UI or `logind` handling.

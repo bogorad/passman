@@ -13,7 +13,7 @@ Installed behavior needs separate verification.
 | [Site rules and mappings](src/rules/) | Apply local rules and role language cues. Support reviewed manual mappings. The toolbar has manual field preview, confirmation, and reviewed mapping import. |
 | [Extension worker, popup, and inline button](src/extension/) | Detect forms and start approval. Prepare, approve, revalidate, release, and deliver to the selected document. The popup also has prototype generation, capture, and save controls for synthetic flows. |
 | [Go broker](native/broker.go) and [native protocol](native/protocol.go) | Validate framed requests, require host approval, and issue one-use grants. The broker binds grants to the plan, context, and selected item revision. The first approval path checks the PIN before unlocking the backend. |
-| [`rbw` adapter](native/rbw.go), [PIN verifier adapter](native/pin.go), and [attempt store](native/attempts.go) | Read matching item metadata and selected fields. Current host labels can include usernames. `VaultPIN` invokes a configured verifier with the PIN on standard input. `FileAttempts` persists a retry delay that grows with each failed verification. |
+| [`rbw` adapter](native/rbw.go), [PIN verifier adapter](native/pin.go), and [attempt store](native/attempts.go) | Read matching item metadata and selected fields. Current host labels come from `rbw list --raw` as name plus `(user)`; the target label is `.name` from `rbw get --raw`. `VaultPIN` invokes a configured verifier with the PIN on standard input. `FileAttempts` persists a retry delay that grows with each failed verification. |
 | [Pending generation library](native/generation.go) and [store](native/pending.go) | Implement encrypted pending records, expiry, and save/update transitions. Synthetic hosts exercise the flow protocol. The real host composition has no generation or save adapter. Generation stays deferred. |
 | [Zenity `HostUI`](native/ui.go) | Prompts for the first PIN and approval, then uses approval dialogs and host-side account selection. Dux will replace this UI. |
 | [Room bridge](native/cmd/passsman-bridge/main.go), [peer policy](native/peer_linux.go), and [host composition](native/host.go) | Relay native messages over the current room socket. Validate peer UID, executable, and cgroup. The real composition starts desktop-locked and lacks a session adapter. The target replaces this transport. |
@@ -26,8 +26,8 @@ Installed behavior needs separate verification.
 - Add the Go-to-Dux socket protocol for state and approval. Refuse a fill
   immediately if Dux is disconnected. Remove Zenity and the room bridge and
   replace the room-specific peer policy and packaging.
-- Add a native request for matching descriptions and a chooser for both Chrome
-  buttons. Send only descriptions and selection IDs. Bind approval to the
+- Add a native request for matching item names and a chooser for both Chrome
+  buttons. Send only names (`rbw get --raw` `.name`) and selection IDs. Bind approval to the
   selected ID and recipient origin. Remove deferred actions from the v1 UI.
 - Watch the `logind` sleep signal to expire the PIN on suspend or hibernate.
   Clear PIN authorization on broker restart. Remove the desktop-lock watch in

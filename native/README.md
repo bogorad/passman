@@ -17,7 +17,7 @@ a command, a socket path, an approval flag, or credential values.
 The current protocol supports association, status, lock, approval, release,
 and cancellation. The host rejects standalone browser unlock. A second
 protocol supports synthetic generation and capture tests. The target still
-needs a description-list request and an approval request with a selection ID.
+needs a name-list request and an approval request with a selection ID.
 
 Approval binds the plan to the session, origin, document, field handles and
 item revision. The broker reserves the operation before prompting. It consumes
@@ -45,8 +45,9 @@ fall back to name matching if the UUID disappears. Keep the item and cache
 revision checks around the read. The command paths are documented in the
 [upstream command implementation](https://github.com/doy/rbw/blob/master/src/bin/rbw/commands.rs).
 
-The current adapter can append a username to the host label. The target
-Chrome list needs a separate description-only projection. The target Dux
+The current adapter builds the host label from `rbw list --raw` as name plus
+`(user)`. The target Chrome list shows only `.name` from `rbw get --raw <id>`,
+filtered with `jq .name`. The target Dux
 unlock action runs `rbw unlock` and lets `rbw` show its own dialog.
 
 ### PIN and approval
