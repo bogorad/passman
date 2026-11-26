@@ -44,42 +44,31 @@ type rbwEntry struct {
 // The caller must have checked entry.Name is not nil.
 func itemName(entry rbwEntry) string { return *entry.Name }
 
+// guarded returns a context that Revoke cancels. The gate is open from
+// construction: the first call creates it.
 func (r *RBWBackend) guarded(ctx context.Context) (context.Context, context.CancelFunc, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.active == nil || r.active.Err() != nil {
-		return nil, nil, fmt.Errorf("backend-locked")
+		r.active, r.cancel = context.WithCancel(context.Background())
 	}
 	child, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(r.active, cancel)
 	return child, func() { stop(); cancel() }, nil
 }
-func (r *RBWBackend) Unlock(ctx context.Context) error {
-	if _, err := r.Command.Run(ctx, []string{"unlock"}, nil, 4096); err != nil {
-		return err
-	}
-	if _, err := r.Command.Run(ctx, []string{"unlocked"}, nil, 4096); err != nil {
-		return err
-	}
+
+// Revoke cancels every in-flight rbw call and at once opens a fresh gate for
+// later calls. It never runs rbw lock: rbw and its agent own the lock.
+func (r *RBWBackend) Revoke() {
 	r.mu.Lock()
 	if r.cancel != nil {
 		r.cancel()
 	}
 	r.active, r.cancel = context.WithCancel(context.Background())
 	r.mu.Unlock()
-	return nil
 }
-func (r *RBWBackend) Lock(ctx context.Context) error {
-	r.mu.Lock()
-	if r.cancel != nil {
-		r.cancel()
-	}
-	r.active = nil
-	r.cancel = nil
-	r.mu.Unlock()
-	_, err := r.Command.Run(ctx, []string{"lock"}, nil, 4096)
-	return err
-}
+
+// Ready reports whether rbw is unlocked: `rbw unlocked` exits zero.
 func (r *RBWBackend) Ready(ctx context.Context) bool {
 	guard, cancel, err := r.guarded(ctx)
 	if err != nil {

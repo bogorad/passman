@@ -1,0 +1,158 @@
+package broker
+
+import (
+	"context"
+	"fmt"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// Verify counts checks. A PIN is correct when allow is set and it is 123456.
+func (p *testPIN) Verify(_ context.Context, pin []byte) (bool, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.prompts++
+	return p.allow && string(pin) == "123456", nil
+}
+
+// fakeDux is the test Dux. It records prompts and answers from its fields.
+type fakeDux struct {
+	mu        sync.Mutex
+	down      bool // not connected
+	allow     bool // approve prompts
+	embedding bool // approve prompts that show an embedding origin
+	pin       string
+	err       error
+	calls     atomic.Int32
+	before    func()
+	prompts   []DuxPrompt
+	pinStates []bool
+}
+
+func (d *fakeDux) Connected() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return !d.down
+}
+func (d *fakeDux) SetPINState(given bool) {
+	d.mu.Lock()
+	d.pinStates = append(d.pinStates, given)
+	d.mu.Unlock()
+}
+func (d *fakeDux) Prompt(ctx context.Context, p DuxPrompt) (DuxAnswer, error) {
+	d.calls.Add(1)
+	d.mu.Lock()
+	d.prompts = append(d.prompts, p)
+	before, err, allow, embedding, pin := d.before, d.err, d.allow, d.embedding, d.pin
+	d.mu.Unlock()
+	if before != nil {
+		before()
+	}
+	if err != nil {
+		return DuxAnswer{}, err
+	}
+	if ctx.Err() != nil {
+		return DuxAnswer{}, ctx.Err()
+	}
+	if !allow || (p.EmbeddedIn != "" && !embedding) {
+		return DuxAnswer{}, nil
+	}
+	ans := DuxAnswer{Approved: true}
+	if p.PINRequired {
+		ans.PIN = []byte(pin)
+	}
+	return ans, nil
+}
+func (d *fakeDux) lastPrompt() DuxPrompt {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.prompts[len(d.prompts)-1]
+}
+func (d *fakeDux) lastPINState() (bool, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.pinStates) == 0 {
+		return false, false
+	}
+	return d.pinStates[len(d.pinStates)-1], true
+}
+
+type rig struct {
+	b       *Broker
+	s       *Session
+	backend *testBackend
+	pin     *testPIN
+	dux     *fakeDux
+	clock   *clock
+}
+
+func setup(t *testing.T) *rig {
+	t.Helper()
+	c := &clock{t: time.Unix(1700000000, 0)}
+	p := &testPIN{version: "v1", allow: true}
+	backend := &testBackend{FixtureBackend: &FixtureBackend{Origin: fixtureOrigin}}
+	d := &fakeDux{allow: true, pin: "123456"}
+	b, err := New(Config{AllowedExtensions: map[string]bool{extension: true}, Now: c.now, GrantLifetime: 10 * time.Second, Attempts: &MemoryAttempts{}, FixtureItemIDs: true}, backend, p, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := b.NewSession(Principal{Room: "internet", ExtensionOrigin: extension, Profile: "profile-a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &rig{b: b, s: s, backend: backend, pin: p, dux: d, clock: c}
+	t.Cleanup(s.Close)
+	if s.Handle(context.Background(), request("native-associate")).Type != "native-status" {
+		t.Fatal("association")
+	}
+	return r
+}
+
+// green puts the broker in the green state: rbw unlocked, PIN authorized.
+func (r *rig) green(t *testing.T) {
+	t.Helper()
+	r.b.mu.Lock()
+	r.b.pinAuthorized = true
+	r.b.pinVersion = "v1"
+	r.b.mu.Unlock()
+}
+func (r *rig) pinAuthorized() bool {
+	r.b.mu.Lock()
+	defer r.b.mu.Unlock()
+	return r.b.pinAuthorized
+}
+func (r *rig) status(t *testing.T) bool {
+	t.Helper()
+	out := r.s.Handle(context.Background(), request("native-status"))
+	if out.Type != "native-status" || out.Lock == nil {
+		t.Fatalf("status: %+v", out)
+	}
+	return out.Lock.Locked
+}
+
+var fillCounter atomic.Int32
+
+// fillAs sends one fill request with a fresh operation ID on the session.
+func fillAs(s *Session) Response {
+	c := target()
+	p := plan(c)
+	p.OperationID = fmt.Sprintf("op-%d", fillCounter.Add(1))
+	return s.Handle(context.Background(), fillRequest(c, p))
+}
+func approveNamedItem(r *rig, id, item string) Response {
+	c := target()
+	p := plan(c)
+	p.OperationID = id
+	q := fillRequest(c, p)
+	q.ItemID = item
+	return r.s.Handle(context.Background(), q)
+}
+func fillRequest(c BrowserContext, p FillPlan) Request {
+	q := request("native-approve")
+	q.Context = &c
+	q.Plan = &p
+	q.ItemID = "fixture-account"
+	return q
+}

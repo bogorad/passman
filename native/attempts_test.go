@@ -18,10 +18,10 @@ func TestAttemptStateSurvivesBrokerRestart(t *testing.T) {
 	file := FileAttempts{Path: filepath.Join(dir, "attempts.json")}
 	r.b.config.Attempts = file
 	r.pin.allow = false
-	if out := r.s.Handle(context.Background(), request("native-unlock")); out.Code != "denied" {
+	if out := r.fill("one"); out.Code != "denied" {
 		t.Fatalf("first attempt: %s", out.Code)
 	}
-	b, err := New(r.b.config, r.backend, r.pin, r.approval)
+	b, err := New(r.b.config, r.backend, r.pin, r.dux)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,15 +31,15 @@ func TestAttemptStateSurvivesBrokerRestart(t *testing.T) {
 	}
 	defer s.Close()
 	s.Handle(context.Background(), request("native-associate"))
-	if out := s.Handle(context.Background(), request("native-unlock")); out.Code != "rate-limited" {
+	if out := s.Handle(context.Background(), fillRequest(target(), plan(target()))); out.Code != "rate-limited" {
 		t.Fatal("restart bypassed delay")
 	}
 	if r.pin.prompts != 1 {
 		t.Fatal("restart invoked verifier")
 	}
 	r.clock.add(time.Second)
-	if out := s.Handle(context.Background(), request("native-unlock")); out.Code != "denied" {
-		t.Fatal("next attempt")
+	if out := fillAs(s); out.Code != "denied" {
+		t.Fatal("next attempt", out.Code)
 	}
 	state, err := file.Load()
 	if err != nil || state.Failures != 2 {
@@ -105,7 +105,7 @@ func (failedAttemptStore) Save(AttemptState) error     { return errors.New("disk
 func TestAttemptWriteFailurePreventsVerifier(t *testing.T) {
 	r := setup(t)
 	r.b.config.Attempts = failedAttemptStore{}
-	if out := r.s.Handle(context.Background(), request("native-unlock")); out.Code != "unavailable" {
+	if out := r.s.Handle(context.Background(), fillRequest(target(), plan(target()))); out.Code != "unavailable" {
 		t.Fatal("counter failure ignored")
 	}
 	if r.pin.prompts != 0 {

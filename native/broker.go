@@ -12,13 +12,17 @@ import (
 // Item contains metadata only. Revision changes when item access or values
 // change; a selected item must still match this metadata before extraction.
 type Item struct{ ID, Label, Origin, Revision string }
+
+// Backend reads the vault. rbw and its agent own the lock: the broker never
+// locks or unlocks the vault. Ready reports whether the vault is unlocked.
 type Backend interface {
 	Matches(context.Context, string) ([]Item, error)
 	Extract(context.Context, string, []string) (map[string]string, error)
-	Unlock(context.Context) error
-	Lock(context.Context) error
 	Ready(context.Context) bool
 }
+
+// revoker is implemented by backends that can cancel in-flight calls.
+type revoker interface{ Revoke() }
 
 // PINAuthority reports the separate vault PIN's current authority version.
 // Neither the PIN nor its verifier enters the browser protocol.
@@ -29,19 +33,17 @@ type PINVerifier interface {
 	PINAuthority
 	Verify(context.Context, []byte) (bool, error)
 }
-type FirstRequestUI interface {
-	// The Item is the account the user chose in the browser. Its Label is empty
-	// while the vault is still locked, because names are unreadable until the
-	// PIN is accepted. Flow requests pass a zero Item.
-	ApproveUnlock(context.Context, Principal, BrowserContext, FillPlan, string, string, Item) (Approval, []byte, error)
+
+// DuxUI is the approval surface. *DuxServer satisfies it.
+type DuxUI interface {
+	Prompt(context.Context, DuxPrompt) (DuxAnswer, error)
+	SetPINState(bool)
+	Connected() bool
 }
 type Approval struct {
 	ItemID         string
 	AllowOnce      bool
 	AllowEmbedding bool
-}
-type Approver interface {
-	Approve(context.Context, Principal, BrowserContext, FillPlan, Item) (Approval, error)
 }
 
 // Principal is supplied by authenticated host transport, never request JSON.
@@ -57,10 +59,6 @@ type Config struct {
 	GrantLifetime     time.Duration
 	Now               func() time.Time
 	Attempts          AttemptStore
-	FirstRequestUI    FirstRequestUI
-	// Historical unit fixtures can explicitly retain standalone unlock. Live
-	// hosts and browser E2E fixtures use first-request approval instead.
-	FixtureStandaloneUnlock bool
 	// FixtureItemIDs accepts the synthetic fixture item IDs. Fixture hosts only.
 	FixtureItemIDs bool
 	// Nil disables generation/capture/save wire operations. A configured flow
@@ -68,20 +66,21 @@ type Config struct {
 	Flows *FlowConfig
 }
 type Broker struct {
-	mu            sync.Mutex
-	unlockMu      sync.Mutex
-	desktopMu     sync.Mutex
-	backend       Backend
-	pin           PINAuthority
-	approver      Approver
-	config        Config
-	locked        bool
-	desktopLocked bool
-	pinVersion    string
-	epoch         uint64
-	failures      int
-	nextAttempt   time.Time
-	sessions      map[*Session]bool
+	mu       sync.Mutex
+	unlockMu sync.Mutex
+	backend  Backend
+	pin      PINVerifier
+	dux      DuxUI
+	config   Config
+	// pinAuthorized is memory only. It ends on sleep, PIN replacement or restart.
+	pinAuthorized bool
+	// sleepDown is true while the sleep watcher is not running.
+	sleepDown   bool
+	pinVersion  string
+	epoch       uint64
+	failures    int
+	nextAttempt time.Time
+	sessions    map[*Session]bool
 }
 type Session struct {
 	broker     *Broker
@@ -105,20 +104,19 @@ type operation struct {
 	cancel  context.CancelFunc
 }
 
-func New(config Config, backend Backend, pin PINAuthority, approver Approver) (*Broker, error) {
-	if backend == nil || pin == nil || approver == nil || config.Attempts == nil || len(config.AllowedExtensions) == 0 {
+func New(config Config, backend Backend, pin PINAuthority, dux DuxUI) (*Broker, error) {
+	if backend == nil || pin == nil || dux == nil || config.Attempts == nil || len(config.AllowedExtensions) == 0 {
 		return nil, errors.New("missing host adapter")
+	}
+	verifier, ok := pin.(PINVerifier)
+	if !ok {
+		return nil, errors.New("missing vault PIN verifier")
 	}
 	if config.Now == nil {
 		config.Now = time.Now
 	}
 	if config.Flows != nil && config.Flows.validate() != nil {
 		return nil, errors.New("incomplete flow host adapters")
-	}
-	if config.FirstRequestUI != nil {
-		if _, ok := pin.(PINVerifier); !ok {
-			return nil, errors.New("missing vault PIN verifier")
-		}
 	}
 	if config.GrantLifetime <= 0 || config.GrantLifetime > time.Minute {
 		config.GrantLifetime = 30 * time.Second
@@ -127,7 +125,7 @@ func New(config Config, backend Backend, pin PINAuthority, approver Approver) (*
 	if err != nil {
 		return nil, err
 	}
-	return &Broker{config: config, backend: backend, pin: pin, approver: approver, locked: true, desktopLocked: !config.FixtureStandaloneUnlock, sessions: map[*Session]bool{}, failures: attempts.Failures, nextAttempt: time.UnixMilli(attempts.NextAttempt)}, nil
+	return &Broker{config: config, backend: backend, pin: verifier, dux: dux, sessions: map[*Session]bool{}, failures: attempts.Failures, nextAttempt: time.UnixMilli(attempts.NextAttempt)}, nil
 }
 func (b *Broker) NewSession(p Principal) (*Session, error) {
 	if (p.Room != "internet" && p.Room != "developer") || !b.config.AllowedExtensions[p.ExtensionOrigin] || !validText(p.Profile, 512) {
@@ -177,7 +175,7 @@ func (s *Session) Handle(ctx context.Context, r Request) Response {
 		b.mu.Unlock()
 		b.refresh(ctx)
 		result.Type = "native-status"
-		result.Lock = b.state()
+		result.Lock = b.state(ctx)
 		return result
 	}
 	associated := s.associated
@@ -189,23 +187,16 @@ func (s *Session) Handle(ctx context.Context, r Request) Response {
 	case "native-flow":
 		return s.handleFlow(ctx, r)
 	case "native-lock":
-		err := b.Lock(ctx)
-		if err != nil {
-			return reject("unavailable")
-		}
+		// The broker never locks the vault. Kept so an older extension gets a status.
+		b.refresh(ctx)
 		result.Type = "native-status"
-		result.Lock = b.state()
+		result.Lock = b.state(ctx)
 	case "native-status":
 		b.refresh(ctx)
 		result.Type = "native-status"
-		result.Lock = b.state()
+		result.Lock = b.state(ctx)
 	case "native-unlock":
-		code := b.unlock(ctx)
-		if code != "" {
-			return reject(code)
-		}
-		result.Type = "native-status"
-		result.Lock = b.state()
+		return reject("unsupported-operation")
 	case "native-match":
 		items, code := s.match(ctx, *r.Context)
 		if code != "" {
@@ -241,14 +232,16 @@ func (s *Session) Handle(ctx context.Context, r Request) Response {
 	}
 	return result
 }
-func (b *Broker) state() *LockState {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	s := &LockState{Version: Version, Type: "lock-state", Locked: b.locked}
-	return s
+
+// state reports only whether rbw is locked. Chrome never learns the PIN state.
+func (b *Broker) state(ctx context.Context) *LockState {
+	return &LockState{Version: Version, Type: "lock-state", Locked: !b.backend.Ready(ctx)}
 }
-func (b *Broker) invalidateLocked() {
-	b.locked = true
+
+// expireLocked ends PIN authorization and cancels every pending approval and
+// outstanding grant. The caller holds b.mu.
+func (b *Broker) expireLocked() {
+	b.pinAuthorized = false
 	b.epoch++
 	b.pinVersion = ""
 	for s := range b.sessions {
@@ -265,51 +258,60 @@ func (b *Broker) invalidateLocked() {
 	}
 }
 
-// Lock invalidates authorization immediately; no prompt or PIN check occurs.
-// An in-flight backend read can finish, but its result cannot pass the epoch check.
-func (b *Broker) Lock(ctx context.Context) error {
+// ExpirePIN ends PIN authorization at once. It cancels pending approvals and
+// grants, revokes in-flight backend calls, and tells Dux the PIN is needed.
+func (b *Broker) ExpirePIN() {
 	b.mu.Lock()
-	b.invalidateLocked()
+	b.expireLocked()
 	b.mu.Unlock()
-	return b.backend.Lock(ctx)
+	if r, ok := b.backend.(revoker); ok {
+		r.Revoke()
+	}
+	b.dux.SetPINState(false)
 }
 
-// DesktopLocked/Unlocked are host-only integration methods. No native request
-// can call DesktopUnlocked. A fresh desktop session always starts vault-locked.
-func (b *Broker) DesktopLocked(ctx context.Context) error {
-	b.desktopMu.Lock()
-	defer b.desktopMu.Unlock()
-	b.mu.Lock()
-	b.desktopLocked = true
-	b.invalidateLocked()
-	b.mu.Unlock()
-	return b.backend.Lock(ctx)
-}
-func (b *Broker) DesktopUnlocked(ctx context.Context) error {
-	b.desktopMu.Lock()
-	defer b.desktopMu.Unlock()
-	b.mu.Lock()
-	alreadyUnlocked := !b.desktopLocked
-	b.mu.Unlock()
-	if alreadyUnlocked {
-		return nil
+// RunSleepWatch runs watch (production passes WatchSleep) with ExpirePIN as the
+// sleep handler. While the watcher is not running, PIN authorization is refused.
+// A failed watcher restarts with capped backoff (1s doubling to 60s).
+func (b *Broker) RunSleepWatch(ctx context.Context, watch func(ctx context.Context, onSleep, onResume func()) error) {
+	delay := time.Second
+	for ctx.Err() == nil {
+		b.mu.Lock()
+		b.sleepDown = false
+		b.mu.Unlock()
+		started := time.Now()
+		_ = watch(ctx, b.ExpirePIN, nil)
+		b.mu.Lock()
+		b.sleepDown = true
+		b.mu.Unlock()
+		b.ExpirePIN()
+		if ctx.Err() != nil {
+			return
+		}
+		if time.Since(started) > time.Minute {
+			delay = time.Second
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+		delay = min(delay*2, time.Minute)
 	}
-	if err := b.Lock(ctx); err != nil {
-		return err
-	}
-	b.mu.Lock()
-	b.desktopLocked = false
-	b.mu.Unlock()
-	return nil
 }
+
+// refresh ends PIN authorization when the PIN verifier was replaced or cannot
+// be read. rbw lock state does not end it: rbw owns that.
 func (b *Broker) refresh(ctx context.Context) {
-	// A cancelled request is no evidence that the shared vault authority or
-	// backend changed. Its own operation still rejects the cancelled context.
+	// A cancelled request is no evidence that the shared vault authority
+	// changed. Its own operation still rejects the cancelled context.
 	if ctx.Err() != nil {
 		return
 	}
 	b.mu.Lock()
-	if b.locked {
+	if !b.pinAuthorized {
 		b.mu.Unlock()
 		return
 	}
@@ -317,33 +319,23 @@ func (b *Broker) refresh(ctx context.Context) {
 	version := b.pinVersion
 	b.mu.Unlock()
 	current, err := b.pin.Version(ctx)
-	ready := b.backend.Ready(ctx)
 	if ctx.Err() != nil {
 		return
 	}
-	if err != nil || current != version || !ready {
+	if err != nil || current != version {
 		b.mu.Lock()
-		changed := ctx.Err() == nil && b.epoch == epoch && !b.locked
+		changed := ctx.Err() == nil && b.epoch == epoch && b.pinAuthorized
 		if changed {
-			b.invalidateLocked()
+			b.expireLocked()
 		}
 		b.mu.Unlock()
 		if changed {
-			_ = b.backend.Lock(ctx)
+			if r, ok := b.backend.(revoker); ok {
+				r.Revoke()
+			}
+			b.dux.SetPINState(false)
 		}
 	}
-}
-func (b *Broker) unlock(ctx context.Context) string {
-	if !b.config.FixtureStandaloneUnlock {
-		return "unsupported-operation"
-	}
-	pin, ok := b.pin.(interface {
-		PromptAndVerify(context.Context) (bool, error)
-	})
-	if !ok {
-		return "unsupported-operation"
-	}
-	return b.unlockWith(ctx, func() (bool, error) { return b.verifyAttempt(func() (bool, error) { return pin.PromptAndVerify(ctx) }) })
 }
 
 // Call only while unlockMu is held, after ALLOW and immediately before the
@@ -360,33 +352,74 @@ func (b *Broker) verifyAttempt(verify func() (bool, error)) (bool, error) {
 	}
 	return verify()
 }
-func (b *Broker) unlockWith(ctx context.Context, verify func() (bool, error)) string {
-	// At most one host PIN prompt/attempt at once. Browsers never supply the PIN.
-	if !b.unlockMu.TryLock() {
-		return "rate-limited"
+
+// duxApprove shows one Dux prompt. When the prompt asks for the PIN, it applies
+// the attempt rules and sets pinAuthorized on success. It returns "" when the
+// user approved (and, if asked, gave a correct PIN).
+func (b *Broker) duxApprove(ctx context.Context, prompt DuxPrompt) string {
+	if !b.dux.Connected() {
+		return "dux-unavailable"
 	}
-	defer b.unlockMu.Unlock()
-	b.refresh(ctx)
-	b.mu.Lock()
-	if b.desktopLocked {
+	if prompt.PINRequired {
+		// At most one PIN prompt/attempt at once. Browsers never supply the PIN.
+		if !b.unlockMu.TryLock() {
+			return "rate-limited"
+		}
+		defer b.unlockMu.Unlock()
+		b.mu.Lock()
+		down := b.sleepDown
+		wait := b.config.Now().Before(b.nextAttempt)
+		epoch := b.epoch
 		b.mu.Unlock()
-		return "locked"
+		if down {
+			return "sleep-watch-unavailable"
+		}
+		if wait {
+			return "rate-limited"
+		}
+		return b.duxPIN(ctx, prompt, epoch)
 	}
-	if !b.locked {
-		b.mu.Unlock()
-		return ""
+	ans, code := b.duxPrompt(ctx, prompt)
+	clear(ans.PIN)
+	return code
+}
+
+func (b *Broker) duxPrompt(ctx context.Context, prompt DuxPrompt) (DuxAnswer, string) {
+	ans, err := b.dux.Prompt(ctx, prompt)
+	if err != nil {
+		clear(ans.PIN)
+		switch {
+		case errors.Is(err, ErrDuxBusy):
+			return DuxAnswer{}, "dux-busy"
+		case errors.Is(err, ErrDuxUnavailable):
+			return DuxAnswer{}, "dux-unavailable"
+		case ctx.Err() != nil:
+			return DuxAnswer{}, "cancelled"
+		}
+		return DuxAnswer{}, "unavailable"
 	}
-	if b.config.Now().Before(b.nextAttempt) {
-		b.mu.Unlock()
-		return "rate-limited"
+	if !ans.Approved {
+		clear(ans.PIN)
+		return DuxAnswer{}, "denied"
 	}
-	epoch := b.epoch
-	b.mu.Unlock()
+	return ans, ""
+}
+
+// duxPIN runs with unlockMu held and the attempt delay already checked.
+func (b *Broker) duxPIN(ctx context.Context, prompt DuxPrompt, epoch uint64) string {
 	before, err := b.pin.Version(ctx)
 	if err != nil {
 		return "unavailable"
 	}
-	ok, err := verify()
+	ans, code := b.duxPrompt(ctx, prompt)
+	if code != "" {
+		return code
+	}
+	defer clear(ans.PIN)
+	if ctx.Err() != nil {
+		return "cancelled"
+	}
+	ok, err := b.verifyAttempt(func() (bool, error) { return b.pin.Verify(ctx, ans.PIN) })
 	if err != nil {
 		return "unavailable"
 	}
@@ -397,28 +430,24 @@ func (b *Broker) unlockWith(ctx context.Context, verify func() (bool, error)) st
 	if err != nil || before != after {
 		return "stale-context"
 	}
-	if err = b.backend.Unlock(ctx); err != nil {
-		return "unavailable"
-	}
-	if !b.backend.Ready(ctx) {
-		_ = b.backend.Lock(ctx)
-		return "unavailable"
-	}
 	if err := b.config.Attempts.Save(AttemptState{}); err != nil {
-		_ = b.backend.Lock(ctx)
 		return "unavailable"
 	}
 	b.mu.Lock()
 	if b.epoch != epoch || ctx.Err() != nil {
 		b.mu.Unlock()
-		_ = b.backend.Lock(ctx)
 		return "cancelled"
 	}
-	b.locked = false
+	if b.sleepDown {
+		b.mu.Unlock()
+		return "sleep-watch-unavailable"
+	}
+	b.pinAuthorized = true
 	b.pinVersion = after
 	b.failures = 0
 	b.nextAttempt = time.Time{}
 	b.mu.Unlock()
+	b.dux.SetPINState(true)
 	return ""
 }
 
@@ -426,10 +455,7 @@ func (b *Broker) unlockWith(ctx context.Context, verify func() (bool, error)) st
 // no Dux, and it never reads usernames, passwords or revisions into the reply.
 func (s *Session) match(ctx context.Context, c BrowserContext) ([]MatchItem, string) {
 	b := s.broker
-	b.mu.Lock()
-	desktopLocked := b.desktopLocked
-	b.mu.Unlock()
-	if desktopLocked || !b.backend.Ready(ctx) {
+	if !b.backend.Ready(ctx) {
 		return nil, "vault-locked"
 	}
 	items, err := b.backend.Matches(ctx, c.FrameOrigin)
@@ -462,8 +488,15 @@ func (s *Session) approve(ctx context.Context, c BrowserContext, p FillPlan, ite
 			return "", nil, "unsupported-operation"
 		}
 	}
+	// No Dux means no approval: fail before any extraction or attempt.
+	if !b.dux.Connected() {
+		return "", nil, "dux-unavailable"
+	}
+	if !b.backend.Ready(ctx) {
+		return "", nil, "locked"
+	}
 	b.mu.Lock()
-	if s.closed || b.desktopLocked || (b.locked && b.config.FirstRequestUI == nil) {
+	if s.closed {
 		b.mu.Unlock()
 		return "", nil, "locked"
 	}
@@ -495,29 +528,9 @@ func (s *Session) approve(ctx context.Context, c BrowserContext, p FillPlan, ite
 		b.mu.Unlock()
 		return "", nil, code
 	}
-	approval, allowed, code := b.approveRequest(callCtx, s.principal, c, p, "", "fill", itemID, func(ctx context.Context, items []Item) (Approval, error) {
-		// With a selected item, approveRequest passes exactly that one item.
-		return b.approver.Approve(ctx, s.principal, c, p, items[0])
-	})
+	selected, code := b.approveFill(callCtx, c, p, itemID)
 	if code != "" {
 		return fail(code)
-	}
-	if approval.ItemID != itemID {
-		return fail("denied")
-	}
-	if !approval.AllowOnce || (c.FrameOrigin != c.TopOrigin && !approval.AllowEmbedding) {
-		return fail("denied")
-	}
-	var selected *Item
-	for _, i := range allowed {
-		if i.ID == approval.ItemID {
-			x := i
-			selected = &x
-			break
-		}
-	}
-	if selected == nil {
-		return fail("denied")
 	}
 	var token [32]byte
 	if _, err := rand.Read(token[:]); err != nil {
@@ -526,7 +539,7 @@ func (s *Session) approve(ctx context.Context, c BrowserContext, p FillPlan, ite
 	b.refresh(callCtx)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if callCtx.Err() != nil || b.locked || s.closed || op.state != "preparing" || b.epoch != op.epoch {
+	if callCtx.Err() != nil || !b.pinAuthorized || s.closed || op.state != "preparing" || b.epoch != op.epoch {
 		op.state = "cancelled"
 		return "", nil, "stale-context"
 	}
@@ -543,7 +556,7 @@ func (s *Session) release(ctx context.Context, c BrowserContext, id OperationIde
 	b := s.broker
 	b.mu.Lock()
 	op := s.grants[grantID]
-	if b.locked || s.closed {
+	if !b.pinAuthorized || s.closed {
 		b.mu.Unlock()
 		return nil, nil, "locked"
 	}
@@ -563,7 +576,7 @@ func (s *Session) release(ctx context.Context, c BrowserContext, id OperationIde
 	}
 	b.refresh(ctx)
 	b.mu.Lock()
-	if b.locked || s.closed {
+	if !b.pinAuthorized || s.closed {
 		b.mu.Unlock()
 		return nil, nil, "locked"
 	}
@@ -611,7 +624,7 @@ func (s *Session) release(ctx context.Context, c BrowserContext, id OperationIde
 	}
 	b.refresh(ctx)
 	b.mu.Lock()
-	valid := !b.locked && !s.closed && b.epoch == epoch && op.state == "consuming"
+	valid := b.pinAuthorized && !s.closed && b.epoch == epoch && op.state == "consuming"
 	b.mu.Unlock()
 	if !valid || ctx.Err() != nil {
 		return fail("stale-context")
@@ -643,7 +656,7 @@ func (s *Session) release(ctx context.Context, c BrowserContext, id OperationIde
 	b.refresh(ctx)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.locked || s.closed || op.state != "consuming" || b.epoch != epoch || ctx.Err() != nil || b.config.Now().UnixMilli() >= op.grant.ExpiresAt {
+	if !b.pinAuthorized || s.closed || op.state != "consuming" || b.epoch != epoch || ctx.Err() != nil || b.config.Now().UnixMilli() >= op.grant.ExpiresAt {
 		clear(values)
 		op.state = "cancelled"
 		return nil, nil, "stale-context"

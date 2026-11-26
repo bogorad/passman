@@ -24,7 +24,6 @@ type Mode int
 const (
 	Configured Mode = iota
 	AlwaysYes
-	Interactive
 )
 
 type Stdio struct{}
@@ -34,7 +33,8 @@ func (Stdio) Write(p []byte) (int, error) { return os.Stdout.Write(p) }
 func (Stdio) Close() error                { _ = os.Stdin.Close(); return os.Stdout.Close() }
 
 // fixtureAccount is a synthetic memory-only account set. It has no path to
-// rbw, a PIN verifier, a real vault, or any non-loopback origin.
+// rbw, a PIN verifier, a real vault, or any non-loopback origin. It is also the
+// fake Dux: it answers prompts from fixed settings and gives the synthetic PIN.
 type fixtureAccount struct {
 	mu             sync.Mutex
 	origin         string
@@ -52,12 +52,6 @@ type fixtureAccount struct {
 	pinPrompts     int
 	approvals      int
 	denyAfterFirst bool
-	ui             *broker.HostUI
-	desktopLocked  func() bool
-}
-
-func (f *fixtureAccount) desktopReady() bool {
-	return f.desktopLocked == nil || !f.desktopLocked()
 }
 
 func (f *fixtureAccount) recordApproval(pinPrompt bool) (bool, error) {
@@ -89,22 +83,28 @@ func (f *fixtureAccount) writeEvents() error {
 	}
 	return os.Rename(temp, f.eventsPath)
 }
-func (f *fixtureAccount) ApproveUnlock(ctx context.Context, p broker.Principal, c broker.BrowserContext, plan broker.FillPlan, flow, purpose string, item broker.Item) (broker.Approval, []byte, error) {
-	allow, err := f.recordApproval(true)
+
+// Prompt is the fake Dux. The synthetic PIN is 123456; FixturePIN decides
+// whether the broker accepts it.
+func (f *fixtureAccount) Prompt(ctx context.Context, p broker.DuxPrompt) (broker.DuxAnswer, error) {
+	allow, err := f.recordApproval(p.PINRequired)
 	if err != nil {
-		return broker.Approval{}, nil, err
+		return broker.DuxAnswer{}, err
 	}
-	if ctx.Err() != nil || !f.desktopReady() || c.FrameOrigin != f.origin {
-		return broker.Approval{}, nil, nil
+	if ctx.Err() != nil {
+		return broker.DuxAnswer{}, ctx.Err()
 	}
-	if f.ui != nil {
-		return f.ui.ApproveUnlock(ctx, p, c, plan, flow, purpose, item)
+	if p.Site != f.origin || !allow || (p.EmbeddedIn != "" && !f.embedding) {
+		return broker.DuxAnswer{}, nil
 	}
-	if !allow {
-		return broker.Approval{}, nil, nil
+	ans := broker.DuxAnswer{Approved: true}
+	if p.PINRequired {
+		ans.PIN = []byte("123456")
 	}
-	return broker.Approval{AllowOnce: true, AllowEmbedding: f.embedding}, []byte("123456"), nil
+	return ans, nil
 }
+func (f *fixtureAccount) SetPINState(bool) {}
+func (f *fixtureAccount) Connected() bool  { return true }
 
 func (f *fixtureAccount) Matches(ctx context.Context, origin string) ([]broker.Item, error) {
 	f.mu.Lock()
@@ -112,7 +112,7 @@ func (f *fixtureAccount) Matches(ctx context.Context, origin string) ([]broker.I
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	if f.locked || !f.desktopReady() || origin != f.origin {
+	if f.locked || origin != f.origin {
 		return nil, nil
 	}
 	items := []broker.Item{{ID: "fixture-account", Label: "Synthetic account", Origin: f.origin, Revision: "fixture-" + strconv.Itoa(f.revision)}}
@@ -124,7 +124,7 @@ func (f *fixtureAccount) Matches(ctx context.Context, origin string) ([]broker.I
 func (f *fixtureAccount) Extract(ctx context.Context, id string, sources []string) (map[string]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if ctx.Err() != nil || f.locked || !f.desktopReady() || (id != "fixture-account" && (!f.multiple || id != "fixture-account-2")) {
+	if ctx.Err() != nil || f.locked || (id != "fixture-account" && (!f.multiple || id != "fixture-account-2")) {
 		return nil, errors.New("fixture denied")
 	}
 	values := map[string]string{}
@@ -149,70 +149,28 @@ func (f *fixtureAccount) Extract(ctx context.Context, id string, sources []strin
 	}
 	return values, nil
 }
-func (f *fixtureAccount) Unlock(ctx context.Context) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	if !f.desktopReady() {
-		return errors.New("desktop-locked")
-	}
-	f.locked = false
-	return nil
-}
-func (f *fixtureAccount) Lock(context.Context) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.locked = true
-	return nil
-}
 func (f *fixtureAccount) Ready(ctx context.Context) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return !f.locked && f.desktopReady() && ctx.Err() == nil
+	return !f.locked && ctx.Err() == nil
 }
-func (f *fixtureAccount) Approve(ctx context.Context, p broker.Principal, c broker.BrowserContext, plan broker.FillPlan, item broker.Item) (broker.Approval, error) {
-	allow, err := f.recordApproval(false)
-	if err != nil {
-		return broker.Approval{}, err
-	}
-	if ctx.Err() != nil || !f.desktopReady() || c.FrameOrigin != f.origin || item.ID == "" {
-		return broker.Approval{}, nil
-	}
-	if f.ui != nil {
-		return f.ui.Approve(ctx, p, c, plan, item)
-	}
-	if !allow {
-		return broker.Approval{}, nil
-	}
-	return broker.Approval{ItemID: item.ID, AllowOnce: true, AllowEmbedding: f.embedding}, nil
-}
-func (f *fixtureAccount) ApproveFlow(ctx context.Context, p broker.Principal, c broker.BrowserContext, plan broker.FillPlan, flow, purpose string, items []broker.Item) (broker.Approval, error) {
+func (f *fixtureAccount) ApproveFlow(ctx context.Context, _ broker.Principal, c broker.BrowserContext, _ broker.FillPlan, flow, purpose string, items []broker.Item) (broker.Approval, error) {
 	if (flow != "login" && flow != "reauthentication" && flow != "registration" && flow != "password-change" && flow != "password-reset") || (purpose != "generate" && purpose != "capture") {
 		return broker.Approval{}, errors.New("fixture flow rejected")
-	}
-	if f.ui != nil {
-		if _, err := f.recordApproval(false); err != nil {
-			return broker.Approval{}, err
-		}
-		if ctx.Err() != nil || !f.desktopReady() || c.FrameOrigin != f.origin || len(items) == 0 {
-			return broker.Approval{}, nil
-		}
-		return f.ui.ApproveFlow(ctx, p, c, plan, flow, purpose, items)
 	}
 	if len(items) != 1 {
 		return broker.Approval{}, errors.New("unexpected fixture account multiplicity")
 	}
-	return f.Approve(ctx, p, c, plan, items[0])
+	allow, err := f.recordApproval(false)
+	if err != nil {
+		return broker.Approval{}, err
+	}
+	if ctx.Err() != nil || !allow || c.FrameOrigin != f.origin {
+		return broker.Approval{}, nil
+	}
+	return broker.Approval{ItemID: items[0].ID, AllowOnce: true, AllowEmbedding: f.embedding}, nil
 }
 func (f *fixtureAccount) ConfirmPending(ctx context.Context, p broker.PendingMetadata, action string) (bool, error) {
-	if f.ui != nil {
-		if ctx.Err() != nil || !f.desktopReady() || p.Binding.ItemID != "fixture-account" || p.Binding.Context.FrameOrigin != f.origin || (action != "save" && action != "update" && action != "discard") {
-			return false, nil
-		}
-		return f.ui.ConfirmPending(ctx, p, action)
-	}
 	if f.confirmDelay > 0 {
 		if err := os.WriteFile(f.confirmMarker, []byte("synthetic-confirmation-started\n"), 0600); err != nil {
 			return false, err
@@ -230,7 +188,7 @@ func (f *fixtureAccount) ConfirmPending(ctx context.Context, p broker.PendingMet
 func (f *fixtureAccount) WritePending(ctx context.Context, p broker.PendingWrite) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if ctx.Err() != nil || f.locked || !f.desktopReady() || p.Binding.ItemID != "fixture-account" || p.Binding.ItemRevision != "fixture-"+strconv.Itoa(f.revision) || p.Binding.Context.FrameOrigin != f.origin || p.Password == "" || (p.Action != "save" && p.Action != "update") {
+	if ctx.Err() != nil || f.locked || p.Binding.ItemID != "fixture-account" || p.Binding.ItemRevision != "fixture-"+strconv.Itoa(f.revision) || p.Binding.Context.FrameOrigin != f.origin || p.Password == "" || (p.Action != "save" && p.Action != "update") {
 		return errors.New("fixture write rejected")
 	}
 	f.password = p.Password
@@ -255,14 +213,13 @@ func (fixtureWords) Words(ctx context.Context, count int) ([]string, error) {
 func Run(mode Mode, args []string, getenv func(string) string, conn io.ReadWriteCloser) int {
 	// Chrome supplies the extension origin as argv[1]. The expected origin is
 	// set by the disposable test launcher, never accepted from a JSON request.
-	if mode != Configured && mode != AlwaysYes && mode != Interactive {
+	if mode != Configured && mode != AlwaysYes {
 		return 2
 	}
 	ext := getenv("PASSSMAN_FIXTURE_EXTENSION_ORIGIN")
 	origin := getenv("PASSSMAN_FIXTURE_ORIGIN")
 	u, err := url.Parse(origin)
-	listen := mode == Interactive && len(args) == 2 && args[1] == "--listen"
-	if getenv("PASSSMAN_FIXTURE_MODE") != "synthetic-only" || len(args) != 2 || (!listen && args[1] != ext) || !regexp.MustCompile(`^chrome-extension://[a-p]{32}/$`).MatchString(ext) || err != nil || !broker.ValidOrigin(origin) || (u.Hostname() != "127.0.0.1" && u.Hostname() != "localhost" && u.Hostname() != "::1") {
+	if getenv("PASSSMAN_FIXTURE_MODE") != "synthetic-only" || len(args) != 2 || args[1] != ext || !regexp.MustCompile(`^chrome-extension://[a-p]{32}/$`).MatchString(ext) || err != nil || !broker.ValidOrigin(origin) || (u.Hostname() != "127.0.0.1" && u.Hostname() != "localhost" && u.Hostname() != "::1") {
 		return 2
 	}
 	room := getenv("PASSSMAN_FIXTURE_ROOM")
@@ -270,33 +227,13 @@ func Run(mode Mode, args []string, getenv func(string) string, conn io.ReadWrite
 		return 2
 	}
 	parent := getenv("PASSSMAN_FIXTURE_TMPDIR")
-	if (mode == AlwaysYes || mode == Interactive) && parent == "" {
+	if mode == AlwaysYes && parent == "" {
 		return 2
 	}
 	multiple := getenv("PASSSMAN_FIXTURE_MULTIPLE_MATCHES") == "allow"
-	host := &fixtureAccount{origin: origin, locked: true, revision: 1, username: "synthetic-user", password: "synthetic-password-no-account", multiple: multiple, approve: mode == AlwaysYes || getenv("PASSSMAN_FIXTURE_APPROVAL") == "allow", embedding: mode == AlwaysYes || getenv("PASSSMAN_FIXTURE_EMBEDDING") == "allow", confirm: mode == AlwaysYes || getenv("PASSSMAN_FIXTURE_CONFIRM") == "allow"}
+	host := &fixtureAccount{origin: origin, revision: 1, username: "synthetic-user", password: "synthetic-password-no-account", multiple: multiple, approve: mode == AlwaysYes || getenv("PASSSMAN_FIXTURE_APPROVAL") == "allow", embedding: mode == AlwaysYes || getenv("PASSSMAN_FIXTURE_EMBEDDING") == "allow", confirm: mode == AlwaysYes || getenv("PASSSMAN_FIXTURE_CONFIRM") == "allow"}
 	host.denyAfterFirst = mode == Configured && getenv("PASSSMAN_FIXTURE_APPROVAL_AFTER_FIRST") == "deny"
 	var pin broker.PINAuthority = broker.FixturePIN{Allow: mode == AlwaysYes || getenv("PASSSMAN_FIXTURE_UNLOCK") == "allow"}
-	if mode == Interactive {
-		zenity := getenv("PASSSMAN_INTERACTIVE_ZENITY")
-		if !filepath.IsAbs(zenity) || filepath.Clean(zenity) != zenity {
-			return 2
-		}
-		info, err := os.Stat(zenity)
-		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
-			return 2
-		}
-		environment := broker.NonSecretEnvironment(os.Environ())
-		// Display selection is host launcher configuration, never browser input.
-		if backend := getenv("GDK_BACKEND"); backend != "" {
-			if backend != "x11" && backend != "wayland" {
-				return 2
-			}
-			environment = append(environment, "GDK_BACKEND="+backend)
-		}
-		host.ui = &broker.HostUI{Command: broker.Command{Path: zenity, Environment: environment, Timeout: 2 * time.Minute}}
-		pin = interactivePIN{}
-	}
 	if mode == AlwaysYes {
 		if delay := getenv("PASSSMAN_E2E_CONFIRM_DELAY_MS"); delay != "" {
 			ms, err := strconv.Atoi(delay)
@@ -306,7 +243,7 @@ func Run(mode Mode, args []string, getenv func(string) string, conn io.ReadWrite
 			host.confirmDelay = time.Duration(ms) * time.Millisecond
 		}
 	}
-	config := broker.Config{AllowedExtensions: map[string]bool{ext: true}, Attempts: &broker.MemoryAttempts{}, FirstRequestUI: host, FixtureItemIDs: true}
+	config := broker.Config{AllowedExtensions: map[string]bool{ext: true}, Attempts: &broker.MemoryAttempts{}, FixtureItemIDs: true}
 	if parent != "" {
 		if !filepath.IsAbs(parent) {
 			return 2
@@ -337,14 +274,6 @@ func Run(mode Mode, args []string, getenv func(string) string, conn io.ReadWrite
 	}
 	b, err := broker.New(config, host, pin, host)
 	if err != nil {
-		return 2
-	}
-	if listen {
-		return runInteractiveSocket(b, host, getenv)
-	}
-	// This disposable harness supplies the trusted desktop-unlocked event.
-	// No browser protocol message can assert it in a real host.
-	if b.DesktopUnlocked(context.Background()) != nil {
 		return 2
 	}
 	s, err := b.NewSession(broker.Principal{Room: room, ExtensionOrigin: ext, Profile: "disposable-fixture"})

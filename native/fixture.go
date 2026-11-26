@@ -7,11 +7,21 @@ import (
 
 // FixtureBackend is deliberately synthetic and memory-only. It cannot connect
 // to a vault. Production packages must not select it as a fallback backend.
+// The zero value is unlocked; SetLocked simulates rbw being locked or unlocked
+// from outside, as rbw's agent does.
 type FixtureBackend struct {
 	mu     sync.Mutex
 	Origin string
 	locked bool
 	Reads  int
+}
+
+// SetLocked changes the synthetic rbw state. It is not part of Backend: the
+// broker never locks or unlocks the vault.
+func (f *FixtureBackend) SetLocked(locked bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.locked = locked
 }
 
 func (f *FixtureBackend) Matches(_ context.Context, origin string) ([]Item, error) {
@@ -44,18 +54,6 @@ func (f *FixtureBackend) Extract(_ context.Context, id string, sources []string)
 	}
 	return values, nil
 }
-func (f *FixtureBackend) Unlock(context.Context) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.locked = false
-	return nil
-}
-func (f *FixtureBackend) Lock(context.Context) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.locked = true
-	return nil
-}
 func (f *FixtureBackend) Ready(context.Context) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -64,20 +62,7 @@ func (f *FixtureBackend) Ready(context.Context) bool {
 
 type FixturePIN struct{ Allow bool }
 
-func (p FixturePIN) PromptAndVerify(context.Context) (bool, error) { return p.Allow, nil }
-func (p FixturePIN) Version(context.Context) (string, error)       { return "synthetic-pin-version", nil }
+func (p FixturePIN) Version(context.Context) (string, error) { return "synthetic-pin-version", nil }
 func (p FixturePIN) Verify(ctx context.Context, pin []byte) (bool, error) {
 	return ctx.Err() == nil && p.Allow && string(pin) == "123456", nil
-}
-
-type FixtureApprover struct {
-	Allow          bool
-	AllowEmbedding bool
-}
-
-func (a FixtureApprover) Approve(_ context.Context, _ Principal, _ BrowserContext, _ FillPlan, item Item) (Approval, error) {
-	if !a.Allow {
-		return Approval{}, nil
-	}
-	return Approval{ItemID: item.ID, AllowOnce: true, AllowEmbedding: a.AllowEmbedding}, nil
 }

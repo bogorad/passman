@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -31,12 +30,6 @@ func (p *testPIN) Version(context.Context) (string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.version, nil
-}
-func (p *testPIN) PromptAndVerify(context.Context) (bool, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.prompts++
-	return p.allow, nil
 }
 func (p *testPIN) change() { p.mu.Lock(); p.version = "changed"; p.mu.Unlock() }
 
@@ -67,50 +60,6 @@ func (b *testBackend) Extract(ctx context.Context, id string, sources []string) 
 	return b.FixtureBackend.Extract(ctx, id, sources)
 }
 
-type testApprover struct {
-	allow, embedding bool
-	calls            atomic.Int32
-	before           func()
-}
-
-func (a *testApprover) Approve(_ context.Context, _ Principal, _ BrowserContext, _ FillPlan, item Item) (Approval, error) {
-	a.calls.Add(1)
-	if a.before != nil {
-		a.before()
-	}
-	return Approval{ItemID: item.ID, AllowOnce: a.allow, AllowEmbedding: a.embedding}, nil
-}
-
-type rig struct {
-	b        *Broker
-	s        *Session
-	backend  *testBackend
-	pin      *testPIN
-	approval *testApprover
-	clock    *clock
-}
-
-func setup(t *testing.T) *rig {
-	t.Helper()
-	c := &clock{t: time.Unix(1700000000, 0)}
-	p := &testPIN{version: "v1", allow: true}
-	backend := &testBackend{FixtureBackend: &FixtureBackend{Origin: fixtureOrigin}}
-	a := &testApprover{allow: true}
-	b, err := New(Config{AllowedExtensions: map[string]bool{extension: true}, Now: c.now, GrantLifetime: 10 * time.Second, Attempts: &MemoryAttempts{}, FixtureStandaloneUnlock: true, FixtureItemIDs: true}, backend, p, a)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s, err := b.NewSession(Principal{Room: "internet", ExtensionOrigin: extension, Profile: "profile-a"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := &rig{b: b, s: s, backend: backend, pin: p, approval: a, clock: c}
-	t.Cleanup(s.Close)
-	if s.Handle(context.Background(), request("native-associate")).Type != "native-status" {
-		t.Fatal("association")
-	}
-	return r
-}
 func request(kind string) Request { return Request{Version: Version, Type: kind, RequestID: "request"} }
 func target() BrowserContext {
 	doc := "document-one"
@@ -118,13 +67,6 @@ func target() BrowserContext {
 }
 func plan(c BrowserContext) FillPlan {
 	return FillPlan{OperationIdentity: OperationIdentity{OperationID: "operation-one", PlanDigest: "digest-one"}, GroupHandle: "login", Revision: 1, Document: c.DocumentIdentity, Operation: "login", Assignments: []Assignment{{Handle: "username", Role: "username", Source: "username"}, {Handle: "password", Role: "current-password", Source: "saved-password"}}, Overwrite: "empty-only"}
-}
-func (r *rig) unlock(t *testing.T) {
-	t.Helper()
-	response := r.s.Handle(context.Background(), request("native-unlock"))
-	if response.Type != "native-status" || response.Lock.Locked {
-		t.Fatalf("unlock: %+v", response)
-	}
 }
 func (r *rig) approve(t *testing.T) Response {
 	t.Helper()
@@ -152,7 +94,7 @@ func releaseRequest(approval Response) Request {
 
 func TestCompletedApprovalRequestDoesNotCancelRelease(t *testing.T) {
 	r := setup(t)
-	r.unlock(t)
+	r.green(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	c := target()
 	p := plan(c)
@@ -172,7 +114,7 @@ func TestCompletedApprovalRequestDoesNotCancelRelease(t *testing.T) {
 
 func TestApprovalPrecedesExtractionAndReleaseIsScoped(t *testing.T) {
 	r := setup(t)
-	r.unlock(t)
+	r.green(t)
 	if r.backend.Reads != 0 {
 		t.Fatal("unlock extracted")
 	}
@@ -199,11 +141,13 @@ func TestDenyAndLockedHaveZeroExtraction(t *testing.T) {
 	q.Context = &c
 	q.Plan = &p
 	q.ItemID = "fixture-account"
+	r.backend.SetLocked(true)
 	if out := r.s.Handle(context.Background(), q); out.Code != "locked" {
 		t.Fatal("locked approve accepted")
 	}
-	r.unlock(t)
-	r.approval.allow = false
+	r.backend.SetLocked(false)
+	r.green(t)
+	r.dux.allow = false
 	if out := r.s.Handle(context.Background(), q); out.Code != "denied" {
 		t.Fatal("deny accepted")
 	}
@@ -213,7 +157,7 @@ func TestDenyAndLockedHaveZeroExtraction(t *testing.T) {
 }
 func TestConcurrentReleaseExtractsOnce(t *testing.T) {
 	r := setup(t)
-	r.unlock(t)
+	r.green(t)
 	approval := r.approve(t)
 	start := make(chan struct{})
 	entered := make(chan struct{}, 1)
@@ -240,10 +184,10 @@ func TestConcurrentReleaseExtractsOnce(t *testing.T) {
 }
 func TestConcurrentApprovePromptsOnce(t *testing.T) {
 	r := setup(t)
-	r.unlock(t)
+	r.green(t)
 	entered := make(chan struct{})
 	release := make(chan struct{})
-	r.approval.before = func() { close(entered); <-release }
+	r.dux.before = func() { close(entered); <-release }
 	c := target()
 	p := plan(c)
 	q := request("native-approve")
@@ -258,7 +202,7 @@ func TestConcurrentApprovePromptsOnce(t *testing.T) {
 	}
 	close(release)
 	<-done
-	if r.approval.calls.Load() != 1 {
+	if r.dux.calls.Load() != 1 {
 		t.Fatal("second host prompt")
 	}
 }
@@ -276,7 +220,7 @@ func TestFreshContextRequired(t *testing.T) {
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
 			r := setup(t)
-			r.unlock(t)
+			r.green(t)
 			a := r.approve(t)
 			q := releaseRequest(a)
 			mutate(&q)
@@ -293,7 +237,7 @@ func TestExactOriginAndExplicitEmbedding(t *testing.T) {
 	for _, origin := range []string{"https://login.example.test.evil.test", "https://prefix-login.example.test", "http://login.example.test", "https://login.example.test:8443"} {
 		t.Run(origin, func(t *testing.T) {
 			r := setup(t)
-			r.unlock(t)
+			r.green(t)
 			c := target()
 			c.FrameOrigin = origin
 			c.TopOrigin = origin
@@ -309,8 +253,8 @@ func TestExactOriginAndExplicitEmbedding(t *testing.T) {
 	}
 	for _, embedding := range []bool{false, true} {
 		r := setup(t)
-		r.unlock(t)
-		r.approval.embedding = embedding
+		r.green(t)
+		r.dux.embedding = embedding
 		c := target()
 		c.TopOrigin = "https://app.example.test"
 		c.FrameID = 4
@@ -329,13 +273,13 @@ func TestExpiryLockPINChangeAndRevocation(t *testing.T) {
 	for _, kind := range []string{"expired", "lock", "pin-change", "revoked", "backend-lock", "cancel", "disconnect"} {
 		t.Run(kind, func(t *testing.T) {
 			r := setup(t)
-			r.unlock(t)
+			r.green(t)
 			a := r.approve(t)
 			switch kind {
 			case "expired":
 				r.clock.add(11 * time.Second)
 			case "lock":
-				_ = r.b.Lock(context.Background())
+				r.b.ExpirePIN()
 			case "pin-change":
 				r.pin.change()
 			case "revoked":
@@ -343,7 +287,7 @@ func TestExpiryLockPINChangeAndRevocation(t *testing.T) {
 				r.backend.revoked = true
 				r.backend.mu.Unlock()
 			case "backend-lock":
-				_ = r.backend.Lock(context.Background())
+				r.backend.SetLocked(true)
 			case "cancel":
 				q := request("native-cancel")
 				q.GrantID = a.GrantID
@@ -362,7 +306,7 @@ func TestExpiryLockPINChangeAndRevocation(t *testing.T) {
 }
 func TestLockDuringExtractionSuppressesResult(t *testing.T) {
 	r := setup(t)
-	r.unlock(t)
+	r.green(t)
 	a := r.approve(t)
 	entered := make(chan struct{})
 	release := make(chan struct{})
@@ -370,15 +314,13 @@ func TestLockDuringExtractionSuppressesResult(t *testing.T) {
 	done := make(chan Response)
 	go func() { done <- r.s.Handle(context.Background(), releaseRequest(a)) }()
 	<-entered
-	if err := r.b.Lock(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	r.b.ExpirePIN()
 	close(release)
 	out := <-done
 	if out.Type == "native-released" || out.Values != nil {
 		t.Fatal("lock leaked result")
 	}
-	if r.pin.prompts != 1 {
+	if r.pin.prompts != 0 {
 		t.Fatal("lock asked for PIN")
 	}
 }
@@ -397,7 +339,7 @@ func TestCancellationStopsActiveExtraction(t *testing.T) {
 	for _, kind := range []string{"native-cancel", "request-cancel", "disconnect", "lock"} {
 		t.Run(kind, func(t *testing.T) {
 			r := setup(t)
-			r.unlock(t)
+			r.green(t)
 			a := r.approve(t)
 			backend := &cancellationBackend{Backend: r.backend, entered: make(chan struct{})}
 			r.b.backend = backend
@@ -422,9 +364,7 @@ func TestCancellationStopsActiveExtraction(t *testing.T) {
 			case "disconnect":
 				r.s.Close()
 			case "lock":
-				if err := r.b.Lock(context.Background()); err != nil {
-					t.Fatal(err)
-				}
+				r.b.ExpirePIN()
 			}
 			select {
 			case out := <-done:
@@ -441,38 +381,11 @@ func TestCancellationStopsActiveExtraction(t *testing.T) {
 }
 func TestRevocationDuringExtractionSuppressesResult(t *testing.T) {
 	r := setup(t)
-	r.unlock(t)
+	r.green(t)
 	a := r.approve(t)
 	r.backend.extract = func() { r.backend.mu.Lock(); r.backend.revoked = true; r.backend.mu.Unlock() }
 	if out := r.s.Handle(context.Background(), releaseRequest(a)); out.Type == "native-released" {
 		t.Fatal("revocation leaked result")
-	}
-}
-func TestWrongPINThrottleIsSharedAcrossSessions(t *testing.T) {
-	r := setup(t)
-	r.pin.allow = false
-	if out := r.s.Handle(context.Background(), request("native-unlock")); out.Code != "denied" {
-		t.Fatal("wrong PIN accepted")
-	}
-	s, err := r.b.NewSession(Principal{Room: "developer", ExtensionOrigin: extension, Profile: "profile-b"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	s.Handle(context.Background(), request("native-associate"))
-	if out := s.Handle(context.Background(), request("native-unlock")); out.Code != "rate-limited" {
-		t.Fatal("second connection bypassed throttle")
-	}
-	if r.pin.prompts != 1 {
-		t.Fatal("second prompt during throttle")
-	}
-	r.clock.add(time.Second)
-	if out := s.Handle(context.Background(), request("native-unlock")); out.Code != "denied" {
-		t.Fatal("second attempt missing")
-	}
-	r.clock.add(time.Second)
-	if out := s.Handle(context.Background(), request("native-unlock")); out.Code != "rate-limited" {
-		t.Fatal("no escalation")
 	}
 }
 func TestRoomExtensionAndConnectionIsolation(t *testing.T) {
@@ -485,7 +398,7 @@ func TestRoomExtensionAndConnectionIsolation(t *testing.T) {
 	if _, err := r.b.NewSession(Principal{Room: "internet", ExtensionOrigin: "chrome-extension://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/", Profile: "p"}); err == nil {
 		t.Fatal("unauthorized extension")
 	}
-	r.unlock(t)
+	r.green(t)
 	a := r.approve(t)
 	s, err := r.b.NewSession(Principal{Room: "developer", ExtensionOrigin: extension, Profile: "profile-b"})
 	if err != nil {
@@ -502,7 +415,7 @@ func TestRoomExtensionAndConnectionIsolation(t *testing.T) {
 }
 func TestBackendFailureDoesNotRearmGrant(t *testing.T) {
 	r := setup(t)
-	r.unlock(t)
+	r.green(t)
 	a := r.approve(t)
 	r.backend.fail = true
 	if out := r.s.Handle(context.Background(), releaseRequest(a)); out.Code != "unavailable" {
@@ -516,7 +429,7 @@ func TestBackendFailureDoesNotRearmGrant(t *testing.T) {
 func TestRoleSourceRestrictions(t *testing.T) {
 	for _, role := range []string{"new-password", "confirm-new-password", "otp", "otp-slot", "pin", "recovery-code", "unknown"} {
 		r := setup(t)
-		r.unlock(t)
+		r.green(t)
 		c := target()
 		p := plan(c)
 		p.Assignments[1].Role = role

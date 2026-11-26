@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"syscall"
-	"time"
 )
 
 type HostConfig struct {
@@ -20,7 +19,6 @@ type HostConfig struct {
 	VaultPINStore   string     `json:"vaultPinStore"`
 	RBW             string     `json:"rbw"`
 	RBWCache        string     `json:"rbwCache"`
-	Zenity          string     `json:"zenity"`
 	AttemptsPath    string     `json:"attemptsPath"`
 	Peers           []PeerRule `json:"peers"`
 }
@@ -66,7 +64,7 @@ func LoadHostConfig(path string) (HostConfig, error) {
 	if !regexp.MustCompile(`^chrome-extension://[a-p]{32}/$`).MatchString(cfg.ExtensionOrigin) || !validText(cfg.Account, 128) || len(cfg.Peers) == 0 || len(cfg.Peers) > 8 {
 		return cfg, errInvalid
 	}
-	for _, value := range []string{cfg.VaultPINHelper, cfg.VaultPINStore, cfg.RBW, cfg.RBWCache, cfg.Zenity, cfg.AttemptsPath} {
+	for _, value := range []string{cfg.VaultPINHelper, cfg.VaultPINStore, cfg.RBW, cfg.RBWCache, cfg.AttemptsPath} {
 		if !filepath.IsAbs(value) || filepath.Clean(value) != value {
 			return cfg, errInvalid
 		}
@@ -101,20 +99,14 @@ func RunHost(ctx context.Context, cfg HostConfig, listener *net.UnixListener, en
 		return err
 	}
 	env := NonSecretEnvironment(environment)
-	ui := &HostUI{Command: Command{Path: cfg.Zenity, Environment: env, Timeout: 2 * time.Minute}}
 	backend := &RBWBackend{Command: Command{Path: cfg.RBW, Environment: env}, CachePath: cfg.RBWCache}
 	pin := VaultPIN{Command: Command{Path: cfg.VaultPINHelper, Environment: env}, Account: cfg.Account, StorePath: cfg.VaultPINStore}
-	b, err := New(Config{AllowedExtensions: map[string]bool{cfg.ExtensionOrigin: true}, Attempts: attempts, FirstRequestUI: ui}, backend, pin, ui)
+	// TODO(W2b): serve Dux socket and relay listener
+	dux := NewDuxServer()
+	b, err := New(Config{AllowedExtensions: map[string]bool{cfg.ExtensionOrigin: true}, Attempts: attempts}, backend, pin, dux)
 	if err != nil {
 		return err
 	}
-	// Clear any inherited agent unlock; the first browser request must pass PIN.
-	if err = backend.Lock(ctx); err != nil {
-		return err
-	}
-	// This uninstalled composition deliberately remains desktop-locked until a
-	// trusted compositor/session adapter is connected to DesktopUnlocked and
-	// DesktopLocked. A browser message cannot supply that missing integration.
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() { defer close(done); b.RunExpiry(runCtx) }()

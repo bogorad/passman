@@ -69,16 +69,15 @@ func Serve(ctx context.Context, conn io.ReadWriteCloser, s *Session) error {
 	}
 }
 
-// RunExpiry observes PIN replacement and backend disagreement even when no
-// browser sends another request. Vault PIN authorization has no idle timeout;
-// desktop lock ends it. Individual grants retain their short release lifetime.
+// RunExpiry observes PIN verifier replacement even when no browser sends
+// another request. Vault PIN authorization has no idle timeout; sleep (see
+// RunSleepWatch) and broker restart end it. It never locks the vault.
 func (b *Broker) RunExpiry(ctx context.Context) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
-			_ = b.Lock(context.Background())
 			return
 		case <-ticker.C:
 			b.refresh(ctx)
