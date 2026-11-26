@@ -2,7 +2,9 @@ package broker
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -152,7 +154,46 @@ func approveNamedItem(r *rig, id, item string) Response {
 func fillRequest(c BrowserContext, p FillPlan) Request {
 	q := request("native-approve")
 	q.Context = &c
+	q.FrameURL = frameURL(c)
 	q.Plan = &p
 	q.ItemID = "fixture-account"
 	return q
 }
+
+// frameURL is the synthetic frame URL the tests send for a context.
+func frameURL(c BrowserContext) string { return c.FrameOrigin + "/login" }
+
+// syntheticList is what the fake `rbw list --raw` prints when a test sets no list.
+func syntheticList() string {
+	return fmt.Sprintf(`[{"id":%q,"name":"Synthetic account","user":"synthetic-user","folder":null,"uris":[%q],"type":"Login"}]`, syntheticItemID, fixtureOrigin+"/login")
+}
+
+// syntheticCache builds an rbw cache file for a list. Each Login URI gets the
+// raw match_type JSON from types[id][position], or null. The uri field is fake
+// ciphertext, as in the real file.
+func syntheticCache(t *testing.T, list string, types map[string][]string) []byte {
+	t.Helper()
+	var entries []rbwEntry
+	if err := json.Unmarshal([]byte(list), &entries); err != nil {
+		t.Fatal(err)
+	}
+	out := []string{}
+	for _, e := range entries {
+		if e.Type == nil || *e.Type != "Login" {
+			out = append(out, fmt.Sprintf(`{"id":%q,"name":"2.enc","data":"SecureNote","notes":"2.enc"}`, e.ID))
+			continue
+		}
+		uris := []string{}
+		for j := range e.URIs {
+			mt := "null"
+			if j < len(types[e.ID]) {
+				mt = types[e.ID][j]
+			}
+			uris = append(uris, fmt.Sprintf(`{"uri":"2.encrypted|iv|mac","match_type":%s}`, mt))
+		}
+		out = append(out, fmt.Sprintf(`{"id":%q,"name":"2.enc","data":{"Login":{"username":"2.enc","password":"2.enc","totp":null,"uris":[%s]}}}`, e.ID, strings.Join(uris, ",")))
+	}
+	return []byte(`{"entries":[` + strings.Join(out, ",") + `]}`)
+}
+
+func jsonUnmarshal(s string, v any) error { return json.Unmarshal([]byte(s), v) }

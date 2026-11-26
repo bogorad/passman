@@ -16,7 +16,7 @@ type Item struct{ ID, Label, Origin, Revision string }
 // Backend reads the vault. rbw and its agent own the lock: the broker never
 // locks or unlocks the vault. Ready reports whether the vault is unlocked.
 type Backend interface {
-	Matches(context.Context, string) ([]Item, error)
+	Matches(ctx context.Context, origin, frameURL string) ([]Item, error)
 	Extract(context.Context, string, []string) (map[string]string, error)
 	Ready(context.Context) bool
 }
@@ -200,21 +200,21 @@ func (s *Session) Handle(ctx context.Context, r Request) Response {
 	case "native-unlock":
 		return reject("unsupported-operation")
 	case "native-match":
-		items, code := s.match(ctx, *r.Context)
+		items, code := s.match(ctx, *r.Context, r.FrameURL)
 		if code != "" {
 			return reject(code)
 		}
 		result.Type = "native-matches"
 		result.Items = items
 	case "native-count":
-		n, code := s.count(ctx, *r.Context)
+		n, code := s.count(ctx, *r.Context, r.FrameURL)
 		if code != "" {
 			return reject(code)
 		}
 		result.Type = "native-count"
 		result.Count = n
 	case "native-approve":
-		grantID, grant, code := s.approve(ctx, *r.Context, *r.Plan, r.ItemID)
+		grantID, grant, code := s.approve(ctx, *r.Context, *r.Plan, r.ItemID, r.FrameURL)
 		if code != "" {
 			return reject(code)
 		}
@@ -222,7 +222,7 @@ func (s *Session) Handle(ctx context.Context, r Request) Response {
 		result.Grant = grant
 		result.GrantID = grantID
 	case "native-release":
-		grant, values, code := s.release(ctx, *r.Context, *r.Operation, r.GrantID)
+		grant, values, code := s.release(ctx, *r.Context, *r.Operation, r.GrantID, r.FrameURL)
 		if code != "" {
 			return reject(code)
 		}
@@ -474,14 +474,14 @@ func (b *Broker) duxPIN(ctx context.Context, prompt DuxPrompt, epoch uint64) str
 	return ""
 }
 
-// match lists the item names for the recipient frame origin. It needs no PIN and
+// match lists the item names whose saved URIs match the recipient frame URL. It needs no PIN and
 // no Dux, and it never reads usernames, passwords or revisions into the reply.
-func (s *Session) match(ctx context.Context, c BrowserContext) ([]MatchItem, string) {
+func (s *Session) match(ctx context.Context, c BrowserContext, frameURL string) ([]MatchItem, string) {
 	b := s.broker
 	if !b.backend.Ready(ctx) {
 		return nil, "vault-locked"
 	}
-	items, err := b.backend.Matches(ctx, c.FrameOrigin)
+	items, err := b.backend.Matches(ctx, c.FrameOrigin, frameURL)
 	if err != nil {
 		// Matches fails with this error when the guarded rbw session is locked.
 		if !b.backend.Ready(ctx) {
@@ -502,7 +502,7 @@ func (s *Session) match(ctx context.Context, c BrowserContext) ([]MatchItem, str
 	return out, ""
 }
 
-func (s *Session) approve(ctx context.Context, c BrowserContext, p FillPlan, itemID string) (string, *FillGrant, string) {
+func (s *Session) approve(ctx context.Context, c BrowserContext, p FillPlan, itemID, frameURL string) (string, *FillGrant, string) {
 	b := s.broker
 	b.refresh(ctx)
 	// Generated values require the encrypted pending-generation adapter from .6.
@@ -551,7 +551,7 @@ func (s *Session) approve(ctx context.Context, c BrowserContext, p FillPlan, ite
 		b.mu.Unlock()
 		return "", nil, code
 	}
-	selected, code := b.approveFill(callCtx, c, p, itemID)
+	selected, code := b.approveFill(callCtx, c, p, itemID, frameURL)
 	if code != "" {
 		return fail(code)
 	}
@@ -575,7 +575,7 @@ func (s *Session) approve(ctx context.Context, c BrowserContext, p FillPlan, ite
 	return op.grantID, &grant, ""
 }
 
-func (s *Session) release(ctx context.Context, c BrowserContext, id OperationIdentity, grantID string) (*FillGrant, map[string]string, string) {
+func (s *Session) release(ctx context.Context, c BrowserContext, id OperationIdentity, grantID, frameURL string) (*FillGrant, map[string]string, string) {
 	b := s.broker
 	b.mu.Lock()
 	op := s.grants[grantID]
@@ -631,7 +631,7 @@ func (s *Session) release(ctx context.Context, c BrowserContext, id OperationIde
 		b.mu.Unlock()
 		return nil, nil, code
 	}
-	items, err := b.backend.Matches(ctx, c.FrameOrigin)
+	items, err := b.backend.Matches(ctx, c.FrameOrigin, frameURL)
 	if err != nil {
 		return fail("unavailable")
 	}
@@ -664,7 +664,7 @@ func (s *Session) release(ctx context.Context, c BrowserContext, id OperationIde
 	if err != nil {
 		return fail("unavailable")
 	}
-	items, err = b.backend.Matches(ctx, c.FrameOrigin)
+	items, err = b.backend.Matches(ctx, c.FrameOrigin, frameURL)
 	current = false
 	for _, i := range items {
 		if i == op.item {

@@ -13,7 +13,7 @@ import (
 	"unicode/utf8"
 )
 
-const Version = "passsman/1"
+const Version = "passsman/2"
 const MaxMessageBytes = 64_000
 
 type DocumentIdentity struct {
@@ -70,6 +70,9 @@ type Request struct {
 	GrantID   string             `json:"grantId,omitempty"`
 	Flow      *FlowCommand       `json:"flow,omitempty"`
 	ItemID    string             `json:"itemId,omitempty"`
+	// FrameURL is the recipient frame URL without the fragment. It is used for
+	// one lookup only: never logged, never stored.
+	FrameURL string `json:"frameUrl,omitempty"`
 }
 
 // MatchItem is the only item metadata a native-match reply discloses.
@@ -178,7 +181,7 @@ func validateRequest(r Request, fixtureIDs bool) error {
 		return errInvalid
 	}
 	if r.Type == "native-flow" {
-		if r.Context != nil || r.Operation != nil || r.Plan != nil || r.GrantID != "" || r.ItemID != "" || r.Flow == nil {
+		if r.Context != nil || r.Operation != nil || r.Plan != nil || r.GrantID != "" || r.ItemID != "" || r.FrameURL != "" || r.Flow == nil {
 			return errInvalid
 		}
 		return validateFlowCommand(*r.Flow)
@@ -188,6 +191,20 @@ func validateRequest(r Request, fixtureIDs bool) error {
 	}
 	if r.ItemID != "" && r.Type != "native-approve" {
 		return errInvalid
+	}
+	// The four lookup and fill requests carry the frame URL. No other request may.
+	switch r.Type {
+	case "native-match", "native-count", "native-approve", "native-release":
+		if r.Context == nil {
+			return errInvalid
+		}
+		if _, ok := parseFrameURL(r.FrameURL, r.Context.FrameOrigin); !ok {
+			return errInvalid
+		}
+	default:
+		if r.FrameURL != "" {
+			return errInvalid
+		}
 	}
 	switch r.Type {
 	case "native-associate", "native-lock", "native-unlock", "native-status":
@@ -367,14 +384,17 @@ func decodeRequest(data []byte, fixtureIDs bool) (Request, error) {
 	switch kind {
 	case "native-match", "native-count":
 		allowed["context"] = true
+		allowed["frameUrl"] = true
 	case "native-approve":
 		allowed["context"] = true
 		allowed["plan"] = true
 		allowed["itemId"] = true
+		allowed["frameUrl"] = true
 	case "native-release":
 		allowed["context"] = true
 		allowed["operation"] = true
 		allowed["grantId"] = true
+		allowed["frameUrl"] = true
 	case "native-cancel":
 		allowed["grantId"] = true
 	case "native-associate", "native-status", "native-lock", "native-unlock":

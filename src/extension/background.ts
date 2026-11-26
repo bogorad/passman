@@ -1,4 +1,4 @@
-import { ChromeFrameRegistry, sameContext } from '../chrome/index.js';
+import { ChromeFrameRegistry, canonicalWebOrigin, frameUrlWithoutFragment, sameContext } from '../chrome/index.js';
 import { parseBrowserContext, parseFieldObservation, type BrowserContext, type FillGrant, type FillOutcome, type FillPlan } from '../contracts/index.js';
 import { ManualSelectionSession, MappingRepository, parseRuleDefinition } from '../rules/index.js';
 import { FocusTracker, answerActiveOrigin } from './active-origin.js';
@@ -166,7 +166,16 @@ async function cancelOperation(operation: ActiveOperation): Promise<void> {
   await native.request({ type: 'native-cancel', grantId: operation.grantId }).catch(() => {});
 }
 const SAFE_CODE = /^[a-z][a-z0-9-]{0,95}$/;
-/** Ask the host for the item names that match this exact frame. The list is
+/** The URL of the recipient frame without the fragment. Chrome supplies it for this
+ * exact document. The host uses it for one request only; the worker never keeps it. */
+async function frameUrl(context: BrowserContext): Promise<string> {
+  const frame = await chrome.webNavigation.getFrame({ tabId: context.tabId, frameId: context.frameId });
+  if (!frame || frame.documentId !== context.documentId || canonicalWebOrigin(frame.url) !== context.frameOrigin) throw new Error('stale-document');
+  const url = frameUrlWithoutFragment(frame.url);
+  if (url === null) throw new Error('stale-document');
+  return url;
+}
+/** Ask the host for the item names whose saved URIs match this frame URL. The list is
  * returned to the caller and dropped. The worker keeps no names and no IDs. */
 async function matches(context: BrowserContext): Promise<MatchesReply> {
   try {
@@ -174,14 +183,14 @@ async function matches(context: BrowserContext): Promise<MatchesReply> {
     if (!state.available) return { code: 'native-unavailable' };
     if (!registry.matches(context)) return { code: 'stale-document' };
     if (state.locked) return { code: 'vault-locked' };
-    const response = await native.request({ type: 'native-match', context });
+    const response = await native.request({ type: 'native-match', context, frameUrl: await frameUrl(context) });
     if (!registry.matches(context)) return { code: 'stale-document' };
     if (response.type === 'native-matches') return { items: response.items };
     if (response.type === 'native-error' && SAFE_CODE.test(response.code)) return { code: response.code };
   } catch { /* Fall through to the fixed unavailable code. */ }
   return { code: 'native-unavailable' };
 }
-/** Ask the host how many saved logins match this exact frame. Only a number
+/** Ask the host how many saved logins match this frame URL. Only a number
  * comes back. It is never stored or logged. */
 async function count(context: BrowserContext): Promise<CountReply> {
   try {
@@ -189,7 +198,7 @@ async function count(context: BrowserContext): Promise<CountReply> {
     if (!state.available) return { code: 'native-unavailable' };
     if (!registry.matches(context)) return { code: 'stale-document' };
     if (state.locked) return { code: 'vault-locked' };
-    const response = await native.request({ type: 'native-count', context });
+    const response = await native.request({ type: 'native-count', context, frameUrl: await frameUrl(context) });
     if (!registry.matches(context)) return { code: 'stale-document' };
     if (response.type === 'native-count') return { count: response.count };
     if (response.type === 'native-error' && SAFE_CODE.test(response.code)) return { code: response.code };
@@ -223,7 +232,7 @@ async function activate(context: BrowserContext, groupHandle: string, itemId: st
     if (prepared.status !== 'prepared') throw new Error(typeof prepared.reason === 'string' ? prepared.reason : 'changed-target');
     fresh();
     // The host asks Dux Shell outside Chrome. Nothing is filled before it answers.
-    const approval = await native.request({ type: 'native-approve', context, plan, itemId });
+    const approval = await native.request({ type: 'native-approve', context, plan, itemId, frameUrl: await frameUrl(context) });
     if (approval.type !== 'native-approved') throw new Error(approval.type === 'native-error' ? approval.code : 'approval-declined');
     operation.grantId = approval.grantId;
     await approvalState();
@@ -233,7 +242,7 @@ async function activate(context: BrowserContext, groupHandle: string, itemId: st
     const ready = record(await send(context, { type: 'ready', operationId: plan.operationId }), ['status', 'reason']);
     if (ready.status !== 'prepared') throw new Error(typeof ready.reason === 'string' ? ready.reason : 'changed-target');
     fresh();
-    const released = await native.request({ type: 'native-release', context,
+    const released = await native.request({ type: 'native-release', context, frameUrl: await frameUrl(context),
       operation: { operationId: plan.operationId, planDigest: plan.planDigest }, grantId: approval.grantId });
     fresh();
     if (released.type !== 'native-released') throw new Error(released.type === 'native-error' ? released.code : 'approval-declined');

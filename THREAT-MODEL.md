@@ -16,11 +16,16 @@ in it, for example a username. The list never shows a password.
 Keep this metadata in memory for the current site.
 
 Before any click, the extension asks the broker for a count of matching
-items for each tab's top origin. So the broker sees every top origin that the
-user visits, also in private windows. It does not log or store them. The
+items for each tab's top frame URL, without the fragment. So the broker sees every
+top URL that the user visits, also in private windows. A URL can hold a token in
+its path or query. The broker uses it for one request only. It does not log or
+store it, and it puts it in no error. The approval and the fill stay bound to the
+origin and the document. The
 in-field button shows only when its frame has a count above 0, or when the
 vault is locked. So a page can learn that the user has a saved login for its
-own origin. Bitwarden shows the same information.
+own origin. Bitwarden shows the same information. With a Base domain match
+type, every subdomain of the registrable domain also sees the item name in the
+list. The Dux popup shows the exact host before a fill.
 
 The broker can ask the extension for the origin of the active tab, as a
 filter hint for the Dux explorer. The extension sends an origin and a focus
@@ -82,8 +87,10 @@ See the [vault states and PIN ADR](docs/adr/vault-states-and-pin.md).
   [worker](src/extension/background.ts) check sender, tab, frame, document,
   origin, and private context. They deliver values to the prepared document.
   Navigation or disconnect cancels pending work. A fresh context needs fresh approval.
-- The [broker](native/broker.go) matches canonical HTTP(S) recipient origins,
-  including scheme and port. It binds release to the plan, context, and item
+- The [broker](native/broker.go) matches the frame URL against each saved URI by
+  its Bitwarden match type (Base domain, Host, Starts with, Exact, regular
+  expression, Never). Both schemes must be `http` or `https`. It approves only
+  an ID that matches the URL for the frame origin. It binds release to the plan, context, and item
   revision. It consumes the grant before extraction and checks state again.
   Denial or stale authorization stops release.
 - The [filler](src/fill/index.ts) rechecks target identity, role, group,

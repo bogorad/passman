@@ -6,7 +6,11 @@ Accepted 2026-11-26. Revised 2026-11-26: broker is a user service with a
 native-messaging relay; names come from `rbw list --raw`; matching is by
 exact origin; Dux may hold item metadata and, in the explorer only, notes and
 a revealed or copied password or custom field value (see
-[vault-explorer](vault-explorer.md)).
+[vault-explorer](vault-explorer.md)). Revised 2026-11-26: matching follows
+the Bitwarden match type of each saved URI; Chrome sends the frame URL
+without the fragment; the broker keeps a metadata index in memory. The
+earlier reason for exact-origin matching was wrong: the `rbw` cache gives
+the match types without a password read.
 
 ## Decision
 
@@ -27,16 +31,55 @@ Passman fills logins in Google Chrome on the desktop. It has three parts:
 
 ### Matching
 
-The broker matches an item when one of its saved URIs has the same origin
-(scheme, host and port) as the recipient frame. It reads the URIs from
-`rbw list --raw`. It ignores the Bitwarden URI match type, because only
-`rbw get --raw` returns it and that command also returns the password.
-Chrome sends origins only, never full page URLs.
+The broker keeps a match index in memory. For each item it holds the ID,
+name, username, folder, custom field names, and each saved URI with its
+Bitwarden match type. The index never holds a password, notes, a TOTP
+secret, a passkey or a custom field value.
+
+The broker builds the index from two sources:
+
+- `rbw list --raw` gives the IDs, names, usernames, folders and URIs. It has
+  no password.
+- The `rbw` cache file (`$XDG_CACHE_HOME/rbw/*.json`) gives the
+  `match_type` of each URI as plain data. In that file the URIs and all
+  secrets stay encrypted. The broker reads only the item IDs and the
+  `match_type` values. It decrypts nothing.
+
+The broker joins the two sources by item ID and URI position. It checks
+that they agree: the same item IDs and the same URI count for each item.
+If they do not agree, or the cache format is not known, the broker builds
+the index from `rbw get --raw` for each item. It decodes each reply into a
+structure that has no secret fields, and it clears the reply buffer after
+the decode.
+
+The broker deletes the index when `rbw` locks and on suspend or hibernate.
+It builds the index again on unlock and when the `rbw` cache file changes.
+
+In a lookup, the extension sends the URL of the recipient frame without the
+fragment. The broker uses that URL for this one lookup only. It never logs
+or keeps the URL.
+
+A saved URI matches the frame URL by its match type:
+
+| Type | Name | Match rule |
+|---|---|---|
+| `0` | Base domain | Same scheme and same registrable domain (Public Suffix List, `golang.org/x/net/publicsuffix`). |
+| `1` | Host | Same scheme, host and port. |
+| `2` | Starts with | The frame URL starts with the saved URI. |
+| `3` | Exact | The frame URL is equal to the saved URI. |
+| `4` | Regular expression | The saved URI is a Go `regexp` (RE2) that matches the frame URL. A pattern that does not compile does not match. |
+| `5` | Never | No match. |
+| none | Default | The default type from the broker configuration. The default is Base domain, as in Bitwarden. |
+
+Only `http` and `https` URIs can match. Other URIs, for example
+`androidapp://`, do not match. Bitwarden equivalent domains are not used.
 
 ### Fill
 
 1. The user chooses an identity in the Chrome list. Nothing is filled yet.
-2. The extension sends the identity ID and the page origin to the broker.
+2. The extension sends the identity ID and the frame URL without the
+   fragment to the broker. The broker approves only an ID that matches that
+   URL. The fill stays bound to the frame origin and document.
 3. The broker asks Dux Shell to show a popup. The popup drops down from the
    Passman vault icon in the Dux bar. It shows the item name and
    the site. It asks for the vault PIN when the icon is yellow (see
@@ -76,8 +119,11 @@ Version 1 is fill only in Chrome, plus the read-only explorer in Dux.
   the one that counts.
 - Fill values go only to the one approved document. Dux holds a password only
   when the user asks to see or copy it in the explorer.
-- Exact-origin matching needs no password reads and keeps the credential
-  scope narrow.
+- The user already set a match type on each URI in Bitwarden. Passman uses
+  that scope, so it fills where Bitwarden fills. The `rbw` cache gives the
+  match types without a password read.
+- A full URL can hold a token in its path or query. So the broker uses it
+  for one lookup only, and the approval and fill stay bound to the origin.
 
 ## Trust
 
@@ -98,8 +144,13 @@ installed relay executable.
 - The broker sends the name list only when `rbw` is unlocked.
   When it is locked, the Chrome list shows one line: "Vault locked — click
   the Passman icon in the Dux bar".
-- An item that Bitwarden marks "never match" still matches its saved origin.
-  An item saved for another subdomain, scheme or port does not match.
+- An item that Bitwarden marks "never match" does not match.
+- With Base domain, every subdomain of the registrable domain sees the item
+  name in the list. The Dux popup shows the exact host before a fill.
+- The index depends on an internal `rbw` cache format. If the format
+  changes, the broker uses `rbw get --raw` for each item. That is slower,
+  and each password passes through broker memory one time.
+- Custom field values are not in the index.
 - PIN authorization ends on suspend, hibernate or a restart of the broker
   service. Closing Chrome does not end it.
 - The Zenity dialogs are not part of the target design. The room-specific

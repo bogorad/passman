@@ -81,6 +81,7 @@ func TestFixtureItemIDOnlyForFixtureConfig(t *testing.T) {
 	p := plan(c)
 	q := request("native-approve")
 	q.Context = &c
+	q.FrameURL = frameURL(c)
 	q.Plan = &p
 	q.ItemID = "fixture-account"
 	data, err := json.Marshal(q)

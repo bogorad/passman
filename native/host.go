@@ -24,6 +24,9 @@ type HostConfig struct {
 	RBWCache        string `json:"rbwCache"`
 	AttemptsPath    string `json:"attemptsPath"`
 	RelayExecutable string `json:"relayExecutable"`
+	// DefaultURIMatch is optional: base-domain (default), host, starts-with,
+	// exact, regex or never. It applies to a saved URI with no match type.
+	DefaultURIMatch string `json:"defaultUriMatch"`
 }
 
 // LoadHostConfig reads only a root-owned, non-writable deployment configuration.
@@ -72,6 +75,9 @@ func LoadHostConfig(path string) (HostConfig, error) {
 			return cfg, errInvalid
 		}
 	}
+	if _, ok := ParseMatchTypeName(cfg.DefaultURIMatch); !ok {
+		return cfg, errInvalid
+	}
 	if !(VaultPIN{Command: Command{Path: cfg.VaultPINHelper}, StorePath: cfg.VaultPINStore}).valid() {
 		return cfg, errInvalid
 	}
@@ -104,6 +110,11 @@ func RunHost(ctx context.Context, cfg HostConfig, relay, duxListener *net.UnixLi
 	}
 	env := NonSecretEnvironment(environment)
 	backend := &RBWBackend{Command: Command{Path: cfg.RBW, Environment: env}, CachePath: cfg.RBWCache}
+	defaultMatch, ok := ParseMatchTypeName(cfg.DefaultURIMatch)
+	if !ok {
+		return errInvalid
+	}
+	backend.DefaultMatch = defaultMatch
 	pin := VaultPIN{Command: Command{Path: cfg.VaultPINHelper, Environment: env}, Account: cfg.Account, StorePath: cfg.VaultPINStore}
 	dux := NewDuxServer()
 	b, err := New(Config{AllowedExtensions: map[string]bool{cfg.ExtensionOrigin: true}, Attempts: attempts, RequireSleepWatch: true}, backend, pin, dux)

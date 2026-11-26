@@ -3,12 +3,9 @@ package broker
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -29,10 +26,13 @@ type RBWBackend struct {
 	active    context.Context
 	cancel    context.CancelFunc
 
-	// Origin-count index for native-count; see count.go.
+	// DefaultMatch applies to a saved URI that has no match type.
+	DefaultMatch MatchType
+
+	// Match index for native-match and native-count; see matchindex.go.
 	rebuild         sync.Mutex
 	imu             sync.Mutex
-	index           *originIndex
+	index           *matchIndex
 	indexGeneration uint64
 }
 
@@ -74,10 +74,7 @@ func (r *RBWBackend) Revoke() {
 	}
 	r.active, r.cancel = context.WithCancel(context.Background())
 	r.mu.Unlock()
-	r.imu.Lock()
-	r.index = nil
-	r.indexGeneration++
-	r.imu.Unlock()
+	r.dropIndex()
 }
 
 // Ready reports whether rbw is unlocked: `rbw unlocked` exits zero.
@@ -88,6 +85,9 @@ func (r *RBWBackend) Ready(ctx context.Context) bool {
 	}
 	defer cancel()
 	_, err = r.Command.Run(guard, []string{"unlocked"}, nil, 4096)
+	if err != nil {
+		r.dropIndex()
+	}
 	return err == nil
 }
 func (r *RBWBackend) cacheRevision() (string, error) {
@@ -100,74 +100,6 @@ func (r *RBWBackend) cacheRevision() (string, error) {
 		return "", errInvalid
 	}
 	return fmt.Sprintf("%d:%d:%d:%d:%d:%d", stat.Dev, stat.Ino, stat.Size, stat.Mtim.Sec, stat.Mtim.Nsec, stat.Ctim.Nsec), nil
-}
-func (r *RBWBackend) Matches(ctx context.Context, origin string) ([]Item, error) {
-	if !ValidOrigin(origin) {
-		return nil, errInvalid
-	}
-	guard, cancel, err := r.guarded(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer cancel()
-	if _, err = r.Command.Run(guard, []string{"unlocked"}, nil, 4096); err != nil {
-		return nil, err
-	}
-	revision, err := r.cacheRevision()
-	if err != nil {
-		return nil, err
-	}
-	data, err := r.Command.Run(guard, []string{"list", "--raw"}, nil, 2_000_000)
-	if err != nil {
-		return nil, err
-	}
-	defer clear(data)
-	var entries []rbwEntry
-	d := json.NewDecoder(bytes.NewReader(data))
-	d.DisallowUnknownFields()
-	if d.Decode(&entries) != nil || len(entries) > 10_000 {
-		return nil, errInvalid
-	}
-	items := []Item{}
-	seen := map[string]bool{}
-	for _, entry := range entries {
-		if !rbwID.MatchString(entry.ID) || seen[entry.ID] {
-			return nil, errInvalid
-		}
-		seen[entry.ID] = true
-		if entry.Type == nil || *entry.Type != "Login" || entry.Name == nil {
-			continue
-		}
-		match := false
-		for _, uri := range entry.URIs {
-			u, err := url.Parse(uri)
-			if err != nil || u.User != nil {
-				continue
-			}
-			candidate := u.Scheme + "://" + u.Host
-			if ValidOrigin(candidate) && candidate == origin {
-				match = true
-				break
-			}
-		}
-		if !match {
-			continue
-		}
-		// A bad name hides only this item; it does not fail the whole list.
-		label := itemName(entry)
-		if !validText(label, 512) {
-			continue
-		}
-		encoded, _ := json.Marshal(entry)
-		digest := sha256.Sum256(append(encoded, []byte(revision)...))
-		clear(encoded)
-		items = append(items, Item{ID: entry.ID, Label: label, Origin: origin, Revision: hex.EncodeToString(digest[:])})
-	}
-	current, err := r.cacheRevision()
-	if err != nil || current != revision {
-		return nil, fmt.Errorf("backend-changed")
-	}
-	return items, nil
 }
 func (r *RBWBackend) Extract(ctx context.Context, id string, sources []string) (map[string]string, error) {
 	if !rbwID.MatchString(id) || len(sources) == 0 || len(sources) > 2 {

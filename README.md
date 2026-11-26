@@ -23,10 +23,15 @@ what the code supports today.
 
 1. Click the button in the field or on the Chrome toolbar. Both show the
    same list of names. A name is the `.name` of an item in `rbw list --raw`.
-   An item matches when one of its saved URIs has the same origin (scheme,
-   host, and port) as the page. Passman ignores the Bitwarden match type.
-2. Pick an identity. The extension sends its ID and the page origin to the
-   broker. The form stays unchanged.
+   An item matches when one of its saved URIs matches the page URL by the
+   Bitwarden match type of that URI: Base domain, Host, Starts with, Exact,
+   Regular expression, or Never. A saved URI with no match type uses the
+   default, Base domain. Only `http` and `https` URIs can match. Chrome sends
+   the frame URL without the `#fragment`. The broker uses it for that one
+   lookup and never logs or keeps it.
+2. Pick an identity. The extension sends its ID and the frame URL to the
+   broker. The broker approves only an ID that matches that URL. The form
+   stays unchanged.
 3. The broker asks Dux Shell to open a popup below the Passman icon. The popup
    shows the item name and the site. If the icon is yellow, enter
    the separate six-digit vault PIN.

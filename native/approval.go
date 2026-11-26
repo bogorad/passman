@@ -3,11 +3,11 @@ package broker
 import "context"
 
 // matchedItems returns the items for the frame origin that pass metadata checks.
-func (b *Broker) matchedItems(ctx context.Context, origin string) ([]Item, string) {
+func (b *Broker) matchedItems(ctx context.Context, origin, frameURL string) ([]Item, string) {
 	if !b.backend.Ready(ctx) {
 		return nil, "locked"
 	}
-	items, err := b.backend.Matches(ctx, origin)
+	items, err := b.backend.Matches(ctx, origin, frameURL)
 	if err != nil {
 		return nil, "unavailable"
 	}
@@ -35,12 +35,12 @@ func (b *Broker) duxPromptFor(label string, c BrowserContext, overwrite bool) Du
 // approveFill shows one Dux prompt for the item the user chose in the browser.
 // When the PIN is not yet authorized the same prompt asks for it. Without a
 // connected Dux it fails before any item metadata or credential is read.
-func (b *Broker) approveFill(ctx context.Context, c BrowserContext, plan FillPlan, itemID string) (*Item, string) {
+func (b *Broker) approveFill(ctx context.Context, c BrowserContext, plan FillPlan, itemID, frameURL string) (*Item, string) {
 	if !b.dux.Connected() {
 		return nil, "dux-unavailable"
 	}
 	b.refresh(ctx)
-	items, code := b.matchedItems(ctx, c.FrameOrigin)
+	items, code := b.matchedItems(ctx, c.FrameOrigin, frameURL)
 	if code != "" {
 		return nil, code
 	}
@@ -70,7 +70,7 @@ func (b *Broker) approveFill(ctx context.Context, c BrowserContext, plan FillPla
 // flow approver chooses among the matches.
 func (b *Broker) approveFlow(ctx context.Context, p Principal, c BrowserContext, plan FillPlan, authFlow, purpose string) (Approval, []Item, string) {
 	b.refresh(ctx)
-	allowed, code := b.matchedItems(ctx, c.FrameOrigin)
+	allowed, code := b.matchedItems(ctx, c.FrameOrigin, c.FrameOrigin+"/")
 	if code != "" {
 		return Approval{}, nil, code
 	}

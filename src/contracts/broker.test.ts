@@ -7,6 +7,7 @@ const context = {
   tabId: 1, frameId: 0, documentId: 'doc-1', registeredNonce: 'nonce-1', navigationEpoch: 1,
   topOrigin: 'https://example.invalid', frameOrigin: 'https://example.invalid', privateContext: false,
 };
+const frameUrl = 'https://example.invalid/login?next=%2Fhome';
 const plan = {
   groupHandle: 'group-1', revision: 1, operationId: 'op-1', planDigest: 'digest-1',
   document: { documentId: 'doc-1', registeredNonce: 'nonce-1', navigationEpoch: 1, topOrigin: 'https://example.invalid', frameOrigin: 'https://example.invalid', privateContext: false },
@@ -25,30 +26,30 @@ test('native approval requires a concrete plan, a context and the chosen item', 
   const request = { version: CONTRACT_VERSION, requestId: 'request-1', type: 'native-approve' };
   assert.throws(() => parseBrokerRequest(request));
   assert.throws(() => parseBrokerRequest({ ...request, itemId: 'item-1' }));
-  const full = approveRequest('request-1', context, plan as never, 'item-1');
+  const full = approveRequest('request-1', context, plan as never, 'item-1', frameUrl);
   assert.equal(full.type === 'native-approve' && full.itemId, 'item-1');
-  assert.throws(() => parseBrokerRequest({ ...request, context, plan }));
+  assert.throws(() => parseBrokerRequest({ ...request, context, plan, frameUrl }));
   for (const bad of ['', 'a\nb', 'a\rb', 'a\0b', 'x'.repeat(513), 7, null, '\ud800'])
-    assert.throws(() => parseBrokerRequest({ ...request, context, plan, itemId: bad }));
-  assert.throws(() => parseBrokerRequest({ ...request, context, plan, itemId: 'item-1', extra: 1 }));
+    assert.throws(() => parseBrokerRequest({ ...request, context, plan, itemId: bad, frameUrl }));
+  assert.throws(() => parseBrokerRequest({ ...request, context, plan, itemId: 'item-1', frameUrl, extra: 1 }));
 });
 
 test('itemId is forbidden on every other request type', () => {
   const base = { version: CONTRACT_VERSION, requestId: 'request-1' };
   assert.throws(() => parseBrokerRequest({ ...base, type: 'native-status', itemId: 'item-1' }));
-  assert.throws(() => parseBrokerRequest({ ...base, type: 'native-match', context, itemId: 'item-1' }));
+  assert.throws(() => parseBrokerRequest({ ...base, type: 'native-match', context, frameUrl, itemId: 'item-1' }));
   assert.throws(() => parseBrokerRequest({ ...base, type: 'native-cancel', grantId: 'g', itemId: 'item-1' }));
-  assert.throws(() => parseBrokerRequest({ ...base, type: 'native-release', context, operation: { operationId: 'o', planDigest: 'd' }, grantId: 'g', itemId: 'item-1' }));
+  assert.throws(() => parseBrokerRequest({ ...base, type: 'native-release', context, frameUrl, operation: { operationId: 'o', planDigest: 'd' }, grantId: 'g', itemId: 'item-1' }));
 });
 
-test('native-match carries only version, type, requestId and context', () => {
-  const request = matchRequest('request-1', context);
-  assert.deepEqual(request, { version: CONTRACT_VERSION, type: 'native-match', requestId: 'request-1', context });
+test('native-match carries only version, type, requestId, context and the frame URL', () => {
+  const request = matchRequest('request-1', context, frameUrl);
+  assert.deepEqual(request, { version: CONTRACT_VERSION, type: 'native-match', requestId: 'request-1', context, frameUrl });
   const base = { version: CONTRACT_VERSION, requestId: 'request-1', type: 'native-match' };
   assert.throws(() => parseBrokerRequest(base));
-  assert.throws(() => parseBrokerRequest({ ...base, context, plan }));
-  assert.throws(() => parseBrokerRequest({ ...base, context, grantId: 'g' }));
-  assert.throws(() => parseBrokerRequest({ ...base, context, operation: { operationId: 'o', planDigest: 'd' } }));
+  assert.throws(() => parseBrokerRequest({ ...base, context, frameUrl, plan }));
+  assert.throws(() => parseBrokerRequest({ ...base, context, frameUrl, grantId: 'g' }));
+  assert.throws(() => parseBrokerRequest({ ...base, context, frameUrl, operation: { operationId: 'o', planDigest: 'd' } }));
 });
 
 test('native-matches validates every item strictly', () => {
@@ -93,14 +94,14 @@ test('native responses reject extra values outside the release variant', () => {
   assert.throws(() => parseBrokerResponse({ ...response, code: 'é'.repeat(40_000) }));
 });
 
-test('native-count request carries only version, type, requestId and context', () => {
-  const request = countRequest('request-1', context);
-  assert.deepEqual(request, { version: CONTRACT_VERSION, type: 'native-count', requestId: 'request-1', context });
+test('native-count request carries only version, type, requestId, context and the frame URL', () => {
+  const request = countRequest('request-1', context, frameUrl);
+  assert.deepEqual(request, { version: CONTRACT_VERSION, type: 'native-count', requestId: 'request-1', context, frameUrl });
   const base = { version: CONTRACT_VERSION, requestId: 'request-1', type: 'native-count' };
   assert.throws(() => parseBrokerRequest(base));
-  assert.throws(() => parseBrokerRequest({ ...base, context, plan }));
-  assert.throws(() => parseBrokerRequest({ ...base, context, itemId: 'item-1' }));
-  assert.throws(() => parseBrokerRequest({ ...base, context, extra: 1 }));
+  assert.throws(() => parseBrokerRequest({ ...base, context, frameUrl, plan }));
+  assert.throws(() => parseBrokerRequest({ ...base, context, frameUrl, itemId: 'item-1' }));
+  assert.throws(() => parseBrokerRequest({ ...base, context, frameUrl, extra: 1 }));
 });
 
 test('native-count response is an integer from 0 to 10000 and nothing else', () => {
@@ -123,4 +124,25 @@ test('count is forbidden on every other response type', () => {
   assert.throws(() => parseBrokerResponse({ ...base, type: 'native-status', lock: { version: CONTRACT_VERSION, type: 'lock-state', locked: false, expiresAt: null }, count: 1 }));
   for (const code of ['vault-locked', 'unavailable', 'not-associated'])
     assert.equal(parseBrokerResponse({ ...base, type: 'native-error', code }).type, 'native-error');
+});
+
+test('the frame URL is required on match, count, approve and release, and nowhere else', () => {
+  const base = { version: CONTRACT_VERSION, requestId: 'request-1' };
+  const release = { ...base, type: 'native-release', context, operation: { operationId: 'o', planDigest: 'd' }, grantId: 'g' };
+  assert.equal(parseBrokerRequest({ ...release, frameUrl }).type, 'native-release');
+  assert.throws(() => parseBrokerRequest(release));
+  assert.throws(() => parseBrokerRequest({ ...base, type: 'native-match', context }));
+  assert.throws(() => parseBrokerRequest({ ...base, type: 'native-count', context }));
+  assert.throws(() => parseBrokerRequest({ ...base, type: 'native-approve', context, plan, itemId: 'item-1' }));
+  assert.throws(() => parseBrokerRequest({ ...base, type: 'native-status', frameUrl }));
+  assert.throws(() => parseBrokerRequest({ ...base, type: 'native-cancel', grantId: 'g', frameUrl }));
+});
+
+test('the frame URL has no fragment, no user info and the origin of the context', () => {
+  const ok = (url: unknown) => parseBrokerRequest({ version: CONTRACT_VERSION, requestId: 'request-1', type: 'native-match', context, frameUrl: url });
+  assert.equal(ok('https://example.invalid/').type, 'native-match');
+  assert.equal(ok('https://example.invalid').type, 'native-match');
+  for (const bad of ['', 7, null, 'https://example.invalid/#top', 'https://example.invalid/#', 'https://user@example.invalid/',
+    'http://example.invalid/', 'https://other.invalid/', 'https://example.invalid:8443/', 'ftp://example.invalid/', 'https://example.invalid/a b',
+    'https://example.invalid/\n', 'https://example.invalid/' + 'a'.repeat(2048)]) assert.throws(() => ok(bad));
 });

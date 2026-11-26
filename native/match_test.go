@@ -13,6 +13,7 @@ import (
 func matchRequest(c BrowserContext) Request {
 	q := request("native-match")
 	q.Context = &c
+	q.FrameURL = frameURL(c)
 	return q
 }
 
@@ -21,7 +22,7 @@ type manyItemsBackend struct {
 	count int
 }
 
-func (b manyItemsBackend) Matches(ctx context.Context, origin string) ([]Item, error) {
+func (b manyItemsBackend) Matches(ctx context.Context, origin, _ string) ([]Item, error) {
 	items := make([]Item, 0, b.count)
 	for i := range b.count {
 		items = append(items, Item{ID: fmt.Sprintf("018f2e42-aaaa-7bbb-8ccc-%012d", i), Label: fmt.Sprintf("name %d", i), Origin: origin, Revision: "r"})
@@ -41,7 +42,7 @@ func TestNativeMatchReturnsNamesOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"version":"passsman/1","type":"native-matches","requestId":"request","items":[{"id":"fixture-account","name":"Synthetic account"}]}`
+	want := `{"version":"passsman/2","type":"native-matches","requestId":"request","items":[{"id":"fixture-account","name":"Synthetic account"}]}`
 	if string(data) != want {
 		t.Fatal(string(data))
 	}
@@ -93,29 +94,38 @@ func TestNativeMatchLockedNotAssociatedAndLimits(t *testing.T) {
 func TestNativeMatchAndItemIDStrictFields(t *testing.T) {
 	c := target()
 	ctx, _ := json.Marshal(c)
-	ok := fmt.Sprintf(`{"version":"passsman/1","type":"native-match","requestId":"r","context":%s}`, ctx)
+	ok := fmt.Sprintf(`{"version":"passsman/2","type":"native-match","requestId":"r","context":%s,"frameUrl":"https://login.example.test/login?a=1"}`, ctx)
 	if _, err := decodeRequest([]byte(ok), true); err != nil {
 		t.Fatal("valid match rejected")
 	}
 	p, _ := json.Marshal(plan(c))
 	bad := []string{
-		`{"version":"passsman/1","type":"native-match","requestId":"r"}`,
+		`{"version":"passsman/2","type":"native-match","requestId":"r"}`,
 		strings.Replace(ok, `"requestId":"r"`, `"requestId":"r","grantId":"g"`, 1),
 		strings.Replace(ok, `"requestId":"r"`, `"requestId":"r","itemId":"fixture-account"`, 1),
 		strings.Replace(ok, `"requestId":"r"`, fmt.Sprintf(`"requestId":"r","plan":%s`, p), 1),
 		strings.Replace(ok, `"requestId":"r"`, `"requestId":"r","extra":1`, 1),
-		fmt.Sprintf(`{"version":"passsman/1","type":"native-approve","requestId":"r","context":%s,"plan":%s}`, ctx, p),
-		fmt.Sprintf(`{"version":"passsman/1","type":"native-approve","requestId":"r","itemId":"Not An ID","context":%s,"plan":%s}`, ctx, p),
-		fmt.Sprintf(`{"version":"passsman/1","type":"native-release","requestId":"r","itemId":"fixture-account","context":%s,"operation":{"operationId":"o","planDigest":"d"},"grantId":"g"}`, ctx),
-		`{"version":"passsman/1","type":"native-status","requestId":"r","itemId":"fixture-account"}`,
-		`{"version":"passsman/1","type":"native-cancel","requestId":"r","grantId":"g","itemId":"fixture-account"}`,
+		fmt.Sprintf(`{"version":"passsman/2","type":"native-approve","requestId":"r","frameUrl":"https://login.example.test/login","context":%s,"plan":%s}`, ctx, p),
+		fmt.Sprintf(`{"version":"passsman/2","type":"native-approve","requestId":"r","frameUrl":"https://login.example.test/login","itemId":"Not An ID","context":%s,"plan":%s}`, ctx, p),
+		fmt.Sprintf(`{"version":"passsman/2","type":"native-release","requestId":"r","frameUrl":"https://login.example.test/login","itemId":"fixture-account","context":%s,"operation":{"operationId":"o","planDigest":"d"},"grantId":"g"}`, ctx),
+		`{"version":"passsman/2","type":"native-status","requestId":"r","itemId":"fixture-account"}`,
+		`{"version":"passsman/2","type":"native-cancel","requestId":"r","grantId":"g","itemId":"fixture-account"}`,
+		// The frame URL must be present, http or https, without fragment or user
+		// info, and of the frame origin.
+		strings.Replace(ok, `,"frameUrl":"https://login.example.test/login?a=1"`, ``, 1),
+		strings.Replace(ok, `login?a=1`, `login#frag`, 1),
+		strings.Replace(ok, `https://login.example.test/login?a=1`, `https://other.example.test/login`, 1),
+		strings.Replace(ok, `https://login.example.test/login?a=1`, `https://u@login.example.test/login`, 1),
+		strings.Replace(ok, `https://login.example.test/login?a=1`, `http://login.example.test/login`, 1),
+		strings.Replace(ok, `https://login.example.test/login?a=1`, `https://login.example.test/`+strings.Repeat("a", 2100), 1),
+		`{"version":"passsman/2","type":"native-status","requestId":"r","frameUrl":"https://login.example.test/"}`,
 	}
 	for i, text := range bad {
 		if _, err := decodeRequest([]byte(text), true); err == nil {
 			t.Fatal("accepted invalid request", i)
 		}
 	}
-	good := fmt.Sprintf(`{"version":"passsman/1","type":"native-approve","requestId":"r","itemId":"018f2e42-aaaa-7bbb-8ccc-0123456789ab","context":%s,"plan":%s}`, ctx, p)
+	good := fmt.Sprintf(`{"version":"passsman/2","type":"native-approve","requestId":"r","frameUrl":"https://login.example.test/login","itemId":"018f2e42-aaaa-7bbb-8ccc-0123456789ab","context":%s,"plan":%s}`, ctx, p)
 	if q, err := decodeRequest([]byte(good), true); err != nil || q.ItemID != "018f2e42-aaaa-7bbb-8ccc-0123456789ab" {
 		t.Fatal("valid approve rejected")
 	}
@@ -124,6 +134,7 @@ func TestNativeMatchAndItemIDStrictFields(t *testing.T) {
 	r.green(t)
 	q := request("native-approve")
 	q.Context, q.Plan = &c, new(FillPlan)
+	q.FrameURL = frameURL(c)
 	*q.Plan = plan(c)
 	if out := r.s.Handle(context.Background(), q); out.Code != "invalid-request" {
 		t.Fatal("approve without itemId", out.Code)
@@ -146,6 +157,7 @@ func TestApproveItemMustBeAMatchForTheFrameOrigin(t *testing.T) {
 	p := plan(c)
 	q := request("native-approve")
 	q.Context, q.Plan, q.ItemID = &c, &p, "fixture-account"
+	q.FrameURL = frameURL(c)
 	if out := r.s.Handle(context.Background(), q); out.Code != "item-not-found" || r.dux.calls.Load() != 0 {
 		t.Fatal("item from another origin", out.Code)
 	}
@@ -162,12 +174,12 @@ func TestRBWItemNameIsExactNameAndBadNamesAreSkipped(t *testing.T) {
 		syntheticItemID, fixtureOrigin+"/a", other, fixtureOrigin+"/b", third, fixtureOrigin+"/c")
 	command.Environment = append(command.Environment, "PASSSMAN_COMMAND_LIST="+list)
 	cache := filepath.Join(t.TempDir(), "cache")
-	if err := os.WriteFile(cache, []byte("synthetic"), 0600); err != nil {
+	if err := os.WriteFile(cache, syntheticCache(t, list, nil), 0600); err != nil {
 		t.Fatal(err)
 	}
 	r := &RBWBackend{Command: command, CachePath: cache}
 	setRBWUnlocked(t, command, true)
-	items, err := r.Matches(context.Background(), fixtureOrigin)
+	items, err := r.Matches(context.Background(), fixtureOrigin, fixtureOrigin+"/login")
 	if err != nil || len(items) != 1 || items[0].ID != syntheticItemID || items[0].Label != " Mail  Name " {
 		t.Fatalf("%+v %v", items, err)
 	}

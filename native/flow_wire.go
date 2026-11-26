@@ -192,7 +192,11 @@ func decodeFlowEnvelope(data []byte, fields map[string]json.RawMessage) (Request
 	if action == "prepare" {
 		// Reuse the complete strict plan/context decoder through a value-free legacy
 		// approval envelope, then apply the additional explicit flow constraints.
-		probe, _ := json.Marshal(map[string]any{"version": Version, "type": "native-approve", "requestId": "flow-schema", "itemId": "018f2e42-ffff-7bbb-8ccc-0123456789ab", "context": flow["context"], "plan": flow["plan"]})
+		var origin struct {
+			FrameOrigin string `json:"frameOrigin"`
+		}
+		_ = json.Unmarshal(flow["context"], &origin)
+		probe, _ := json.Marshal(map[string]any{"version": Version, "type": "native-approve", "requestId": "flow-schema", "itemId": "018f2e42-ffff-7bbb-8ccc-0123456789ab", "frameUrl": origin.FrameOrigin + "/", "context": flow["context"], "plan": flow["plan"]})
 		if _, err := DecodeRequest(probe); err != nil {
 			return result, errInvalid
 		}
@@ -484,7 +488,7 @@ func (s *Session) flowAuthorized(ctx context.Context, op *flowOperation, binding
 	if !valid || ctx.Err() != nil {
 		return errors.New("flow-not-authorized")
 	}
-	items, err := b.backend.Matches(ctx, binding.Context.FrameOrigin)
+	items, err := b.backend.Matches(ctx, binding.Context.FrameOrigin, binding.Context.FrameOrigin+"/")
 	if err != nil {
 		return errors.New("flow-not-authorized")
 	}

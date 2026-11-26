@@ -106,7 +106,7 @@ func (f *fixtureAccount) Prompt(ctx context.Context, p broker.DuxPrompt) (broker
 func (f *fixtureAccount) SetPINState(bool) {}
 func (f *fixtureAccount) Connected() bool  { return true }
 
-func (f *fixtureAccount) Matches(ctx context.Context, origin string) ([]broker.Item, error) {
+func (f *fixtureAccount) Matches(ctx context.Context, origin, _ string) ([]broker.Item, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if ctx.Err() != nil {
@@ -123,8 +123,8 @@ func (f *fixtureAccount) Matches(ctx context.Context, origin string) ([]broker.I
 }
 
 // Count matches Matches without building items.
-func (f *fixtureAccount) Count(ctx context.Context, origin string) (int, error) {
-	items, err := f.Matches(ctx, origin)
+func (f *fixtureAccount) Count(ctx context.Context, origin, frameURL string) (int, error) {
+	items, err := f.Matches(ctx, origin, frameURL)
 	return len(items), err
 }
 func (f *fixtureAccount) Extract(ctx context.Context, id string, sources []string) (map[string]string, error) {

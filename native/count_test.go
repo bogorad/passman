@@ -14,6 +14,7 @@ import (
 func countRequest(c BrowserContext) Request {
 	q := request("native-count")
 	q.Context = &c
+	q.FrameURL = frameURL(c)
 	return q
 }
 
@@ -29,12 +30,12 @@ func TestNativeCountFixtureWire(t *testing.T) {
 	r.green(t)
 	out := r.s.Handle(context.Background(), countRequest(target()))
 	data, _ := json.Marshal(out)
-	if string(data) != `{"version":"passsman/1","type":"native-count","requestId":"request","count":1}` {
+	if string(data) != `{"version":"passsman/2","type":"native-count","requestId":"request","count":1}` {
 		t.Fatal(string(data))
 	}
 	out = r.s.Handle(context.Background(), countRequest(countAt("https://other.example.test")))
 	data, _ = json.Marshal(out)
-	if string(data) != `{"version":"passsman/1","type":"native-count","requestId":"request","count":0}` {
+	if string(data) != `{"version":"passsman/2","type":"native-count","requestId":"request","count":0}` {
 		t.Fatal(string(data))
 	}
 	if r.backend.Reads != 0 || r.dux.calls.Load() != 0 {
@@ -65,12 +66,12 @@ func TestNativeCountFixtureWire(t *testing.T) {
 func TestNativeCountStrictFields(t *testing.T) {
 	ctx, _ := json.Marshal(target())
 	p, _ := json.Marshal(plan(target()))
-	ok := fmt.Sprintf(`{"version":"passsman/1","type":"native-count","requestId":"r","context":%s}`, ctx)
+	ok := fmt.Sprintf(`{"version":"passsman/2","type":"native-count","requestId":"r","frameUrl":"https://login.example.test/login","context":%s}`, ctx)
 	if _, err := decodeRequest([]byte(ok), true); err != nil {
 		t.Fatal(err)
 	}
 	bad := []string{
-		`{"version":"passsman/1","type":"native-count","requestId":"r"}`,
+		`{"version":"passsman/2","type":"native-count","requestId":"r"}`,
 		strings.Replace(ok, `"requestId":"r"`, `"requestId":"r","grantId":"g"`, 1),
 		strings.Replace(ok, `"requestId":"r"`, `"requestId":"r","itemId":"fixture-account"`, 1),
 		strings.Replace(ok, `"requestId":"r"`, fmt.Sprintf(`"requestId":"r","plan":%s`, p), 1),
@@ -90,6 +91,9 @@ func countRBW(t *testing.T, list string) (*RBWBackend, Command) {
 	r, command := rbwBackend(t)
 	if list != "" {
 		r.Command.Environment = append(r.Command.Environment, "PASSSMAN_COMMAND_LIST="+list)
+		if err := os.WriteFile(r.CachePath, syntheticCache(t, list, nil), 0600); err != nil {
+			t.Fatal(err)
+		}
 		command = r.Command
 	}
 	setRBWUnlocked(t, command, true)
@@ -126,17 +130,17 @@ func TestRBWCountEqualsMatchItems(t *testing.T) {
 	}, ",") + "]"
 	r, _ := countRBW(t, list)
 	for _, origin := range []string{"https://example.test", "https://example.test:8443", "http://example.test", "https://sub.example.test", "https://nothing.example.test"} {
-		items, err := r.Matches(context.Background(), origin)
+		items, err := r.Matches(context.Background(), origin, origin+"/login")
 		if err != nil {
 			t.Fatal(err)
 		}
-		n, err := r.Count(context.Background(), origin)
+		n, err := r.Count(context.Background(), origin, origin+"/login")
 		if err != nil || n != len(items) {
 			t.Fatalf("%s: count %d items %d %v", origin, n, len(items), err)
 		}
 	}
-	if n, _ := r.Count(context.Background(), "https://example.test"); n != 2 {
-		t.Fatal("expected 2 for exact origin", n)
+	if n, _ := r.Count(context.Background(), "https://example.test", "https://example.test"+"/login"); n != 5 {
+		t.Fatal("expected 5 for base domain", n)
 	}
 }
 
@@ -144,11 +148,11 @@ func TestRBWCountIndexRebuildsOnlyOnRevisionChange(t *testing.T) {
 	r, command := countRBW(t, "")
 	ctx := context.Background()
 	for range 3 {
-		if n, err := r.Count(ctx, fixtureOrigin); err != nil || n != 1 {
+		if n, err := r.Count(ctx, fixtureOrigin, fixtureOrigin+"/login"); err != nil || n != 1 {
 			t.Fatal(n, err)
 		}
 	}
-	if n, err := r.Count(ctx, "https://other.example.test"); err != nil || n != 0 {
+	if n, err := r.Count(ctx, "https://nothing.other.test", "https://nothing.other.test"+"/login"); err != nil || n != 0 {
 		t.Fatal(n, err)
 	}
 	if got := listCalls(t, command); got != 1 {
@@ -164,13 +168,13 @@ func TestRBWCountIndexRebuildsOnlyOnRevisionChange(t *testing.T) {
 		t.Fatal("unlocked calls", unlocked)
 	}
 	// Replace the cache file: new inode and size, so a new revision.
-	if err := os.WriteFile(r.CachePath+".new", []byte("changed ciphertext, longer"), 0600); err != nil {
+	if err := os.WriteFile(r.CachePath+".new", append(syntheticCache(t, syntheticList(), nil), "\n"...), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Rename(r.CachePath+".new", r.CachePath); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := r.Count(ctx, fixtureOrigin); err != nil || n != 1 {
+	if n, err := r.Count(ctx, fixtureOrigin, fixtureOrigin+"/login"); err != nil || n != 1 {
 		t.Fatal(n, err)
 	}
 	if got := listCalls(t, command); got != 2 {
@@ -178,7 +182,7 @@ func TestRBWCountIndexRebuildsOnlyOnRevisionChange(t *testing.T) {
 	}
 	// Locked: vault-locked path, no list.
 	setRBWUnlocked(t, command, false)
-	if _, err := r.Count(ctx, fixtureOrigin); err == nil {
+	if _, err := r.Count(ctx, fixtureOrigin, fixtureOrigin+"/login"); err == nil {
 		t.Fatal("locked count allowed")
 	}
 	if got := listCalls(t, command); got != 2 {
@@ -196,7 +200,7 @@ func TestRBWCountConcurrentSingleFlightAndRevokeClears(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if n, err := r.Count(context.Background(), fixtureOrigin); err != nil || n != 1 {
+			if n, err := r.Count(context.Background(), fixtureOrigin, fixtureOrigin+"/login"); err != nil || n != 1 {
 				t.Error(n, err)
 			}
 		}()
@@ -210,7 +214,7 @@ func TestRBWCountConcurrentSingleFlightAndRevokeClears(t *testing.T) {
 	if r.index != nil {
 		t.Fatal("Revoke kept the index")
 	}
-	if n, err := r.Count(context.Background(), fixtureOrigin); err != nil || n != 1 {
+	if n, err := r.Count(context.Background(), fixtureOrigin, fixtureOrigin+"/login"); err != nil || n != 1 {
 		t.Fatal(n, err)
 	}
 	if got := listCalls(t, command); got != 2 {

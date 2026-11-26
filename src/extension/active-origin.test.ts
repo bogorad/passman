@@ -14,7 +14,7 @@ test('query validation accepts only the exact shape', () => {
   assert.equal(parseActiveOriginQuery({ ...query, requestId: 'h-' }), null);
   assert.equal(parseActiveOriginQuery({ ...query, requestId: 'h-' + 'a'.repeat(65) }), null);
   assert.equal(parseActiveOriginQuery({ ...query, requestId: 'h-a_b' }), null);
-  assert.equal(parseActiveOriginQuery({ ...query, version: 'passsman/2' }), null);
+  assert.equal(parseActiveOriginQuery({ ...query, version: 'passsman/1' }), null);
   assert.equal(parseActiveOriginQuery({ version: query.version, type: query.type }), null);
   assert.equal(parseActiveOriginQuery(null), null);
   assert.equal(parseActiveOriginQuery([query]), null);

@@ -2,7 +2,7 @@
  * host broker, and tests. Page observations are deliberately separate from
  * value-bearing host messages. */
 
-export const CONTRACT_VERSION = "passsman/1" as const;
+export const CONTRACT_VERSION = "passsman/2" as const;
 
 export type FieldRole =
   | "username" | "email-identifier" | "current-password" | "new-password"

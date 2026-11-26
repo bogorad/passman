@@ -41,14 +41,14 @@ type testBackend struct {
 	fail    bool
 }
 
-func (b *testBackend) Matches(ctx context.Context, origin string) ([]Item, error) {
+func (b *testBackend) Matches(ctx context.Context, origin, frameURL string) ([]Item, error) {
 	b.mu.Lock()
 	revoked := b.revoked
 	b.mu.Unlock()
 	if revoked {
 		return nil, nil
 	}
-	return b.FixtureBackend.Matches(ctx, origin)
+	return b.FixtureBackend.Matches(ctx, origin, frameURL)
 }
 func (b *testBackend) Extract(ctx context.Context, id string, sources []string) (map[string]string, error) {
 	if b.extract != nil {
@@ -74,6 +74,7 @@ func (r *rig) approve(t *testing.T) Response {
 	p := plan(c)
 	q := request("native-approve")
 	q.Context = &c
+	q.FrameURL = frameURL(c)
 	q.Plan = &p
 	q.ItemID = "fixture-account"
 	response := r.s.Handle(context.Background(), q)
@@ -87,6 +88,7 @@ func releaseRequest(approval Response) Request {
 	id := approval.Grant.OperationIdentity
 	q := request("native-release")
 	q.Context = &c
+	q.FrameURL = frameURL(c)
 	q.Operation = &id
 	q.GrantID = approval.GrantID
 	return q
@@ -100,6 +102,7 @@ func TestCompletedApprovalRequestDoesNotCancelRelease(t *testing.T) {
 	p := plan(c)
 	q := request("native-approve")
 	q.Context = &c
+	q.FrameURL = frameURL(c)
 	q.Plan = &p
 	q.ItemID = "fixture-account"
 	approval := r.s.Handle(ctx, q)
@@ -139,6 +142,7 @@ func TestDenyAndLockedHaveZeroExtraction(t *testing.T) {
 	p := plan(c)
 	q := request("native-approve")
 	q.Context = &c
+	q.FrameURL = frameURL(c)
 	q.Plan = &p
 	q.ItemID = "fixture-account"
 	r.backend.SetLocked(true)
@@ -192,6 +196,7 @@ func TestConcurrentApprovePromptsOnce(t *testing.T) {
 	p := plan(c)
 	q := request("native-approve")
 	q.Context = &c
+	q.FrameURL = frameURL(c)
 	q.Plan = &p
 	q.ItemID = "fixture-account"
 	done := make(chan Response)
@@ -215,7 +220,7 @@ func TestFreshContextRequired(t *testing.T) {
 		"frame":        func(q *Request) { q.Context.FrameID++ },
 		"tab":          func(q *Request) { q.Context.TabID++ },
 		"digest":       func(q *Request) { q.Operation.PlanDigest = "substituted" },
-		"port":         func(q *Request) { q.Context.FrameOrigin = fixtureOrigin + ":8443" },
+		"port":         func(q *Request) { q.Context.FrameOrigin = fixtureOrigin + ":8443"; q.FrameURL = frameURL(*q.Context) },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -244,6 +249,7 @@ func TestExactOriginAndExplicitEmbedding(t *testing.T) {
 			p := plan(c)
 			q := request("native-approve")
 			q.Context = &c
+			q.FrameURL = frameURL(c)
 			q.Plan = &p
 			q.ItemID = "fixture-account"
 			if out := r.s.Handle(context.Background(), q); out.Code != "item-not-found" {
@@ -261,6 +267,7 @@ func TestExactOriginAndExplicitEmbedding(t *testing.T) {
 		p := plan(c)
 		q := request("native-approve")
 		q.Context = &c
+		q.FrameURL = frameURL(c)
 		q.Plan = &p
 		q.ItemID = "fixture-account"
 		out := r.s.Handle(context.Background(), q)
@@ -432,6 +439,7 @@ func TestRoleSourceRestrictions(t *testing.T) {
 		p.Assignments[1].Role = role
 		q := request("native-approve")
 		q.Context = &c
+		q.FrameURL = frameURL(c)
 		q.Plan = &p
 		q.ItemID = "fixture-account"
 		if out := r.s.Handle(context.Background(), q); out.Code != "invalid-request" {

@@ -23,6 +23,15 @@ export function canonicalWebOrigin(raw: string): string | null {
   } catch { return null; }
 }
 
+/** The URL of a frame as the host sees it: http or https, no user info, and no
+ * #fragment. Null for anything else. */
+export function frameUrlWithoutFragment(raw: string): string | null {
+  if (canonicalWebOrigin(raw) === null) return null;
+  const url = new URL(raw);
+  url.hash = "";
+  return url.href;
+}
+
 function key(tabId: number, frameId: number): string { return `${tabId}:${frameId}`; }
 
 export function sameContext(a: BrowserContext, b: BrowserContext): boolean {

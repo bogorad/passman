@@ -104,6 +104,14 @@ func commandFixture() int {
 				fmt.Fprint(os.Stdout, custom)
 				return 0
 			}
+			if gets := os.Getenv("PASSSMAN_COMMAND_GET_DIR"); gets != "" {
+				doc, err := os.ReadFile(filepath.Join(gets, "get-"+args[3]))
+				if err != nil {
+					return 98
+				}
+				os.Stdout.Write(doc)
+				return 0
+			}
 			return 98
 		}
 		if len(args) != 4 || args[2] != "--" || args[3] != syntheticItemID {

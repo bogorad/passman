@@ -52,14 +52,20 @@ has these fields. `host.json` rejects unknown fields.
 | `rbwCache` | Absolute path of the `rbw` cache file. |
 | `attemptsPath` | Absolute path of the attempt counter file. |
 | `relayExecutable` | Absolute path of `passsman-bridge`. |
+| `defaultUriMatch` | Optional. The match type for a saved URI that has none: `base-domain` (default), `host`, `starts-with`, `exact`, `regex`, or `never`. |
 
 All paths must be clean and absolute. See [`HostConfig`](host.go).
+The broker reads `host.json` once, at start. Change `defaultUriMatch` and
+restart the service.
+
+The `rbwCache` file is also the source of the URI match types. See
+[Matching](#matching).
 
 ## Native protocol
 
 The [Go protocol](protocol.go) and [TypeScript contract](../src/contracts/broker.ts)
 define bounded UTF-8 JSON with a four-byte little-endian length prefix. The
-maximum frame is 64,000 bytes. The version string is `passsman/1`. The broker
+maximum frame is 64,000 bytes. The version string is `passsman/2`. Version 2 added `frameUrl`. The broker
 rejects duplicate keys and unknown fields. It closes the connection on a
 malformed frame. Requests cannot carry a PIN, a command, a socket path, an
 approval flag, or credential values.
@@ -70,10 +76,10 @@ Request types from the extension:
 | --- | --- |
 | `native-associate` | Start a session. The reply is `native-status`. |
 | `native-status` | The reply is `native-status` with `lock.locked`. The value is true when `rbw unlocked` fails. |
-| `native-count` | Needs `context`. The reply is `native-count` with `count`, an integer from 0 to 10000. It uses the same match rule as `native-match`. It needs no PIN and no Dux. The broker answers from an origin-to-count index that it builds again only when the `rbw` cache changes. |
-| `native-match` | Needs `context`. The reply is `native-matches` with `items`: a list of `{"id", "name"}`. It needs no PIN and no Dux. |
-| `native-approve` | Needs `context`, `plan`, and `itemId`. The reply is `native-approved` with `grantId` and `grant`. |
-| `native-release` | Needs `context`, `operation`, and `grantId`. The reply is `native-released` with `values`. |
+| `native-count` | Needs `context` and `frameUrl`. The reply is `native-count` with `count`, an integer from 0 to 10000. It uses the same match rule as `native-match`. It needs no PIN and no Dux. The broker answers from the [match index](#matching), which it builds again only when the `rbw` cache changes. |
+| `native-match` | Needs `context` and `frameUrl`. The reply is `native-matches` with `items`: a list of `{"id", "name"}`. It needs no PIN and no Dux. |
+| `native-approve` | Needs `context`, `frameUrl`, `plan`, and `itemId`. The reply is `native-approved` with `grantId` and `grant`. |
+| `native-release` | Needs `context`, `frameUrl`, `operation`, and `grantId`. The reply is `native-released` with `values`. |
 | `native-cancel` | Needs `grantId`. The reply is `native-cancelled`. |
 | `native-lock` | Changes nothing. The reply is a `native-status`. Kept for old extensions. |
 | `native-unlock` | Rejected with `unsupported-operation`. |
@@ -81,15 +87,20 @@ Request types from the extension:
 Example `native-match` exchange:
 
 ```json
-{"version":"passsman/1","type":"native-match","requestId":"1","context":{"...":"..."}}
-{"version":"passsman/1","type":"native-matches","requestId":"1","items":[{"id":"<item UUID>","name":"Example"}]}
+{"version":"passsman/2","type":"native-match","requestId":"1","context":{"...":"..."},"frameUrl":"https://www.example.com/login?next=1"}
+{"version":"passsman/2","type":"native-matches","requestId":"1","items":[{"id":"<item UUID>","name":"Example"}]}
 ```
 
 A reply has at most 64 items. A name is the `.name` of the item in
-`rbw list --raw`. An item matches when one of its saved URIs has the same
-origin as `context.frameOrigin`. The Bitwarden match type is ignored.
-`native-approve` fails with `item-not-found` unless the ID is in the current
-matches for that origin.
+`rbw list --raw`. An item matches when one of its saved URIs matches
+`frameUrl` by the Bitwarden match type of that URI (see [Matching](#matching)).
+`frameUrl` is the URL of the recipient frame without the `#fragment`. It must
+be an `http` or `https` URL with no user info, at most 2,048 bytes, and it must
+have the origin `context.frameOrigin`. Any other request type must not have it.
+The broker uses `frameUrl` for that one request only. It never logs it, stores
+it, or puts it in an error. `native-approve` fails with `item-not-found` unless
+the ID is in the current matches for that URL. The fill stays bound to the
+frame origin and the document.
 
 Error replies have the type `native-error` and a fixed `code`. The codes for
 the pick-then-approve flow are:
@@ -97,7 +108,7 @@ the pick-then-approve flow are:
 | Code | Meaning |
 | --- | --- |
 | `vault-locked` | `rbw unlocked` fails. |
-| `item-not-found` | The picked ID does not match this origin now. |
+| `item-not-found` | The picked ID does not match this frame URL now. |
 | `dux-unavailable` | No Dux plugin is connected, or its connection ended. |
 | `dux-busy` | Dux already shows another prompt. |
 | `denied` | The user denied the fill, or the PIN was wrong. |
@@ -113,8 +124,8 @@ The broker also sends one request of its own on the same port. The extension
 answers it. The answer is a filter hint for the explorer. It grants nothing.
 
 ```json
-{"version":"passsman/1","type":"native-active-origin-query","requestId":"h-<hex>"}
-{"version":"passsman/1","type":"native-active-origin","requestId":"h-<hex>","origin":"https://example.com","focusedAt":1790000000000}
+{"version":"passsman/2","type":"native-active-origin-query","requestId":"h-<hex>"}
+{"version":"passsman/2","type":"native-active-origin","requestId":"h-<hex>","origin":"https://example.com","focusedAt":1790000000000}
 ```
 
 The extension answers with `"origin":null,"focusedAt":null` when it has no
@@ -298,6 +309,50 @@ metadata (owner is the broker user, file mode 0600, parent mode 0700) and
 drops PIN authorization when the store file changes. Set `vaultPinHelper` to
 the helper path and `vaultPinStore` to the store path.
 
+## Matching
+
+The broker keeps a match index in memory. For each Login item it holds the ID,
+name, user name, folder, custom field names, and each saved URI with its
+Bitwarden match type. It never holds a password, notes, a TOTP secret, a
+passkey, or a custom field value.
+
+Source B is the normal source. The broker joins `rbw list --raw` with the
+`rbwCache` file. From that file it decodes only each item ID and the
+`match_type` of each Login URI (an integer 0 to 5, or null). The URIs and the
+secrets in that file are encrypted. The broker decrypts nothing. The join is by
+item ID and URI position. It must agree: the same item IDs that have URIs, and
+the same URI count for each. If it does not agree, or the file has an unknown
+format, the broker uses source A for the whole index.
+
+Source A runs `rbw get --raw -- <id>` for each Login item that has URIs. The
+reply holds the password, so the broker decodes it into a structure with no
+secret fields and then overwrites the reply buffer. It never logs a reply. This
+is slower. Each password passes through broker memory one time.
+
+The broker deletes the index when `rbw unlocked` fails and on suspend or
+hibernate (the sleep watcher calls `Revoke`). It builds the index again on the
+next lookup. It also builds it again when the size, the modification time, or
+the identity of the cache file changes. Source B leaves the custom field names
+empty. Only source A fills them.
+
+A saved URI matches the frame URL by its type:
+
+| Type | Name | Rule |
+| --- | --- | --- |
+| 0 | Base domain | Same scheme. Same registrable domain by the Public Suffix List. An IP address or a host with no registrable domain must be the same host. |
+| 1 | Host | Same scheme, host, and effective port. |
+| 2 | Starts with | The frame URL starts with the saved URI. |
+| 3 | Exact | The frame URL equals the saved URI. |
+| 4 | Regular expression | The saved URI is a Go `regexp` (RE2) pattern that matches the frame URL. A pattern that does not compile, or is longer than 1,024 bytes, does not match. |
+| 5 | Never | No match. |
+| none | Default | The `defaultUriMatch` type. |
+
+Only `http` and `https` URIs can match, for example not `androidapp://`. For
+types 2 and 3 the saved URI must start with `http://` or `https://`. A saved URI
+with no scheme, for example `example.com`, is read as a host. For types 0 and 1
+it has no scheme to compare, so it matches both `http` and `https` frames.
+Bitwarden equivalent domains are not used.
+
 ## Current host adapters
 
 ### rbw adapter
@@ -306,8 +361,8 @@ the helper path and `vaultPinStore` to the store path.
 It lists metadata with `rbw list --raw`. The label of an item is its `.name`.
 It requests each approved field with `rbw get --field=username` or
 `rbw get --field=password` and passes the exact item UUID after `--`. It
-matches an exact canonical HTTP(S) origin from the saved URIs. The adapter
-checks the cache revision and `rbw unlocked`. The cache file must belong to the user. It
+matches the frame URL with the saved URIs through the match index (see
+[Matching](#matching)). The adapter checks the cache revision and `rbw unlocked`. The cache file must belong to the user. It
 may have group read, but no group write, no group execute, and no other bits. It filters the subprocess
 environment and preserves saved whitespace in returned fields.
 
@@ -338,6 +393,8 @@ file lock beside the counter, so only one broker runs per user.
 | --- | --- |
 | `passsman-fixture-host` | Configurable allow and deny decisions. |
 | `passsman-e2e-shim` | Automatic approval of valid synthetic requests. |
+
+Both synthetic hosts match by exact frame origin. They accept any frame URL path.
 
 These binaries are the broker and the fake Dux in one process. They serve
 fixed names (`Synthetic account`, and `Synthetic alternate account` when a

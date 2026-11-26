@@ -19,10 +19,19 @@ An in-field button and toolbar button open the same matching identity list.
 Each row shows the item name exactly as `rbw list --raw` returns it in
 `.name`. That output has no password. Passman does not change the name.
 
-An item matches when one of its saved URIs has the same origin (scheme,
-host, and port) as the recipient frame. Passman ignores the Bitwarden match
-type, because only `rbw get --raw` returns it and that output has the
-password. An item saved for another subdomain, scheme, or port does not match.
+An item matches when one of its saved URIs matches the recipient frame URL by
+the Bitwarden match type of that URI (Base domain, Host, Starts with, Exact,
+regular expression, Never). A URI with no match type uses the default, Base
+domain. Only `http` and `https` URIs can match. The broker keeps a match index
+in memory: ID, name, user name, folder, custom field names, and each URI with
+its match type. It never holds a password, notes, a TOTP secret, a passkey, or
+a custom field value. The index comes from `rbw list --raw` joined with the
+`match_type` values in the `rbw` cache file. If the two disagree, or the cache
+format is not known, the broker reads each item with `rbw get --raw` instead.
+It deletes the index when `rbw` locks and on suspend or hibernate, and builds
+it again when the cache file changes. With Base domain, every subdomain of the
+registrable domain sees the item name in the list. The Dux popup shows the
+exact host before a fill.
 
 The broker sends matching names only while `rbw` is unlocked.
 Otherwise, the list shows “Vault locked — click the Passman icon in the Dux
@@ -35,10 +44,9 @@ changes. The broker returns a number and no names or IDs. The toolbar badge
 shows the number (`99+` above 99), nothing for 0, and `!` when the vault is
 locked. The in-field button shows only when its frame has a count above 0, or
 when the vault is locked. Names come only after a click (`native-match`).
-The broker keeps an origin-to-count index from `rbw list --raw` in memory and
-builds it again only when the `rbw` cache changes. The broker sees each top
-origin that the user visits. It does not log or store it. The count also shows
-in private windows.
+The broker answers from the match index. It sees each top frame URL that the
+user visits, without the fragment. It uses the URL for that one request. It does
+not log or store it. The count also shows in private windows.
 
 Selection sends an item ID, validated context, and a plan without values to the
 Go broker. It checks the request and asks Dux Shell for a popup from its Passman
@@ -228,7 +236,7 @@ Remote executable rules and DOM inference are excluded.
 
 Native messaging uses UTF-8 JSON with a four-byte little-endian length prefix
 on Linux. The [TypeScript contract](src/contracts/broker.ts) and
-[Go protocol](native/protocol.go) use literal version `passsman/1` and a
+[Go protocol](native/protocol.go) use literal version `passsman/2` and a
 64,000-byte limit. Validate fields, types, enums, origins, duplicate keys, and
 unknown keys before host operations. Malformed transport ends the connection.
 Reserve stdout for frames.
@@ -240,10 +248,10 @@ lists the message types and error codes.
 | --- | --- | --- |
 | Associate (`native-associate`) | Version and request ID. | `native-status` with `rbw` lock state. |
 | Status (`native-status`) | Version and request ID. | `locked` only. Chrome never learns the PIN state. |
-| Count (`native-count`) | Validated current browser context. | `native-count`: the number of matching items for the recipient origin, or an error such as `vault-locked`. |
-| Match (`native-match`) | Validated current browser context. | `native-matches`: a list of `{id, name}` for the recipient origin, or an error such as `vault-locked`. |
-| Approve (`native-approve`) | Context, selected `itemId`, operation, and plan without values. | `native-approved` with an origin-bound one-use grant, or an error such as `item-not-found`, `dux-unavailable`, or `denied`. |
-| Release (`native-release`) | Exact context, operation ID, plan digest, and grant ID. | Approved handle/value pairs once, or a fixed error code. |
+| Count (`native-count`) | Validated current browser context and the frame URL without fragment. | `native-count`: the number of items that match the frame URL, or an error such as `vault-locked`. |
+| Match (`native-match`) | Validated current browser context and the frame URL without fragment. | `native-matches`: a list of `{id, name}` for items that match the frame URL, or an error such as `vault-locked`. |
+| Approve (`native-approve`) | Context, frame URL without fragment, selected `itemId`, operation, and plan without values. The broker approves only an ID that matches the URL. | `native-approved` with an origin-bound one-use grant, or an error such as `item-not-found`, `dux-unavailable`, or `denied`. |
+| Release (`native-release`) | Exact context, frame URL without fragment, operation ID, plan digest, and grant ID. | Approved handle/value pairs once, or a fixed error code. |
 | Cancel (`native-cancel`) | Grant identity. | Cancellation result. |
 | Active origin | Broker to extension: `native-active-origin-query`. | Extension to broker: `native-active-origin` with the origin and focus time, or `null`. Used for the explorer filter hint. |
 

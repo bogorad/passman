@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { canonicalWebOrigin, ChromeFrameRegistry, FrameRegistry, sameContext } from "./frames.js";
+import { canonicalWebOrigin, ChromeFrameRegistry, FrameRegistry, frameUrlWithoutFragment, sameContext } from "./frames.js";
 import type { TrustedFrameSnapshot } from "./frames.js";
 
 const nonce = "0123456789abcdef0123456789abcdef";
@@ -176,4 +176,16 @@ test("disconnect during registration cancels only the matching nonce", async () 
   const fresh = await registry.registerSender(sender, `${nonce}fresh`);
   registry.cancelRegistration(sender, nonce);
   assert.equal(registry.matches(fresh), true);
+});
+
+test("the frame URL sent to the host has no fragment", () => {
+  assert.equal(frameUrlWithoutFragment("https://login.example/path?a=1#section"), "https://login.example/path?a=1");
+  assert.equal(frameUrlWithoutFragment("https://login.example/path#"), "https://login.example/path");
+  assert.equal(frameUrlWithoutFragment("https://login.example#top"), "https://login.example/");
+  assert.equal(frameUrlWithoutFragment("http://login.example:8080/a/b?x=1&y=2"), "http://login.example:8080/a/b?x=1&y=2");
+  assert.equal(frameUrlWithoutFragment("https://login.example/#/spa/route?token=abc"), "https://login.example/");
+  assert.equal(frameUrlWithoutFragment("https://user@login.example/"), null);
+  assert.equal(frameUrlWithoutFragment("ftp://login.example/"), null);
+  assert.equal(frameUrlWithoutFragment("about:blank"), null);
+  assert.equal(frameUrlWithoutFragment("not a url"), null);
 });

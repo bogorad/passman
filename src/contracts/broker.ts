@@ -18,9 +18,9 @@ export type BrokerRequest = {
   readonly requestId: string;
 } & (
   | { readonly type: 'native-associate' | 'native-status' | 'native-lock' | 'native-unlock' }
-  | { readonly type: 'native-match' | 'native-count'; readonly context: BrowserContext }
-  | { readonly type: 'native-approve'; readonly context: BrowserContext; readonly plan: FillPlan; readonly itemId: string }
-  | { readonly type: 'native-release'; readonly context: BrowserContext; readonly operation: OperationIdentity; readonly grantId: string }
+  | { readonly type: 'native-match' | 'native-count'; readonly context: BrowserContext; readonly frameUrl: string }
+  | { readonly type: 'native-approve'; readonly context: BrowserContext; readonly plan: FillPlan; readonly itemId: string; readonly frameUrl: string }
+  | { readonly type: 'native-release'; readonly context: BrowserContext; readonly operation: OperationIdentity; readonly grantId: string; readonly frameUrl: string }
   | { readonly type: 'native-cancel'; readonly grantId: string }
 );
 
@@ -62,13 +62,22 @@ export function parseMatchItems(value: unknown): readonly MatchItem[] {
     return { id: itemText(item.id), name: itemText(item.name) };
   });
 }
+/** The frame URL the host matches against saved URIs. Fragment-free, http or https,
+ * no user info, and of the origin of this context. The host uses it for one request
+ * only. */
+export const MAX_FRAME_URL = 2048;
+export function frameUrl(context: BrowserContext, value: unknown): string {
+  const raw = text(value, MAX_FRAME_URL);
+  if (/[\u0000-\u0020#]/.test(raw) || canonicalWebOrigin(raw) !== context.frameOrigin) throw new TypeError('invalid native frame URL');
+  return raw;
+}
 function operation(value: unknown): OperationIdentity {
   const item = record(value, ['operationId', 'planDigest']);
   return { operationId: text(item.operationId), planDigest: text(item.planDigest, 128) };
 }
 
 export function parseBrokerRequest(value: unknown): BrokerRequest {
-  const header = record(value, ['version', 'requestId', 'type', 'context', 'operation', 'plan', 'grantId', 'itemId']);
+  const header = record(value, ['version', 'requestId', 'type', 'context', 'operation', 'plan', 'grantId', 'itemId', 'frameUrl']);
   if (header.version !== CONTRACT_VERSION) throw new TypeError('invalid native version');
   const base = { version: CONTRACT_VERSION, requestId: text(header.requestId) };
   const simple = ['native-associate', 'native-status', 'native-lock', 'native-unlock'] as const;
@@ -78,14 +87,14 @@ export function parseBrokerRequest(value: unknown): BrokerRequest {
   }
   switch (header.type) {
     case 'native-match': case 'native-count':
-      record(value, ['version', 'requestId', 'type', 'context']);
-      return { ...base, type: header.type, context: parseBrowserContext(header.context) };
+      record(value, ['version', 'requestId', 'type', 'context', 'frameUrl']);
+      { const context = parseBrowserContext(header.context); return { ...base, type: header.type, context, frameUrl: frameUrl(context, header.frameUrl) }; }
     case 'native-approve':
-      record(value, ['version', 'requestId', 'type', 'context', 'plan', 'itemId']);
-      return { ...base, type: header.type, context: parseBrowserContext(header.context), plan: parseFillPlan(header.plan), itemId: itemText(header.itemId) };
+      record(value, ['version', 'requestId', 'type', 'context', 'plan', 'itemId', 'frameUrl']);
+      { const context = parseBrowserContext(header.context); return { ...base, type: header.type, context, plan: parseFillPlan(header.plan), itemId: itemText(header.itemId), frameUrl: frameUrl(context, header.frameUrl) }; }
     case 'native-release':
-      record(value, ['version', 'requestId', 'type', 'context', 'operation', 'grantId']);
-      return { ...base, type: header.type, context: parseBrowserContext(header.context), operation: operation(header.operation), grantId: text(header.grantId) };
+      record(value, ['version', 'requestId', 'type', 'context', 'operation', 'grantId', 'frameUrl']);
+      { const context = parseBrowserContext(header.context); return { ...base, type: header.type, context, operation: operation(header.operation), grantId: text(header.grantId), frameUrl: frameUrl(context, header.frameUrl) }; }
     case 'native-cancel':
       record(value, ['version', 'requestId', 'type', 'grantId']);
       return { ...base, type: header.type, grantId: text(header.grantId) };
@@ -135,17 +144,17 @@ export function parseBrokerResponse(value: unknown): BrokerResponse {
   }
 }
 
-export function matchRequest(requestId: string, context: BrowserContext): BrokerRequest {
-  return parseBrokerRequest({ version: CONTRACT_VERSION, type: 'native-match', requestId, context });
+export function matchRequest(requestId: string, context: BrowserContext, frameUrl: string): BrokerRequest {
+  return parseBrokerRequest({ version: CONTRACT_VERSION, type: 'native-match', requestId, context, frameUrl });
 }
-export function countRequest(requestId: string, context: BrowserContext): BrokerRequest {
-  return parseBrokerRequest({ version: CONTRACT_VERSION, type: 'native-count', requestId, context });
+export function countRequest(requestId: string, context: BrowserContext, frameUrl: string): BrokerRequest {
+  return parseBrokerRequest({ version: CONTRACT_VERSION, type: 'native-count', requestId, context, frameUrl });
 }
 export function countResponse(requestId: string, count: number): BrokerResponse {
   return parseBrokerResponse({ version: CONTRACT_VERSION, type: 'native-count', requestId, count });
 }
-export function approveRequest(requestId: string, context: BrowserContext, plan: FillPlan, itemId: string): BrokerRequest {
-  return parseBrokerRequest({ version: CONTRACT_VERSION, type: 'native-approve', requestId, context, plan, itemId });
+export function approveRequest(requestId: string, context: BrowserContext, plan: FillPlan, itemId: string, frameUrl: string): BrokerRequest {
+  return parseBrokerRequest({ version: CONTRACT_VERSION, type: 'native-approve', requestId, context, plan, itemId, frameUrl });
 }
 export function matchesResponse(requestId: string, items: readonly MatchItem[]): BrokerResponse {
   return parseBrokerResponse({ version: CONTRACT_VERSION, type: 'native-matches', requestId, items });

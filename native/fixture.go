@@ -24,7 +24,7 @@ func (f *FixtureBackend) SetLocked(locked bool) {
 	f.locked = locked
 }
 
-func (f *FixtureBackend) Matches(_ context.Context, origin string) ([]Item, error) {
+func (f *FixtureBackend) Matches(_ context.Context, origin, _ string) ([]Item, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if origin != f.Origin || f.locked {
@@ -34,7 +34,7 @@ func (f *FixtureBackend) Matches(_ context.Context, origin string) ([]Item, erro
 }
 
 // Count matches Matches: one synthetic login for the fixture origin.
-func (f *FixtureBackend) Count(_ context.Context, origin string) (int, error) {
+func (f *FixtureBackend) Count(_ context.Context, origin, _ string) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if origin != f.Origin || f.locked {

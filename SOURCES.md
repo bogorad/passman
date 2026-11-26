@@ -12,8 +12,8 @@ file, revision, license, and notice record before importing upstream material.
 values. TypeScript, esbuild, and the Node and Chrome type declarations use MIT.
 Playwright uses Apache-2.0. Keep dependency notices with distributed packages.
 
-The native [go.mod](native/go.mod) requires Go 1.24 and has one direct external
-module dependency, listed below. The [`rbw` adapter](native/rbw.go) uses subprocess calls to list
+The native [go.mod](native/go.mod) requires Go 1.24 and has the direct external
+module dependencies listed below. The [`rbw` adapter](native/rbw.go) uses subprocess calls to list
 metadata and request specific fields after approval. The `rbw` agent owns its
 account and unlock dialog. See the [native command notes](native/README.md#rbw-adapter)
 for the command contract and its limits.
@@ -21,7 +21,8 @@ for the command contract and its limits.
 | Go module | Version | License | Purpose |
 | --- | --- | --- | --- |
 | `github.com/godbus/dbus/v5` | v5.2.4 | BSD-2-Clause | System bus client for the [logind sleep watcher](native/sleep_linux.go). |
-| `golang.org/x/sys` | v0.48.0 | BSD-3-Clause | Indirect dependency of `dbus/v5`, `x/crypto`, and `x/term`. |
+| `golang.org/x/net` | v0.47.0 | BSD-3-Clause | `publicsuffix` package: the Public Suffix List for the Base domain match type ([`urimatch.go`](native/urimatch.go)). |
+| `golang.org/x/sys` | v0.48.0 | BSD-3-Clause | Indirect dependency of `dbus/v5`, `x/crypto`, `x/net`, and `x/term`. |
 | `golang.org/x/crypto` | v0.46.0 | BSD-3-Clause | scrypt hash for the [vault PIN helper](native/cmd/passsman-pin/main.go). |
 | `golang.org/x/term` | v0.46.0 | BSD-3-Clause | No-echo PIN read from the terminal in the PIN helper. |
 

@@ -18,6 +18,7 @@ func TestStrictNativeMessages(t *testing.T) {
 	p := plan(c)
 	q := request("native-approve")
 	q.Context = &c
+	q.FrameURL = frameURL(c)
 	q.Plan = &p
 	q.ItemID = "fixture-account"
 	valid, err := json.Marshal(q)
@@ -28,12 +29,12 @@ func TestStrictNativeMessages(t *testing.T) {
 		t.Fatalf("valid request rejected: %v", err)
 	}
 	bad := [][]byte{
-		[]byte(`{"version":"passsman/1","type":"native-unlock","requestId":"1","pin":"123456"}`),
-		[]byte(`{"version":"passsman/1","type":"native-unlock","requestId":"1","requestId":"2"}`),
-		[]byte(`{"version":"passsman/1","type":"native-lock","requestId":"1","grantId":""}`),
-		[]byte(`{"version":"passsman/1","type":"native-lock","requestId":null}`),
-		[]byte(`{"version":"passsman/1","type":"native-lock"}`),
-		[]byte(`{"version":"passsman/1","type":"native-associate","requestId":"1","room":"internet"}`),
+		[]byte(`{"version":"passsman/2","type":"native-unlock","requestId":"1","pin":"123456"}`),
+		[]byte(`{"version":"passsman/2","type":"native-unlock","requestId":"1","requestId":"2"}`),
+		[]byte(`{"version":"passsman/2","type":"native-lock","requestId":"1","grantId":""}`),
+		[]byte(`{"version":"passsman/2","type":"native-lock","requestId":null}`),
+		[]byte(`{"version":"passsman/2","type":"native-lock"}`),
+		[]byte(`{"version":"passsman/2","type":"native-associate","requestId":"1","room":"internet"}`),
 		append(append([]byte{}, valid...), []byte(` {}`)...),
 		bytes.Replace(valid, []byte(`"submit":false`), []byte(`"submit":true`), 1),
 		bytes.Replace(valid, []byte(`"submit":false`), []byte(`"submit":null`), 1),
@@ -128,6 +129,7 @@ func TestFramedSessionAndDisconnectRetireGrant(t *testing.T) {
 	q = request("native-approve")
 	q.RequestID = "approve"
 	q.Context = &c
+	q.FrameURL = frameURL(c)
 	q.Plan = &p
 	q.ItemID = "fixture-account"
 	a := send(q)
@@ -172,6 +174,7 @@ func TestSegmentedOTPIsExactAndPreservesZero(t *testing.T) {
 			}
 			q := request("native-approve")
 			q.Context = &c
+			q.FrameURL = frameURL(c)
 			q.Plan = &p
 			q.ItemID = "fixture-account"
 			a := r.s.Handle(context.Background(), q)
@@ -216,6 +219,7 @@ func TestOTPPlanHasOneWholeCodeOrOnlySegments(t *testing.T) {
 			}
 			q := request("native-approve")
 			q.Context = &c
+			q.FrameURL = frameURL(c)
 			q.Plan = &p
 			q.ItemID = "fixture-account"
 			data, err := json.Marshal(q)

@@ -52,7 +52,7 @@ func rbwBackend(t *testing.T) (*RBWBackend, Command) {
 	t.Helper()
 	command := fixtureCommand(t)
 	cache := filepath.Join(t.TempDir(), "encrypted-cache")
-	if err := os.WriteFile(cache, []byte("synthetic ciphertext"), 0600); err != nil {
+	if err := os.WriteFile(cache, syntheticCache(t, syntheticList(), nil), 0600); err != nil {
 		t.Fatal(err)
 	}
 	return &RBWBackend{Command: command, CachePath: cache}, command
@@ -64,14 +64,14 @@ func TestRBWAdapterUsesMetadataThenExactFields(t *testing.T) {
 	if r.Ready(ctx) {
 		t.Fatal("locked rbw reported ready")
 	}
-	if _, err := r.Matches(ctx, fixtureOrigin); err == nil {
+	if _, err := r.Matches(ctx, fixtureOrigin, fixtureOrigin+"/login"); err == nil {
 		t.Fatal("locked metadata allowed")
 	}
 	setRBWUnlocked(t, command, true)
 	if !r.Ready(ctx) {
 		t.Fatal("gate is not open from construction")
 	}
-	items, err := r.Matches(ctx, fixtureOrigin)
+	items, err := r.Matches(ctx, fixtureOrigin, fixtureOrigin+"/login")
 	if err != nil || len(items) != 1 || items[0].ID != syntheticItemID {
 		t.Fatalf("metadata: %v %v", items, err)
 	}
