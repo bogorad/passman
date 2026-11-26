@@ -163,3 +163,8 @@ test('list code never writes HTML and never persists names', () => {
   // The only storage use in the worker is the local mapping repository.
   for (const line of worker.split('\n')) if (/storage/i.test(line)) assert.match(line, /mapping/i, 'worker storage is for mappings only');
 });
+
+test('explain appends the code to the fallback text', () => {
+  assert.equal(explain('changed-group'), 'No fields were filled (changed-group). Refresh the form or select it again.');
+  assert.equal(explain('partial'), 'Only part of the form was filled. Check it before continuing.');
+});

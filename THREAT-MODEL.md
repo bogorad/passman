@@ -98,6 +98,9 @@ See the [vault states and PIN ADR](docs/adr/vault-states-and-pin.md).
   writes, and events. A change can stop the fill after a partial write. A
   distinct-origin frame also requires exposure proof. The current content
   adapter abstains when it cannot supply that proof.
+- Class and style changes do not cancel a fill. The live exposure checks
+  before each focus and write reject a target that such a change hides, clips,
+  or covers.
 - Reviewed mappings store site-scoped field metadata. They do not grant
   access to an origin or bypass role and exposure checks.
 

@@ -174,5 +174,5 @@ export function explain(code: string): string {
     'pending-flow-exists': 'Finish or discard the pending action for this frame first.',
     'pending-flow-expired': 'This action expired. Select the form again. The host retains its protected pending history.',
   };
-  return copy[code] ?? 'No fields were filled. Refresh the form or select it again.';
+  return copy[code] ?? `No fields were filled (${code}). Refresh the form or select it again.`;
 }

@@ -80,3 +80,7 @@ test("live group flow can invalidate a plan even when every identity and role st
   assert.equal(groupFailure(plan, { ...group, blockers: ["contradictory-flow"] }), "blocked-group");
   assert.equal(groupFailure({ ...plan, operation: "manual-single-field" }, group), "manual-mapping-required");
 });
+
+test("list fill plan with explicit overwrite approval passes plan checks for username and password", () => {
+  assert.equal(planFailure({ ...plan, overwrite: "explicitly-approved" }), null);
+});

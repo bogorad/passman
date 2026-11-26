@@ -489,3 +489,60 @@ test('infrastructure: all declared synthetic variants load without page exceptio
     expect(errors).toEqual([]);
   } finally { await page.close(); }
 });
+
+// Page code that changes classes and styles inside the form when focus moves.
+// Some writes change nothing (as on PayPal sign-in); the floating label change is real.
+async function addFocusNoise(page: import('@playwright/test').Page): Promise<void> {
+  await page.evaluate(() => {
+    const form = document.getElementById('login')!;
+    const user = document.getElementById('user')!, pass = document.getElementById('password')!;
+    for (const [input, wrapId] of [[user, 'user-wrap'], [pass, 'pass-wrap']] as const) {
+      const wrap = document.createElement('div'); wrap.id = wrapId;
+      input.previousElementSibling!.before(wrap);
+      wrap.append(input.previousElementSibling!, input);
+    }
+    const error = document.createElement('div'); error.id = 'emailErrorMessage'; error.textContent = 'x'; error.hidden = false;
+    const toggles = document.createElement('span'); toggles.className = 'showPassword';
+    const toggles2 = document.createElement('span'); toggles2.className = 'hidePassword';
+    form.append(error, toggles, toggles2);
+    const userWrap = document.getElementById('user-wrap')!, passWrap = document.getElementById('pass-wrap')!;
+    user.addEventListener('blur', () => { error.classList.remove('show'); userWrap.style.zIndex = '1'; userWrap.classList.remove('focused'); });
+    user.addEventListener('focus', () => { userWrap.classList.add('focused'); });
+    pass.addEventListener('focus', () => { toggles.classList.add('hide'); toggles2.classList.add('hide'); passWrap.classList.toggle('focused'); });
+    pass.addEventListener('blur', () => { passWrap.classList.remove('focused'); });
+  });
+}
+
+test('fill: class and style writes inside the form on focus and blur do not cancel a list fill', async () => {
+  const page = await context.newPage();
+  const url = `${server.origin}/?id=F01&variant=labeled`;
+  try {
+    await page.goto(url);
+    await addFocusNoise(page);
+    await settled(url);
+    expect(await command(url, { type: 'engine:prepare', overwrite: true })).toEqual({ status: 'prepared' });
+    expect(await command(url, { type: 'engine:commit' })).toEqual(expect.objectContaining({ status: 'filled' }));
+    await expect(page.locator('#user')).toHaveValue('fixture-person@example.invalid');
+    await expect(page.locator('#password')).toHaveValue('Fixture-Current-Secret-42');
+    expect(await page.evaluate(() => (window as unknown as { fixtureSubmitCount: number }).fixtureSubmitCount)).toBe(0);
+  } finally { await page.close(); }
+});
+
+test('fill: a target hidden by a class change after approval is not filled', async () => {
+  const page = await context.newPage();
+  const url = `${server.origin}/?id=F01&variant=labeled`;
+  try {
+    await page.goto(url);
+    await addFocusNoise(page);
+    await page.evaluate(() => {
+      const css = document.createElement('style'); css.textContent = '.gone{display:none}'; document.head.append(css);
+    });
+    await settled(url);
+    expect(await command(url, { type: 'engine:prepare', overwrite: true })).toEqual({ status: 'prepared' });
+    await page.evaluate(() => document.getElementById('pass-wrap')!.classList.add('gone'));
+    const result = await command(url, { type: 'engine:commit' });
+    expect(['cancelled', 'partial', 'abstained']).toContain(result.status);
+    expect(result.reason).toMatch(/hidden|changed-flow|changed-group|changed-target|offscreen|occluded/);
+    await expect(page.locator('#password')).toHaveValue('');
+  } finally { await page.close(); }
+});

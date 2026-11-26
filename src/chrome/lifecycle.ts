@@ -168,7 +168,7 @@ export class DocumentLifecycle {
     // The constructor comes from this frame's owner realm.
     const Observer = (this.view as Window & typeof globalThis).MutationObserver;
     const observer = new Observer((records) => this.mutations(records));
-    observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ATTRIBUTES, characterData: true });
+    observer.observe(root, { childList: true, subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ATTRIBUTES, characterData: true });
     this.observers.set(root, observer);
     root.addEventListener("focusin", this.onFocus, true);
     root.addEventListener("pointerdown", this.onFocus, true);
@@ -178,7 +178,7 @@ export class DocumentLifecycle {
 
   private mutations(records: readonly MutationRecord[]): void {
     if (this.state !== "active" || records.length === 0) return;
-    let relevant = false;
+    let relevant = false, rescan = false;
     for (const record of records) {
       if (this.registry.isOwned(record.target)) continue;
       const element = record.target.nodeType === 1 ? record.target as Element : record.target.parentElement;
@@ -190,6 +190,15 @@ export class DocumentLifecycle {
         // Existing targets can be removed and reinserted before this callback.
         for (const node of record.removedNodes) if (!this.registry.isOwned(node) && this.registry.invalidateSubtree(node)) relevant = true;
         if (element && (element.matches(CONTROL) || element.closest("form,label,[role=form],[role=dialog]") || this.registry.references(element))) relevant = true;
+      } else if (record.type === "attributes" && element && record.attributeName && element === record.target
+          && element.getAttribute(record.attributeName) === record.oldValue) {
+        // A write of the same value changes nothing.
+        continue;
+      } else if (record.type === "attributes" && element && (record.attributeName === "class" || record.attributeName === "style")) {
+        // Class and style changes never cancel a fill. Live exposure checks run before each focus and write.
+        // Rescan so newly shown fields are found.
+        this.registry.enqueue(element);
+        rescan = true;
       } else if (element && (element.matches(CONTROL) || element.closest("form,label,[role=form],[role=dialog]"))) {
         relevant = true;
       } else if (record.type === "attributes" && element && (record.attributeName === "class" || record.attributeName === "style" || record.attributeName === "hidden" || record.attributeName === "inert")) {
@@ -202,7 +211,7 @@ export class DocumentLifecycle {
     }
     if (relevant) this.invalidate("mutation");
     this.prune();
-    if (relevant || this.registry.pending) this.schedule();
+    if (relevant || rescan || this.registry.pending) this.schedule();
   }
 
   private invalidate(reason: InvalidationReason): void {

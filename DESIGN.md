@@ -192,7 +192,9 @@ group/revision, operation ID, plan digest, role/source assignments, live handles
 and overwrite policy with `submit: false`. A local opaque preparation token
 retains the targets. A serialized plan cannot recreate it.
 
-1. Retain targets and the baseline for user edits. Fill empty fields by default.
+1. Retain targets and the baseline for user edits. A list fill, started from
+   the Passman list and approved in Dux, replaces existing values. A manual
+   mapping keeps existing values unless the user chooses to replace them.
 2. Obtain Dux approval. The broker creates a short-lived, one-use grant.
 3. Revalidate before release. A changed plan needs fresh approval.
 4. The broker rechecks context, item revision, backend/PIN state, and
@@ -207,7 +209,15 @@ Use the owner-realm native setter, then `input` and `change`. Test any added
 event. Never set the value attribute, substitute a selector match, trim a
 secret, or truncate it to fit.
 
-Overwrite needs explicit approval and a stable baseline. A changed target stops
+A class or style change does not cancel a fill. Page scripts change classes
+on focus (floating labels, show and hide toggles). The filler checks exposure,
+identity, owner, and value live before each focus and write. A target that a
+class or style change hides stops the next write. A write of an attribute
+value that is already set is ignored. A change of `hidden`, `inert`, or any
+other watched attribute still cancels the fill.
+
+Overwrite needs explicit approval and a stable baseline. The Dux approval of a
+list fill is that approval. A changed target stops
 the next write. Return `filled`, `abstained`, `cancelled`, or `partial`, with
 completed handles. A partial result claims no rollback. Consume the grant and
 clear references on each terminal path. DOM writes do not prove login success.

@@ -169,7 +169,7 @@ async function activate(itemId: string): Promise<void> {
   if (!selected.group) { control.result(selected.reason ?? 'ambiguous-group'); return; }
   try {
     const result = record(await request({ type: 'activate', groupHandle: selected.group.groupHandle, itemId }), ['status', 'reason', 'completedHandles']);
-    control.result(typeof result.reason === 'string' ? result.reason : String(result.status));
+    control.result(result.status === 'partial' || typeof result.reason !== 'string' ? String(result.status) : result.reason);
   } catch { unavailable(); }
 }
 function operationFor(group: GroupAssessment): FillOperation | null {
@@ -235,7 +235,7 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, respond) => {
       const { tabId: _tab, frameId: _frame, ...documentIdentity } = context;
       const plan = parseFillPlan({ groupHandle: selected.group.groupHandle, revision: selected.group.revision,
         operationId: text(v.operationId), planDigest: 'pending', document: documentIdentity,
-        operation, assignments: assigned.assignments, overwrite: 'empty-only', submit: false });
+        operation, assignments: assigned.assignments, overwrite: 'explicitly-approved', submit: false });
       return { plan, authFlow: selected.group.selectedFlow };
     }
     if (v.type === 'prepare') {
