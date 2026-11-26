@@ -110,7 +110,8 @@ func RunHost(ctx context.Context, cfg HostConfig, relay, duxListener *net.UnixLi
 	if err != nil {
 		return err
 	}
-	// WIRE: b.AttachExplorer(dux)
+	// The Dux explorer reads metadata and passwords through this broker only.
+	b.AttachExplorer(dux)
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var wg sync.WaitGroup
