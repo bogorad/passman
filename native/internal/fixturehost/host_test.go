@@ -103,7 +103,7 @@ func TestAlwaysYesIgnoresDenialFlagsAndWritesSyntheticAccount(t *testing.T) {
 				env["PASSSMAN_FIXTURE_"+key] = "deny"
 			}
 			send := framedHost(t, AlwaysYes, env)
-			if out := send(broker.Request{Type: "native-associate"}); out.Type != "native-status" || !out.Lock.Locked {
+			if out := send(broker.Request{Type: "native-associate"}); out.Type != "native-status" || out.Lock.Locked {
 				t.Fatal("initial lock")
 			}
 			if out := send(broker.Request{Type: "native-unlock"}); out.Code != "unsupported-operation" {

@@ -32,7 +32,7 @@ func (b manyItemsBackend) Matches(ctx context.Context, origin string) ([]Item, e
 func TestNativeMatchReturnsNamesOnly(t *testing.T) {
 	r := setup(t)
 	r.s.Handle(context.Background(), request("native-associate"))
-	r.unlock(t)
+	r.green(t)
 	out := r.s.Handle(context.Background(), matchRequest(target()))
 	if out.Type != "native-matches" || len(out.Items) != 1 || out.Items[0] != (MatchItem{ID: "fixture-account", Name: "Synthetic account"}) {
 		t.Fatalf("%+v", out)
@@ -45,14 +45,14 @@ func TestNativeMatchReturnsNamesOnly(t *testing.T) {
 	if string(data) != want {
 		t.Fatal(string(data))
 	}
-	if r.backend.Reads != 0 || r.approval.calls.Load() != 0 {
+	if r.backend.Reads != 0 || r.dux.calls.Load() != 0 {
 		t.Fatal("match read secrets or prompted")
 	}
 }
 
 func TestNativeMatchEmptyListIsPresentAndOtherResponsesHaveNoItems(t *testing.T) {
 	r := setup(t)
-	r.unlock(t)
+	r.green(t)
 	c := target()
 	c.FrameOrigin = "https://other.example.test"
 	c.TopOrigin = c.FrameOrigin
@@ -69,19 +69,12 @@ func TestNativeMatchEmptyListIsPresentAndOtherResponsesHaveNoItems(t *testing.T)
 
 func TestNativeMatchLockedNotAssociatedAndLimits(t *testing.T) {
 	r := setup(t)
-	r.unlock(t)
-	if err := r.b.Lock(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	r.green(t)
+	r.backend.SetLocked(true)
 	if out := r.s.Handle(context.Background(), matchRequest(target())); out.Code != "vault-locked" {
 		t.Fatal("locked backend listed names", out.Code)
 	}
-	r.unlock(t)
-	r.b.desktopLocked = true
-	if out := r.s.Handle(context.Background(), matchRequest(target())); out.Code != "vault-locked" {
-		t.Fatal("desktop lock listed names", out.Code)
-	}
-	r.b.desktopLocked = false
+	r.backend.SetLocked(false)
 	r.b.backend = manyItemsBackend{Backend: r.backend, count: 64}
 	if out := r.s.Handle(context.Background(), matchRequest(target())); len(out.Items) != 64 {
 		t.Fatal("64 items refused", out.Code)
@@ -128,7 +121,7 @@ func TestNativeMatchAndItemIDStrictFields(t *testing.T) {
 	}
 	// Handle also validates, for callers that skip DecodeRequest.
 	r := setup(t)
-	r.unlock(t)
+	r.green(t)
 	q := request("native-approve")
 	q.Context, q.Plan = &c, new(FillPlan)
 	*q.Plan = plan(c)
@@ -144,8 +137,8 @@ func TestNativeMatchAndItemIDStrictFields(t *testing.T) {
 
 func TestApproveItemMustBeAMatchForTheFrameOrigin(t *testing.T) {
 	r := setup(t)
-	r.unlock(t)
-	if out := approveNamedItem(r, "unknown", "fixture-account-2"); out.Code != "item-not-found" || r.approval.calls.Load() != 0 {
+	r.green(t)
+	if out := approveNamedItem(r, "unknown", "fixture-account-2"); out.Code != "item-not-found" || r.dux.calls.Load() != 0 {
 		t.Fatal("unknown item", out.Code)
 	}
 	c := target()
@@ -153,26 +146,11 @@ func TestApproveItemMustBeAMatchForTheFrameOrigin(t *testing.T) {
 	p := plan(c)
 	q := request("native-approve")
 	q.Context, q.Plan, q.ItemID = &c, &p, "fixture-account"
-	if out := r.s.Handle(context.Background(), q); out.Code != "item-not-found" || r.approval.calls.Load() != 0 {
+	if out := r.s.Handle(context.Background(), q); out.Code != "item-not-found" || r.dux.calls.Load() != 0 {
 		t.Fatal("item from another origin", out.Code)
 	}
 	if out := approveNamedItem(r, "known", "fixture-account"); out.Type != "native-approved" || out.Grant.ItemID != "fixture-account" {
 		t.Fatal("matching item refused", out.Code)
-	}
-}
-
-type wrongItemApprover struct{}
-
-func (wrongItemApprover) Approve(context.Context, Principal, BrowserContext, FillPlan, Item) (Approval, error) {
-	return Approval{ItemID: "fixture-account-2", AllowOnce: true}, nil
-}
-
-func TestApproverReturningAnotherItemIsDenied(t *testing.T) {
-	r := setup(t)
-	r.unlock(t)
-	r.b.approver = wrongItemApprover{}
-	if out := approveNamed(r, "wrong"); out.Code != "denied" {
-		t.Fatal("different item accepted", out.Code)
 	}
 }
 
@@ -188,9 +166,7 @@ func TestRBWItemNameIsExactNameAndBadNamesAreSkipped(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := &RBWBackend{Command: command, CachePath: cache}
-	if err := r.Unlock(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	setRBWUnlocked(t, command, true)
 	items, err := r.Matches(context.Background(), fixtureOrigin)
 	if err != nil || len(items) != 1 || items[0].ID != syntheticItemID || items[0].Label != " Mail  Name " {
 		t.Fatalf("%+v %v", items, err)

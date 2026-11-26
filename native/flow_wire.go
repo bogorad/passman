@@ -230,7 +230,7 @@ func (s *Session) handleFlow(ctx context.Context, request Request) Response {
 		b.mu.Unlock()
 		return reject("stale-context")
 	}
-	if b.locked || s.closed || op.epoch != b.epoch || op.ctx.Err() != nil || !b.config.Now().Before(op.deadline) {
+	if !b.pinAuthorized || s.closed || op.epoch != b.epoch || op.ctx.Err() != nil || !b.config.Now().Before(op.deadline) {
 		b.mu.Unlock()
 		return reject("locked-or-expired")
 	}
@@ -395,7 +395,7 @@ func (s *Session) prepareFlow(ctx context.Context, requestID string, command Flo
 	}
 	b.mu.Lock()
 	plan := *command.Plan
-	if s.closed || b.desktopLocked || (b.locked && b.config.FirstRequestUI == nil) {
+	if s.closed {
 		b.mu.Unlock()
 		return reject("locked")
 	}
@@ -423,9 +423,7 @@ func (s *Session) prepareFlow(ctx context.Context, requestID string, command Flo
 		b.mu.Unlock()
 		return reject(code)
 	}
-	approval, allowed, code := b.approveRequest(callCtx, s.principal, *command.Context, plan, command.AuthFlow, command.Purpose, "", func(ctx context.Context, items []Item) (Approval, error) {
-		return b.config.Flows.Approver.ApproveFlow(ctx, s.principal, *command.Context, plan, command.AuthFlow, command.Purpose, items)
-	})
+	approval, allowed, code := b.approveFlow(callCtx, s.principal, *command.Context, plan, command.AuthFlow, command.Purpose)
 	if code != "" {
 		return fail(code)
 	}
@@ -449,7 +447,7 @@ func (s *Session) prepareFlow(ctx context.Context, requestID string, command Flo
 	}
 	b.refresh(callCtx)
 	b.mu.Lock()
-	if b.locked || s.closed || op.epoch != b.epoch || op.state != "preparing" || callCtx.Err() != nil {
+	if !b.pinAuthorized || s.closed || op.epoch != b.epoch || op.state != "preparing" || callCtx.Err() != nil {
 		b.mu.Unlock()
 		return fail("stale-context")
 	}
@@ -475,7 +473,7 @@ func flowCallContext(request, operation context.Context) (context.Context, func(
 
 func (s *Session) flowLiveLocked(op *flowOperation) bool {
 	b := s.broker
-	return !b.locked && !s.closed && op.epoch == b.epoch && op.ctx.Err() == nil && op.state != "cancelled" && b.config.Now().Before(op.deadline)
+	return b.pinAuthorized && !s.closed && op.epoch == b.epoch && op.ctx.Err() == nil && op.state != "cancelled" && b.config.Now().Before(op.deadline)
 }
 func (s *Session) flowAuthorized(ctx context.Context, op *flowOperation, binding PendingBinding) error {
 	b := s.broker

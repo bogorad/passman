@@ -118,10 +118,10 @@ func TestFramedSessionAndDisconnectRetireGrant(t *testing.T) {
 		}
 		return response
 	}
-	q := request("native-unlock")
-	q.RequestID = "unlock"
+	q := request("native-status")
+	q.RequestID = "status"
 	if out := send(q); out.Type != "native-status" || out.Lock.Locked {
-		t.Fatal("framed unlock")
+		t.Fatal("framed status")
 	}
 	c := target()
 	p := plan(c)
@@ -181,7 +181,7 @@ func TestSegmentedOTPIsExactAndPreservesZero(t *testing.T) {
 	for _, count := range []int{4, 6, 8} {
 		t.Run(fmt.Sprint(count), func(t *testing.T) {
 			r := setup(t)
-			r.unlock(t)
+			r.green(t)
 			c := target()
 			p := plan(c)
 			p.Operation = "otp"

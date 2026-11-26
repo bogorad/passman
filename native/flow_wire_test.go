@@ -39,154 +39,6 @@ func (p *flowPINFixture) Verify(ctx context.Context, pin []byte) (bool, error) {
 	return ctx.Err() == nil && string(pin) == "123456", nil
 }
 
-type flowFirstPopup struct {
-	allow        bool
-	pin          string
-	prompts      int
-	flow         string
-	purpose      string
-	beforePrompt func()
-}
-
-func (p *flowFirstPopup) ApproveUnlock(ctx context.Context, _ Principal, _ BrowserContext, _ FillPlan, flow, purpose string, _ Item) (Approval, []byte, error) {
-	p.prompts++
-	p.flow = flow
-	p.purpose = purpose
-	if p.beforePrompt != nil {
-		p.beforePrompt()
-	}
-	if ctx.Err() != nil || !p.allow {
-		return Approval{}, nil, nil
-	}
-	return Approval{AllowOnce: true}, []byte(p.pin), nil
-}
-
-func firstFlowRig(t *testing.T) (*rig, *flowHostFixture, *syntheticDiceware, *flowPINFixture, *flowFirstPopup) {
-	t.Helper()
-	r, host, generator := flowWireRig(t)
-	if err := r.b.Lock(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	pin := &flowPINFixture{}
-	popup := &flowFirstPopup{allow: true, pin: "123456"}
-	r.b.pin = pin
-	r.b.config.FirstRequestUI = popup
-	return r, host, generator, pin, popup
-}
-
-func TestFlowFirstRequestCombinedPopupUnlocksBeforeGenerationOrCapture(t *testing.T) {
-	for _, purpose := range []string{"generate", "capture"} {
-		t.Run(purpose, func(t *testing.T) {
-			r, host, generator, pin, popup := firstFlowRig(t)
-			flow := "password-reset"
-			if purpose == "capture" {
-				flow = "login"
-			}
-			popup.beforePrompt = func() {
-				if generator.calls != 0 || r.backend.Reads != 0 || !r.b.state().Locked {
-					t.Error("credential access preceded combined popup")
-				}
-			}
-			prepared := flowMustPrepare(t, r, flow, purpose)
-			if popup.prompts != 1 || pin.checks != 1 || popup.flow != flow || popup.purpose != purpose || host.approvals != 0 || r.b.state().Locked {
-				t.Fatal("first flow did not use one combined PIN and approval prompt")
-			}
-			command := flowAction(prepared, purpose)
-			if purpose == "capture" {
-				command.Flow.Values = map[string]string{"username": "synthetic-user", "password": "Synthetic-Entered"}
-			}
-			out := r.s.Handle(context.Background(), command)
-			if out.Type != "native-flow-generated" && out.Type != "native-flow-captured" {
-				t.Fatal(out.Code)
-			}
-			if host.writes.Load() != 0 {
-				t.Fatal("initial approval committed account without confirmation")
-			}
-		})
-	}
-}
-
-func TestFlowLaterRequestSkipsPINButRequiresFreshApproval(t *testing.T) {
-	r, host, _, pin, popup := firstFlowRig(t)
-	flowMustPrepare(t, r, "password-reset", "generate")
-	r.clock.add(2 * time.Hour)
-	next := flowPrepare("login", "capture")
-	next.Flow.Plan.OperationID = "later-operation"
-	host.allow = false
-	if out := r.s.Handle(context.Background(), next); out.Code != "denied" {
-		t.Fatal("later host denial ignored", out.Code)
-	}
-	if popup.prompts != 1 || pin.checks != 1 || host.approvals != 1 || r.b.state().Locked {
-		t.Fatal("later approval repeated PIN or idle-locked the vault")
-	}
-}
-
-func TestFlowFirstRequestDenialAndWrongPINCannotGenerateOrCapture(t *testing.T) {
-	for _, kind := range []string{"deny", "wrong-pin"} {
-		t.Run(kind, func(t *testing.T) {
-			r, host, generator, pin, popup := firstFlowRig(t)
-			if kind == "deny" {
-				popup.allow = false
-			} else {
-				popup.pin = "654321"
-			}
-			if out := r.s.Handle(context.Background(), flowPrepare("password-reset", "generate")); out.Type != "native-error" {
-				t.Fatal("rejected first approval succeeded")
-			}
-			if generator.calls != 0 || r.backend.Reads != 0 || host.writes.Load() != 0 || !r.b.state().Locked {
-				t.Fatal("rejected first approval used credentials")
-			}
-			if kind == "deny" && pin.checks != 0 {
-				t.Fatal("denial consumed a PIN attempt")
-			}
-		})
-	}
-}
-
-func TestFlowDesktopLockRevokesApprovalAndRequiresPINInNextPeriod(t *testing.T) {
-	r, _, generator, pin, popup := firstFlowRig(t)
-	prepared := flowMustPrepare(t, r, "password-reset", "generate")
-	if err := r.b.DesktopLocked(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if out := r.s.Handle(context.Background(), flowAction(prepared, "generate")); out.Type != "native-error" || generator.calls != 0 {
-		t.Fatal("desktop lock retained generated release")
-	}
-	whileLocked := flowPrepare("password-reset", "generate")
-	whileLocked.Flow.Plan.OperationID = "while-desktop-locked"
-	if out := r.s.Handle(context.Background(), whileLocked); out.Type != "native-error" || popup.prompts != 1 {
-		t.Fatal("desktop locked request showed popup")
-	}
-	if err := r.b.DesktopUnlocked(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if !r.b.state().Locked {
-		t.Fatal("desktop unlock also unlocked vault")
-	}
-	next := flowPrepare("password-reset", "generate")
-	next.Flow.Plan.OperationID = "next-period"
-	if out := r.s.Handle(context.Background(), next); out.Type != "native-flow-approved" {
-		t.Fatal(out.Code)
-	}
-	if popup.prompts != 2 || pin.checks != 2 {
-		t.Fatal("new desktop period did not require new vault PIN")
-	}
-}
-
-func TestFlowDesktopLockDuringFirstPopupCancelsPreparation(t *testing.T) {
-	r, host, generator, _, popup := firstFlowRig(t)
-	popup.beforePrompt = func() {
-		if err := r.b.DesktopLocked(context.Background()); err != nil {
-			t.Error(err)
-		}
-	}
-	if out := r.s.Handle(context.Background(), flowPrepare("password-reset", "generate")); out.Type != "native-error" {
-		t.Fatal("desktop lock during combined popup authorized flow")
-	}
-	if !r.b.state().Locked || generator.calls != 0 || r.backend.Reads != 0 || host.writes.Load() != 0 {
-		t.Fatal("desktop lock during combined popup released credentials")
-	}
-}
 func (f *flowHostFixture) ConfirmPending(context.Context, PendingMetadata, string) (bool, error) {
 	if f.beforeConfirm != nil {
 		f.beforeConfirm()
@@ -204,7 +56,7 @@ func (f *flowHostFixture) WritePending(ctx context.Context, write PendingWrite) 
 func flowWireRig(t *testing.T) (*rig, *flowHostFixture, *syntheticDiceware) {
 	t.Helper()
 	r := setup(t)
-	r.unlock(t)
+	r.green(t)
 	store, _, _ := pendingTestStore(t)
 	store.now = r.clock.now
 	host := &flowHostFixture{allow: true, confirm: true}
@@ -241,13 +93,13 @@ func flowMustPrepare(t *testing.T, r *rig, flow, purpose string) Response {
 
 func TestFlowWireDefaultDenyAndIncompleteConfig(t *testing.T) {
 	r := setup(t)
-	r.unlock(t)
+	r.green(t)
 	if out := r.s.Handle(context.Background(), flowPrepare("password-reset", "generate")); out.Code != "unsupported-operation" {
 		t.Fatal("flow wire enabled without configuration")
 	}
 	config := r.b.config
 	config.Flows = &FlowConfig{}
-	if _, err := New(config, r.backend, r.pin, r.approval); err == nil {
+	if _, err := New(config, r.backend, r.pin, r.dux); err == nil {
 		t.Fatal("incomplete adapters accepted")
 	}
 }
@@ -368,7 +220,7 @@ func TestFlowWireLockDuringConfirmationStopsWrite(t *testing.T) {
 	if out := r.s.Handle(context.Background(), capture); out.Type != "native-flow-captured" {
 		t.Fatal(out.Code)
 	}
-	host.beforeConfirm = func() { _ = r.b.Lock(context.Background()) }
+	host.beforeConfirm = func() { r.b.ExpirePIN() }
 	decide := flowAction(prepared, "decide")
 	decide.Flow.Decision = "update"
 	decide.Flow.Outcome = "success-likely"

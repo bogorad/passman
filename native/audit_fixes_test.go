@@ -94,7 +94,7 @@ func TestFixtureItemIDOnlyForFixtureConfig(t *testing.T) {
 		t.Fatalf("fixture decode rejected: %v", err)
 	}
 	r := setup(t)
-	r.unlock(t)
+	r.green(t)
 	r.b.config.FixtureItemIDs = false
 	if out := r.s.Handle(context.Background(), q); out.Code != "invalid-request" {
 		t.Fatalf("real config: %+v", out)
