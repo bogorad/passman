@@ -89,7 +89,7 @@ func (f *fixtureAccount) writeEvents() error {
 	}
 	return os.Rename(temp, f.eventsPath)
 }
-func (f *fixtureAccount) ApproveUnlock(ctx context.Context, p broker.Principal, c broker.BrowserContext, plan broker.FillPlan, flow, purpose string) (broker.Approval, []byte, error) {
+func (f *fixtureAccount) ApproveUnlock(ctx context.Context, p broker.Principal, c broker.BrowserContext, plan broker.FillPlan, flow, purpose string, item broker.Item) (broker.Approval, []byte, error) {
 	allow, err := f.recordApproval(true)
 	if err != nil {
 		return broker.Approval{}, nil, err
@@ -98,18 +98,12 @@ func (f *fixtureAccount) ApproveUnlock(ctx context.Context, p broker.Principal, 
 		return broker.Approval{}, nil, nil
 	}
 	if f.ui != nil {
-		return f.ui.ApproveUnlock(ctx, p, c, plan, flow, purpose)
+		return f.ui.ApproveUnlock(ctx, p, c, plan, flow, purpose, item)
 	}
 	if !allow {
 		return broker.Approval{}, nil, nil
 	}
 	return broker.Approval{AllowOnce: true, AllowEmbedding: f.embedding}, []byte("123456"), nil
-}
-func (f *fixtureAccount) SelectAccount(ctx context.Context, p broker.Principal, c broker.BrowserContext, plan broker.FillPlan, items []broker.Item) (string, error) {
-	if f.ui != nil {
-		return f.ui.SelectAccount(ctx, p, c, plan, items)
-	}
-	return "", errors.New("unexpected fixture account multiplicity")
 }
 
 func (f *fixtureAccount) Matches(ctx context.Context, origin string) ([]broker.Item, error) {
@@ -178,24 +172,21 @@ func (f *fixtureAccount) Ready(ctx context.Context) bool {
 	defer f.mu.Unlock()
 	return !f.locked && f.desktopReady() && ctx.Err() == nil
 }
-func (f *fixtureAccount) Approve(ctx context.Context, p broker.Principal, c broker.BrowserContext, plan broker.FillPlan, items []broker.Item) (broker.Approval, error) {
+func (f *fixtureAccount) Approve(ctx context.Context, p broker.Principal, c broker.BrowserContext, plan broker.FillPlan, item broker.Item) (broker.Approval, error) {
 	allow, err := f.recordApproval(false)
 	if err != nil {
 		return broker.Approval{}, err
 	}
-	if ctx.Err() != nil || !f.desktopReady() || c.FrameOrigin != f.origin || len(items) == 0 {
+	if ctx.Err() != nil || !f.desktopReady() || c.FrameOrigin != f.origin || item.ID == "" {
 		return broker.Approval{}, nil
 	}
 	if f.ui != nil {
-		return f.ui.Approve(ctx, p, c, plan, items)
-	}
-	if len(items) != 1 {
-		return broker.Approval{}, errors.New("unexpected fixture account multiplicity")
+		return f.ui.Approve(ctx, p, c, plan, item)
 	}
 	if !allow {
 		return broker.Approval{}, nil
 	}
-	return broker.Approval{ItemID: items[0].ID, AllowOnce: true, AllowEmbedding: f.embedding}, nil
+	return broker.Approval{ItemID: item.ID, AllowOnce: true, AllowEmbedding: f.embedding}, nil
 }
 func (f *fixtureAccount) ApproveFlow(ctx context.Context, p broker.Principal, c broker.BrowserContext, plan broker.FillPlan, flow, purpose string, items []broker.Item) (broker.Approval, error) {
 	if (flow != "login" && flow != "reauthentication" && flow != "registration" && flow != "password-change" && flow != "password-reset") || (purpose != "generate" && purpose != "capture") {
@@ -210,7 +201,10 @@ func (f *fixtureAccount) ApproveFlow(ctx context.Context, p broker.Principal, c 
 		}
 		return f.ui.ApproveFlow(ctx, p, c, plan, flow, purpose, items)
 	}
-	return f.Approve(ctx, p, c, plan, items)
+	if len(items) != 1 {
+		return broker.Approval{}, errors.New("unexpected fixture account multiplicity")
+	}
+	return f.Approve(ctx, p, c, plan, items[0])
 }
 func (f *fixtureAccount) ConfirmPending(ctx context.Context, p broker.PendingMetadata, action string) (bool, error) {
 	if f.ui != nil {

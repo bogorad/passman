@@ -79,7 +79,7 @@ func login(t *testing.T, send func(broker.Request) broker.Response, id string) m
 	t.Helper()
 	c := target()
 	p := loginPlan(id)
-	a := send(broker.Request{Type: "native-approve", Context: &c, Plan: &p})
+	a := send(broker.Request{Type: "native-approve", Context: &c, Plan: &p, ItemID: "fixture-account"})
 	if a.Type != "native-approved" {
 		t.Fatal("approval", a.Code)
 	}
@@ -177,7 +177,7 @@ func TestConfiguredFixtureKeepsDenyControls(t *testing.T) {
 			c := target()
 			p := loginPlan("denied-flow")
 			if denial != "confirmation" {
-				if out := send(broker.Request{Type: "native-approve", Context: &c, Plan: &p}); out.Code != "denied" {
+				if out := send(broker.Request{Type: "native-approve", Context: &c, Plan: &p, ItemID: "fixture-account"}); out.Code != "denied" {
 					t.Fatal("default approval or PIN accepted")
 				}
 				return

@@ -22,27 +22,31 @@ func (p *vaultPINFixture) Verify(ctx context.Context, pin []byte) (bool, error) 
 }
 
 type combinedApprovalFixture struct {
-	first, regular, choices atomic.Int32
-	allow                   bool
-	pin                     string
-	before                  func()
-	selected                string
+	first, regular atomic.Int32
+	allow          bool
+	pin            string
+	before         func()
+	mu             sync.Mutex
+	unlockItem     Item
+	regularItem    Item
 }
 
-func (u *combinedApprovalFixture) ApproveUnlock(ctx context.Context, _ Principal, _ BrowserContext, _ FillPlan, _, _ string) (Approval, []byte, error) {
+func (u *combinedApprovalFixture) ApproveUnlock(ctx context.Context, _ Principal, _ BrowserContext, _ FillPlan, _, _ string, item Item) (Approval, []byte, error) {
 	u.first.Add(1)
+	u.mu.Lock()
+	u.unlockItem = item
+	u.mu.Unlock()
 	if u.before != nil {
 		u.before()
 	}
 	return Approval{AllowOnce: u.allow}, []byte(u.pin), ctx.Err()
 }
-func (u *combinedApprovalFixture) Approve(_ context.Context, _ Principal, _ BrowserContext, _ FillPlan, items []Item) (Approval, error) {
+func (u *combinedApprovalFixture) Approve(_ context.Context, _ Principal, _ BrowserContext, _ FillPlan, item Item) (Approval, error) {
 	u.regular.Add(1)
-	return Approval{AllowOnce: u.allow, ItemID: items[0].ID}, nil
-}
-func (u *combinedApprovalFixture) SelectAccount(context.Context, Principal, BrowserContext, FillPlan, []Item) (string, error) {
-	u.choices.Add(1)
-	return u.selected, nil
+	u.mu.Lock()
+	u.regularItem = item
+	u.mu.Unlock()
+	return Approval{AllowOnce: u.allow, ItemID: item.ID}, nil
 }
 func combinedRig(t *testing.T) (*rig, *vaultPINFixture, *combinedApprovalFixture) {
 	t.Helper()
@@ -58,13 +62,15 @@ func combinedRig(t *testing.T) (*rig, *vaultPINFixture, *combinedApprovalFixture
 	}
 	return r, pin, ui
 }
-func approveNamed(r *rig, id string) Response {
+func approveNamed(r *rig, id string) Response { return approveNamedItem(r, id, "fixture-account") }
+func approveNamedItem(r *rig, id, item string) Response {
 	c := target()
 	p := plan(c)
 	p.OperationID = id
 	q := request("native-approve")
 	q.Context = &c
 	q.Plan = &p
+	q.ItemID = item
 	return r.s.Handle(context.Background(), q)
 }
 func TestVaultPINOncePerDesktopPeriodAndApprovalEveryRequest(t *testing.T) {
@@ -273,25 +279,48 @@ func (b multiAccountFixture) Matches(ctx context.Context, origin string) ([]Item
 	items, err := b.Backend.Matches(ctx, origin)
 	if err == nil && len(items) == 1 {
 		second := items[0]
-		second.ID = "second-account"
+		second.ID = "fixture-account-2"
 		items = append(items, second)
 	}
 	return items, err
 }
-func TestFirstApprovalSelectsAccountBeforeExtractionWithoutAnotherPIN(t *testing.T) {
-	for _, selection := range []string{"fixture-account", "", "forged-account"} {
+func TestFirstApprovalUsesSelectedItemWithoutAccountChoice(t *testing.T) {
+	for _, selection := range []string{"fixture-account", "fixture-account-2", "018f2e42-ffff-7bbb-8ccc-0123456789ab"} {
 		t.Run(selection, func(t *testing.T) {
 			r, pin, ui := combinedRig(t)
 			r.b.backend = multiAccountFixture{r.backend}
 			_ = r.b.DesktopUnlocked(context.Background())
-			ui.selected = selection
-			a := approveNamed(r, "multi")
-			if (a.Type == "native-approved") != (selection == "fixture-account") {
-				t.Fatal("account selection ignored")
+			a := approveNamedItem(r, "multi", selection)
+			if selection == "018f2e42-ffff-7bbb-8ccc-0123456789ab" {
+				if a.Code != "item-not-found" {
+					t.Fatal("forged item accepted", a.Code)
+				}
+			} else if a.Type != "native-approved" || a.Grant.ItemID != selection {
+				t.Fatal("selected item ignored", a.Code)
 			}
-			if ui.first.Load() != 1 || ui.choices.Load() != 1 || ui.regular.Load() != 0 || pin.calls.Load() != 1 || r.backend.Reads != 0 {
+			if ui.first.Load() != 1 || ui.regular.Load() != 0 || pin.calls.Load() != 1 || r.backend.Reads != 0 {
 				t.Fatal("selection repeated gate or extracted early")
 			}
+			if ui.unlockItem.ID != selection {
+				t.Fatal("PIN dialog did not get the selected item")
+			}
 		})
+	}
+}
+func TestLaterApprovalPassesSelectedItemToApprover(t *testing.T) {
+	r, _, ui := combinedRig(t)
+	r.b.backend = multiAccountFixture{r.backend}
+	_ = r.b.DesktopUnlocked(context.Background())
+	if a := approveNamedItem(r, "one", "fixture-account"); a.Type != "native-approved" {
+		t.Fatal(a.Code)
+	}
+	if a := approveNamedItem(r, "two", "fixture-account-2"); a.Type != "native-approved" || a.Grant.ItemID != "fixture-account-2" {
+		t.Fatal("second item not bound", a.Code)
+	}
+	if ui.regular.Load() != 1 || ui.regularItem.ID != "fixture-account-2" || ui.regularItem.Label != "Synthetic account" || ui.regularItem.Revision == "" {
+		t.Fatal("approver did not get the whole selected item")
+	}
+	if a := approveNamedItem(r, "three", "018f2e42-ffff-7bbb-8ccc-0123456789ab"); a.Code != "item-not-found" || ui.regular.Load() != 1 {
+		t.Fatal("unknown item prompted the user", a.Code)
 	}
 }

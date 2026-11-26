@@ -19,6 +19,7 @@ func TestStrictNativeMessages(t *testing.T) {
 	q := request("native-approve")
 	q.Context = &c
 	q.Plan = &p
+	q.ItemID = "fixture-account"
 	valid, err := json.Marshal(q)
 	if err != nil {
 		t.Fatal(err)
@@ -128,6 +129,7 @@ func TestFramedSessionAndDisconnectRetireGrant(t *testing.T) {
 	q.RequestID = "approve"
 	q.Context = &c
 	q.Plan = &p
+	q.ItemID = "fixture-account"
 	a := send(q)
 	if a.Type != "native-approved" {
 		t.Fatal("framed approval")
@@ -190,6 +192,7 @@ func TestSegmentedOTPIsExactAndPreservesZero(t *testing.T) {
 			q := request("native-approve")
 			q.Context = &c
 			q.Plan = &p
+			q.ItemID = "fixture-account"
 			a := r.s.Handle(context.Background(), q)
 			if a.Type != "native-approved" {
 				t.Fatal("OTP approval")
@@ -233,6 +236,7 @@ func TestOTPPlanHasOneWholeCodeOrOnlySegments(t *testing.T) {
 			q := request("native-approve")
 			q.Context = &c
 			q.Plan = &p
+			q.ItemID = "fixture-account"
 			data, err := json.Marshal(q)
 			if err != nil {
 				t.Fatal(err)

@@ -86,6 +86,10 @@ func commandFixture() int {
 		if _, err := os.Stat(state); err != nil {
 			return 1
 		}
+		if custom := os.Getenv("PASSSMAN_COMMAND_LIST"); custom != "" {
+			fmt.Fprint(os.Stdout, custom)
+			return 0
+		}
 		fmt.Fprintf(os.Stdout, `[{"id":%q,"name":"Synthetic account","user":"synthetic-user","folder":null,"uris":[%q],"type":"Login"}]`, syntheticItemID, fixtureOrigin+"/login")
 		return 0
 	case "get":
@@ -190,6 +194,7 @@ func TestRealAdaptersDoNotExtractOnHostDeny(t *testing.T) {
 	q := request("native-approve")
 	q.Context = &c
 	q.Plan = &p
+	q.ItemID = syntheticItemID
 	if out = s.Handle(context.Background(), q); out.Code != "denied" {
 		t.Fatalf("host deny: %+v", out)
 	}
@@ -217,7 +222,7 @@ func TestHostDialogAndExistingPINHelperAdapters(t *testing.T) {
 	c := target()
 	c.TopOrigin = "https://parent.example.test"
 	p := plan(c)
-	a, err := ui.Approve(context.Background(), Principal{Room: "developer"}, c, p, []Item{{ID: syntheticItemID, Label: "Account <not markup>", Origin: fixtureOrigin, Revision: "one"}})
+	a, err := ui.Approve(context.Background(), Principal{Room: "developer"}, c, p, Item{ID: syntheticItemID, Label: "Account <not markup>", Origin: fixtureOrigin, Revision: "one"})
 	if err != nil || !a.AllowOnce || !a.AllowEmbedding || a.ItemID != syntheticItemID {
 		t.Fatal("host selection")
 	}
@@ -301,17 +306,14 @@ func TestFirstHostDialogCombinesMaskedVaultPINAndApproval(t *testing.T) {
 	ui := &HostUI{Command: command}
 	c := target()
 	p := plan(c)
-	a, pin, err := ui.ApproveUnlock(context.Background(), Principal{Room: "internet"}, c, p, "password-reset", "generate")
+	item := Item{ID: syntheticItemID, Label: "Synthetic account", Origin: fixtureOrigin, Revision: "one"}
+	a, pin, err := ui.ApproveUnlock(context.Background(), Principal{Room: "internet"}, c, p, "password-reset", "generate", item)
 	if err != nil || !a.AllowOnce || string(pin) != "123456" {
 		t.Fatal("combined dialog", err)
 	}
 	clear(pin)
-	items := []Item{{ID: syntheticItemID, Label: "Synthetic account", Origin: fixtureOrigin, Revision: "one"}}
-	if a, err := ui.Approve(context.Background(), Principal{Room: "internet"}, c, p, items); err != nil || !a.AllowOnce {
+	if a, err := ui.Approve(context.Background(), Principal{Room: "internet"}, c, p, item); err != nil || !a.AllowOnce || a.ItemID != syntheticItemID {
 		t.Fatal("later dialog", err)
-	}
-	if _, err := ui.SelectAccount(context.Background(), Principal{Room: "internet"}, c, p, items); err != nil {
-		t.Fatal("account choice", err)
 	}
 	dir := strings.TrimPrefix(command.Environment[1], "PASSSMAN_COMMAND_DIR=")
 	data, err := os.ReadFile(filepath.Join(dir, "calls"))
@@ -319,10 +321,10 @@ func TestFirstHostDialogCombinesMaskedVaultPINAndApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-	if len(lines) != 3 {
+	if len(lines) != 2 {
 		t.Fatal("unexpected dialog count")
 	}
-	var calls [3][]string
+	var calls [2][]string
 	for i := range calls {
 		if err = json.Unmarshal([]byte(lines[i]), &calls[i]); err != nil {
 			t.Fatal(err)
@@ -330,8 +332,7 @@ func TestFirstHostDialogCombinesMaskedVaultPINAndApproval(t *testing.T) {
 	}
 	first := strings.Join(calls[0], "\n")
 	later := strings.Join(calls[1], "\n")
-	choice := strings.Join(calls[2], "\n")
-	for _, want := range []string{"--entry", "--hide-text", "--ok-label=_ALLOW", "--cancel-label=_DENY", "separate six-digit vault PIN", "Purpose: generate", "Account flow: password-reset"} {
+	for _, want := range []string{"--entry", "--hide-text", "--ok-label=_ALLOW", "--cancel-label=_DENY", "separate six-digit vault PIN", "Purpose: generate", "Account flow: password-reset", "Account: Synthetic account"} {
 		if !strings.Contains(first, want) {
 			t.Fatal("combined dialog missing", want)
 		}
@@ -339,8 +340,8 @@ func TestFirstHostDialogCombinesMaskedVaultPINAndApproval(t *testing.T) {
 	if strings.Contains(first, "123456") || strings.Contains(later, "--entry") || strings.Contains(later, "--hide-text") || !strings.Contains(later, "--ok-label=_ALLOW ONCE") {
 		t.Fatal("PIN leaked or requested again")
 	}
-	if !strings.Contains(choice, "--ok-label=SELECT ACCOUNT") || strings.Contains(choice, "--ok-label=_ALLOW") || strings.Contains(choice, "--hide-text") {
-		t.Fatal("account chooser repeated PIN/approval")
+	if !strings.Contains(later, "Account: Synthetic account") || strings.Contains(later, "--list") || strings.Contains(first, "choose the account") {
+		t.Fatal("approval did not show the selected item or showed a chooser")
 	}
 }
 func TestSeparateVaultPINUsesConfiguredVerifierAndRejectsDesktopAuthority(t *testing.T) {

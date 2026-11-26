@@ -75,9 +75,9 @@ type FixtureApprover struct {
 	AllowEmbedding bool
 }
 
-func (a FixtureApprover) Approve(_ context.Context, _ Principal, _ BrowserContext, _ FillPlan, items []Item) (Approval, error) {
-	if !a.Allow || len(items) != 1 {
+func (a FixtureApprover) Approve(_ context.Context, _ Principal, _ BrowserContext, _ FillPlan, item Item) (Approval, error) {
+	if !a.Allow {
 		return Approval{}, nil
 	}
-	return Approval{ItemID: items[0].ID, AllowOnce: true, AllowEmbedding: a.AllowEmbedding}, nil
+	return Approval{ItemID: item.ID, AllowOnce: true, AllowEmbedding: a.AllowEmbedding}, nil
 }

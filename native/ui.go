@@ -67,12 +67,40 @@ func (u *HostUI) PromptPIN(ctx context.Context) ([]byte, error) {
 	}
 	return data[:len(data)-1], nil
 }
-func (u *HostUI) Approve(ctx context.Context, p Principal, c BrowserContext, plan FillPlan, items []Item) (Approval, error) {
-	selected, err := u.accountDialog(ctx, p, c, plan, items, true, approvalWarning, "")
-	if err != nil || selected == "" {
+
+// Approve asks for ALLOW or DENY for the one item the user chose in the browser.
+func (u *HostUI) Approve(ctx context.Context, p Principal, c BrowserContext, plan FillPlan, item Item) (Approval, error) {
+	if !u.mu.TryLock() {
+		return Approval{}, errors.New("host-dialog-active")
+	}
+	defer u.mu.Unlock()
+	if !validText(item.ID, 512) || !validText(item.Label, 512) {
+		return Approval{}, errInvalid
+	}
+	text := approvalWarning + approvalText(p, c, plan) + itemText(item)
+	data, err := u.runDialog(ctx, []string{"--question", "--title=⚠ DANGER — PASSWORD VAULT APPROVAL", "--text=" + html.EscapeString(text), "--ok-label=_ALLOW ONCE", "--cancel-label=_DENY", "--width=640"}, nil, 32)
+	defer clear(data)
+	if cancelledDialog(err) {
+		return Approval{}, nil
+	}
+	if err != nil {
 		return Approval{}, err
 	}
-	return Approval{ItemID: selected, AllowOnce: true, AllowEmbedding: c.TopOrigin != c.FrameOrigin}, nil
+	if len(data) != 0 {
+		return Approval{}, errInvalid
+	}
+	return Approval{ItemID: item.ID, AllowOnce: true, AllowEmbedding: c.TopOrigin != c.FrameOrigin}, nil
+}
+
+// itemText names the selected account. The label is empty before vault unlock.
+func itemText(item Item) string {
+	switch {
+	case item.Label != "":
+		return "\nAccount: " + item.Label
+	case item.ID != "":
+		return "\nAccount ID: " + item.ID
+	}
+	return ""
 }
 func approvalText(p Principal, c BrowserContext, plan FillPlan) string {
 	text := "Workspace: " + p.Room + "\nPage: " + c.TopOrigin + "\nRecipient: " + c.FrameOrigin + "\nOperation: " + plan.Operation
@@ -95,16 +123,16 @@ func approvalWarningForPurpose(purpose string) string {
 	}
 	return approvalWarning
 }
-func (u *HostUI) ApproveUnlock(ctx context.Context, p Principal, c BrowserContext, plan FillPlan, authFlow, purpose string) (Approval, []byte, error) {
+func (u *HostUI) ApproveUnlock(ctx context.Context, p Principal, c BrowserContext, plan FillPlan, authFlow, purpose string, item Item) (Approval, []byte, error) {
 	if !u.mu.TryLock() {
 		return Approval{}, nil, errors.New("host-dialog-active")
 	}
 	defer u.mu.Unlock()
-	text := approvalWarningForPurpose(purpose) + approvalText(p, c, plan) + "\nPurpose: " + purpose
+	text := approvalWarningForPurpose(purpose) + approvalText(p, c, plan) + itemText(item) + "\nPurpose: " + purpose
 	if authFlow != "" {
 		text += "\nAccount flow: " + authFlow
 	}
-	text += "\nEnter your separate six-digit vault PIN. It is required once after desktop unlock.\nIf more than one account matches, choose the account next."
+	text += "\nEnter your separate six-digit vault PIN. It is required once after desktop unlock."
 	data, err := u.runDialog(ctx, []string{"--entry", "--hide-text", "--title=⚠ DANGER — PASSWORD VAULT APPROVAL", "--text=" + html.EscapeString(text), "--entry-text=", "--ok-label=_ALLOW", "--cancel-label=_DENY", "--width=640"}, nil, 32)
 	if err != nil {
 		if cancelledDialog(err) {
@@ -118,14 +146,11 @@ func (u *HostUI) ApproveUnlock(ctx context.Context, p Principal, c BrowserContex
 	}
 	return Approval{AllowOnce: true, AllowEmbedding: c.TopOrigin != c.FrameOrigin}, data[:len(data)-1], nil
 }
-func (u *HostUI) SelectAccount(ctx context.Context, p Principal, c BrowserContext, plan FillPlan, items []Item) (string, error) {
-	return u.accountDialog(ctx, p, c, plan, items, false, "", "")
-}
 func (u *HostUI) ApproveFlow(ctx context.Context, p Principal, c BrowserContext, plan FillPlan, authFlow, purpose string, items []Item) (Approval, error) {
 	if !validFlowPlan(plan, authFlow, purpose) {
 		return Approval{}, errInvalid
 	}
-	selected, err := u.accountDialog(ctx, p, c, plan, items, true, approvalWarningForPurpose(purpose), "\nPurpose: "+purpose+"\nAccount flow: "+authFlow)
+	selected, err := u.accountDialog(ctx, p, c, plan, items, approvalWarningForPurpose(purpose), "\nPurpose: "+purpose+"\nAccount flow: "+authFlow)
 	if err != nil || selected == "" {
 		return Approval{}, err
 	}
@@ -166,7 +191,7 @@ func (u *HostUI) ConfirmPending(ctx context.Context, pending PendingMetadata, ac
 	}
 	return true, nil
 }
-func (u *HostUI) accountDialog(ctx context.Context, p Principal, c BrowserContext, plan FillPlan, items []Item, approval bool, warning, detail string) (string, error) {
+func (u *HostUI) accountDialog(ctx context.Context, p Principal, c BrowserContext, plan FillPlan, items []Item, warning, detail string) (string, error) {
 	if !u.mu.TryLock() {
 		return "", errors.New("host-dialog-active")
 	}
@@ -174,10 +199,7 @@ func (u *HostUI) accountDialog(ctx context.Context, p Principal, c BrowserContex
 	if len(items) == 0 || len(items) > 64 {
 		return "", errInvalid
 	}
-	text := approvalText(p, c, plan) + detail
-	if approval {
-		text = warning + text
-	}
+	text := warning + approvalText(p, c, plan) + detail
 	var rows strings.Builder
 	for _, item := range items {
 		if !validText(item.ID, 512) || !validText(item.Label, 512) || strings.ContainsAny(item.ID+item.Label, "\t") {
@@ -186,9 +208,6 @@ func (u *HostUI) accountDialog(ctx context.Context, p Principal, c BrowserContex
 		rows.WriteString(item.ID + "\n" + item.Label + "\n")
 	}
 	args := []string{"--list", "--title=⚠ DANGER — PASSWORD VAULT APPROVAL", "--text=" + html.EscapeString(text), "--column=ID", "--column=Account", "--hide-column=1", "--print-column=1", "--ok-label=_ALLOW ONCE", "--cancel-label=_DENY", "--width=640", "--height=360"}
-	if !approval {
-		args = []string{"--list", "--title=Choose password vault account", "--text=" + html.EscapeString("Request approved. Choose the account for "+c.FrameOrigin), "--column=ID", "--column=Account", "--hide-column=1", "--print-column=1", "--ok-label=SELECT ACCOUNT", "--cancel-label=CANCEL", "--width=640", "--height=360"}
-	}
 	data, err := u.runDialog(ctx, args, []byte(rows.String()), 1024)
 	if err != nil {
 		if cancelledDialog(err) {

@@ -88,7 +88,7 @@ func TestSocketBrokerRetainsPINAcrossConnectionsAndRevokesOnDesktopLock(t *testi
 		for time.Now().Before(deadline) {
 			c := target()
 			p := loginPlan(fmt.Sprintf("socket-login-%d", sequence))
-			out := send(broker.Request{Type: "native-approve", Context: &c, Plan: &p})
+			out := send(broker.Request{Type: "native-approve", Context: &c, Plan: &p, ItemID: "fixture-account"})
 			if out.Type == "native-approved" {
 				return out, p
 			}

@@ -30,8 +30,10 @@ type PINVerifier interface {
 	Verify(context.Context, []byte) (bool, error)
 }
 type FirstRequestUI interface {
-	ApproveUnlock(context.Context, Principal, BrowserContext, FillPlan, string, string) (Approval, []byte, error)
-	SelectAccount(context.Context, Principal, BrowserContext, FillPlan, []Item) (string, error)
+	// The Item is the account the user chose in the browser. Its Label is empty
+	// while the vault is still locked, because names are unreadable until the
+	// PIN is accepted. Flow requests pass a zero Item.
+	ApproveUnlock(context.Context, Principal, BrowserContext, FillPlan, string, string, Item) (Approval, []byte, error)
 }
 type Approval struct {
 	ItemID         string
@@ -39,7 +41,7 @@ type Approval struct {
 	AllowEmbedding bool
 }
 type Approver interface {
-	Approve(context.Context, Principal, BrowserContext, FillPlan, []Item) (Approval, error)
+	Approve(context.Context, Principal, BrowserContext, FillPlan, Item) (Approval, error)
 }
 
 // Principal is supplied by authenticated host transport, never request JSON.
@@ -202,8 +204,15 @@ func (s *Session) Handle(ctx context.Context, r Request) Response {
 		}
 		result.Type = "native-status"
 		result.Lock = b.state()
+	case "native-match":
+		items, code := s.match(ctx, *r.Context)
+		if code != "" {
+			return reject(code)
+		}
+		result.Type = "native-matches"
+		result.Items = items
 	case "native-approve":
-		grantID, grant, code := s.approve(ctx, *r.Context, *r.Plan)
+		grantID, grant, code := s.approve(ctx, *r.Context, *r.Plan, r.ItemID)
 		if code != "" {
 			return reject(code)
 		}
@@ -411,7 +420,38 @@ func (b *Broker) unlockWith(ctx context.Context, verify func() (bool, error)) st
 	return ""
 }
 
-func (s *Session) approve(ctx context.Context, c BrowserContext, p FillPlan) (string, *FillGrant, string) {
+// match lists the item names for the recipient frame origin. It needs no PIN and
+// no Dux, and it never reads usernames, passwords or revisions into the reply.
+func (s *Session) match(ctx context.Context, c BrowserContext) ([]MatchItem, string) {
+	b := s.broker
+	b.mu.Lock()
+	desktopLocked := b.desktopLocked
+	b.mu.Unlock()
+	if desktopLocked || !b.backend.Ready(ctx) {
+		return nil, "vault-locked"
+	}
+	items, err := b.backend.Matches(ctx, c.FrameOrigin)
+	if err != nil {
+		// Matches fails with this error when the guarded rbw session is locked.
+		if !b.backend.Ready(ctx) {
+			return nil, "vault-locked"
+		}
+		return nil, "unavailable"
+	}
+	out := make([]MatchItem, 0, len(items))
+	for _, item := range items {
+		if item.Origin != c.FrameOrigin || !validText(item.ID, 512) || !validText(item.Label, 512) {
+			continue
+		}
+		out = append(out, MatchItem{ID: item.ID, Name: item.Label})
+	}
+	if len(out) > MaxMatchItems {
+		return nil, "unavailable"
+	}
+	return out, ""
+}
+
+func (s *Session) approve(ctx context.Context, c BrowserContext, p FillPlan, itemID string) (string, *FillGrant, string) {
 	b := s.broker
 	b.refresh(ctx)
 	// Generated values require the encrypted pending-generation adapter from .6.
@@ -453,11 +493,15 @@ func (s *Session) approve(ctx context.Context, c BrowserContext, p FillPlan) (st
 		b.mu.Unlock()
 		return "", nil, code
 	}
-	approval, allowed, code := b.approveRequest(callCtx, s.principal, c, p, "", "fill", func(ctx context.Context, items []Item) (Approval, error) {
-		return b.approver.Approve(ctx, s.principal, c, p, items)
+	approval, allowed, code := b.approveRequest(callCtx, s.principal, c, p, "", "fill", itemID, func(ctx context.Context, items []Item) (Approval, error) {
+		// With a selected item, approveRequest passes exactly that one item.
+		return b.approver.Approve(ctx, s.principal, c, p, items[0])
 	})
 	if code != "" {
 		return fail(code)
+	}
+	if approval.ItemID != itemID {
+		return fail("denied")
 	}
 	if !approval.AllowOnce || (c.FrameOrigin != c.TopOrigin && !approval.AllowEmbedding) {
 		return fail("denied")

@@ -77,7 +77,7 @@ func TestInteractiveHostNeverUsesAutomaticAllowFlags(t *testing.T) {
 	}
 	c := target()
 	p := loginPlan("failed-dialog")
-	if out := send(broker.Request{Type: "native-approve", Context: &c, Plan: &p}); out.Type == "native-approved" || out.GrantID != "" || len(out.Values) != 0 {
+	if out := send(broker.Request{Type: "native-approve", Context: &c, Plan: &p, ItemID: "fixture-account"}); out.Type == "native-approved" || out.GrantID != "" || len(out.Values) != 0 {
 		t.Fatal("dialog failure released an approval or values")
 	}
 	if out := send(broker.Request{Type: "native-status"}); out.Type != "native-status" || !out.Lock.Locked {
