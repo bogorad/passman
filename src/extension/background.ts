@@ -1,9 +1,9 @@
 import { ChromeFrameRegistry, sameContext } from '../chrome/index.js';
-import { parseBrowserContext, type BrowserContext, type FillGrant, type FillOutcome, type FillPlan } from '../contracts/index.js';
-import { MappingRepository, parseRuleDefinition } from '../rules/index.js';
+import { parseBrowserContext, parseFieldObservation, type BrowserContext, type FillGrant, type FillOutcome, type FillPlan } from '../contracts/index.js';
+import { ManualSelectionSession, MappingRepository, parseRuleDefinition } from '../rules/index.js';
 import { NativeClient, token } from './native.js';
 import {
-  EXTENSION_VERSION, UNAVAILABLE, parseContentActivate, parseContentMatches, parseOutcome, parsePopupActivate, parsePopupMatches, planReply, record, text,
+  EXTENSION_VERSION, UNAVAILABLE, assertFillable, assertListed, parseContentActivate, parseContentMatches, parseOutcome, parseManualConfirm, parseManualPreview, parsePopupActivate, parsePopupMatches, planReply, record, text,
   type FrameSummary, type GroupSummary, type MatchesReply, type PopupSnapshot, type Status,
 } from './protocol.js';
 
@@ -13,6 +13,8 @@ let statusRequest: Promise<Status> | null = null;
 const contexts = new Map<string, BrowserContext>();
 interface ActiveOperation { context: BrowserContext; operationId: string; grantId: string | null; approved: boolean; flowPlan?: FillPlan }
 const active = new Map<string, ActiveOperation>();
+const manual = new ManualSelectionSession();
+const selections = new Map<string, BrowserContext>();
 const key = (context: BrowserContext): string => `${context.tabId}:${context.frameId}`;
 const mappingStorage = chrome.extension.inIncognitoContext ? chrome.storage.session : chrome.storage.local;
 const mappings = new MappingRepository({
@@ -23,6 +25,7 @@ const mappings = new MappingRepository({
 const native = new NativeClient(() => {
   associated = false; status = UNAVAILABLE;
   active.clear();
+  manual.clear(); selections.clear();
   void broadcastStatus();
 });
 const registry = new ChromeFrameRegistry(chrome, (context, reason) => {
@@ -30,6 +33,7 @@ const registry = new ChromeFrameRegistry(chrome, (context, reason) => {
   const operation = active.get(key(context));
   if (operation?.grantId) void cancelOperation(operation);
   active.delete(key(context));
+  for (const [id, selected] of selections) if (sameContext(context, selected)) { manual.cancel(id); selections.delete(id); }
   void send(context, { type: 'invalidate', reason }).catch(() => {});
 });
 // All event listeners register during worker initialization.
@@ -139,9 +143,9 @@ async function matches(context: BrowserContext): Promise<MatchesReply> {
 }
 /** Fill once for the item the user picked. The item must be in a fresh host
  * list for this exact context. The page never chooses the item or the context. */
-async function activate(context: BrowserContext, groupHandle: string, itemId: string): Promise<FillOutcome> {
+async function activate(context: BrowserContext, groupHandle: string, itemId: string, manualPlan?: FillPlan): Promise<FillOutcome> {
   if (active.has(key(context))) return { status: 'abstained', reason: 'operation-in-progress' };
-  const operation: ActiveOperation = { context, operationId: token(), grantId: null, approved: false };
+  const operation: ActiveOperation = { context, operationId: manualPlan?.operationId ?? token(), grantId: null, approved: false };
   active.set(key(context), operation);
   const fresh = (): void => {
     if (active.get(key(context)) !== operation || !registry.matches(context)) throw new Error('stale-document');
@@ -151,14 +155,13 @@ async function activate(context: BrowserContext, groupHandle: string, itemId: st
     if (!state.available) throw new Error('native-unavailable');
     fresh();
     const listed = await matches(context);
-    if ('code' in listed) throw new Error(listed.code);
-    if (!listed.items.some((item) => item.id === itemId)) throw new Error('item-not-found');
+    assertListed(listed, itemId);
     fresh();
-    const selected = planReply(await send(context, { type: 'plan', groupHandle, operationId: operation.operationId }));
-    let plan = selected.plan;
+    const selected = manualPlan ? null : planReply(await send(context, { type: 'plan', groupHandle, operationId: operation.operationId }));
+    let plan = manualPlan ?? selected!.plan;
     if (plan.operationId !== operation.operationId || plan.groupHandle !== groupHandle || !sameContext(context, { ...plan.document, tabId: context.tabId, frameId: context.frameId })) throw new Error('stale-document');
-    // Version 1 fills saved logins only. Password creation and change are not offered.
-    if (plan.operation === 'generate-new-password' || plan.operation === 'change-password' || plan.operation === 'manual-single-field') throw new Error('unsupported-operation');
+    // Version 1 fills saved logins and manual single fields. Password creation and change are not offered.
+    assertFillable(plan.operation);
     plan = { ...plan, planDigest: await digest(plan) };
     fresh();
     const prepared = record(await send(context, { type: 'prepare', plan }), ['status', 'reason']);
@@ -224,7 +227,7 @@ async function snapshot(): Promise<PopupSnapshot> {
 chrome.runtime.onMessage.addListener((raw: unknown, sender, respond) => {
   if (sender.id !== chrome.runtime.id) return false;
   void (async () => {
-    const v = record(raw, ['version', 'type', 'nonce', 'groupHandle', 'context', 'definition', 'id', 'itemId']);
+    const v = record(raw, ['version', 'type', 'nonce', 'groupHandle', 'context', 'definition', 'id', 'itemId', 'role', 'selectionId', 'overwrite']);
     if (v.version !== EXTENSION_VERSION) throw new Error('invalid-version');
     if (isPopup(sender)) {
       if (v.type === 'snapshot') return snapshot();
@@ -232,6 +235,28 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, respond) => {
       if (v.type === 'activate') {
         const picked = parsePopupActivate(raw);
         return activate(await selectedContext(picked.context), picked.groupHandle, picked.itemId);
+      }
+      if (v.type === 'manual-preview') {
+        const request = parseManualPreview(raw);
+        const context = await selectedContext(request.context);
+        const data = record(await send(context, { type: 'manual-field' }), ['field']);
+        const field = parseFieldObservation(data.field);
+        const { tabId: _tab, frameId: _frame, ...document } = context;
+        const preview = manual.prepare({ document, field, role: request.role, source: request.source, overwrite: request.overwrite, now: Date.now() });
+        selections.set(preview.selectionId, context);
+        return preview;
+      }
+      if (v.type === 'manual-confirm') {
+        // The item ID is required. Parse it before the selection is used up.
+        const confirm = parseManualConfirm(raw);
+        const context = selections.get(confirm.selectionId);
+        selections.delete(confirm.selectionId);
+        if (!context) throw new Error('selection-unavailable');
+        await selectedContext(context);
+        const data = record(await send(context, { type: 'manual-field' }), ['field']);
+        const { tabId: _tab, frameId: _frame, ...document } = context;
+        const plan = manual.confirm(confirm.selectionId, { document, field: parseFieldObservation(data.field), now: Date.now() }, { operationId: token(), planDigest: 'pending' });
+        return activate(context, plan.groupHandle, confirm.itemId, plan);
       }
       if (v.type === 'mappings-inspect') return { mappings: await mappings.inspect((await currentTab()).incognito) };
       if (v.type === 'mapping-save') {

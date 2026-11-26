@@ -1,10 +1,8 @@
 import { DocumentLifecycle, newDocumentNonce, sameContext, chromeShadowRoot } from '../chrome/index.js';
 import { collectDocument, assignFields, selectGroup } from '../detector/index.js';
 import { createFiller, type PreparedFill } from '../fill/index.js';
-import { SelectedFlow } from '../flows/index.js';
-import { createDOMCapturePort } from '../flows/dom.js';
 import { parseBrowserContext, parseFillGrant, parseFillPlan, type BrowserContext, type FillGrant, type FillOperation, type GroupAssessment } from '../contracts/index.js';
-import { EXTENSION_VERSION, UNAVAILABLE, accountFlow, parseContextResponse, parseMatchesReply, parseStatus, record, text, type Status } from './protocol.js';
+import { EXTENSION_VERSION, UNAVAILABLE, parseContextResponse, parseMatchesReply, parseStatus, record, text, type Status } from './protocol.js';
 import { InlineControl } from './inline.js';
 import { ManualSelectionSession, parseRuleDefinition, applyRuleToAssessment, resolveRule, type RuleDefinition } from '../rules/index.js';
 
@@ -16,7 +14,6 @@ let stopped = false;
 let reconnecting: Promise<void> | null = null;
 let bridge: chrome.runtime.Port | null = null;
 const prepared = new Map<string, PreparedFill>();
-const captures = new Map<string, SelectedFlow>();
 const nonce = newDocumentNonce();
 let rules: readonly RuleDefinition[] = [];
 const manual = new ManualSelectionSession();
@@ -93,8 +90,6 @@ function cancel(): void {
   activeGrant = null;
   for (const pending of prepared.values()) filler.cancel(pending);
   prepared.clear();
-  for (const capture of captures.values()) capture.cancel();
-  captures.clear();
   manual.clear(); manualPlan = null;
   control.closeList();
 }
@@ -169,7 +164,7 @@ function operationFor(group: GroupAssessment): FillOperation | null {
 chrome.runtime.onMessage.addListener((raw: unknown, sender, respond) => {
   if (sender.id !== chrome.runtime.id || sender.tab) return false;
   void (async () => {
-    const v = record(raw, ['version', 'type', 'context', 'groupHandle', 'operationId', 'plan', 'grant', 'values', 'status', 'reason', 'rules', 'handle', 'definition', 'authFlow', 'expiresAt']);
+    const v = record(raw, ['version', 'type', 'context', 'groupHandle', 'operationId', 'plan', 'grant', 'values', 'status', 'reason', 'rules', 'handle', 'definition']);
     if (v.version !== EXTENSION_VERSION) throw new Error('invalid-version');
     if (v.type === 'status') {
       updateStatus(parseStatus(v.status));
@@ -221,39 +216,6 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, respond) => {
         operation, assignments: assigned.assignments, overwrite: 'empty-only', submit: false });
       return { plan, authFlow: selected.group.selectedFlow };
     }
-    if (v.type === 'capture') {
-      if (status.locked || !status.available) throw new Error('vault-locked');
-      const plan = parseFillPlan(v.plan);
-      const grant = parseFillGrant(v.grant);
-      const authFlow = accountFlow(v.authFlow);
-      const expiresAt = v.expiresAt;
-      if (!Number.isSafeInteger(expiresAt) || (expiresAt as number) <= Date.now() || !sameContext(context, grant.binding) ||
-          plan.operationId !== grant.operationId || plan.planDigest !== grant.planDigest || plan.groupHandle !== grant.binding.groupHandle ||
-          plan.revision !== grant.binding.revision || captures.has(plan.operationId)) throw new Error('stale-document');
-      const selectedContext = context;
-      const flow = new SelectedFlow();
-      flow.select({ context, plan, flow: authFlow, itemId: grant.itemId, expiresAt: expiresAt as number });
-      captures.set(plan.operationId, flow);
-      try {
-        return await flow.capture(createDOMCapturePort({
-          currentContext: () => context,
-          resolve,
-          isOwnedUI: (element) => element === control.host,
-          isCaptureAuthorized: (request, itemId) => captures.get(plan.operationId) === flow && status.available && !status.locked &&
-            context !== null && sameContext(context, selectedContext) && itemId === grant.itemId &&
-            request.operation.operationId === plan.operationId && request.operation.planDigest === plan.planDigest && (expiresAt as number) > Date.now(),
-          submitCapture: async (capture, result, itemId) => {
-            const values: Record<string, string> = Object.create(null) as Record<string, string>;
-            try {
-              for (const assignment of plan.assignments) values[assignment.handle] = text(result.captured?.[assignment.role], 4096);
-              const receipt = record(await request({ type: 'capture-transfer', operationId: plan.operationId, values }), ['operationId', 'planDigest', 'pendingId']);
-              if (receipt.operationId !== capture.operation.operationId || receipt.planDigest !== capture.operation.planDigest) throw new Error('capture-receipt-mismatch');
-              return { operation: capture.operation, itemId, pendingId: text(receipt.pendingId) };
-            } finally { for (const handle of Object.keys(values)) delete values[handle]; }
-          },
-        }, plan));
-      } finally { captures.delete(plan.operationId); flow.cancel(); }
-    }
     if (v.type === 'prepare') {
       if (!status.available) throw new Error('native-unavailable');
       const plan = parseFillPlan(v.plan);
@@ -296,7 +258,6 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, respond) => {
       }
     }
     if (v.type === 'cancel') {
-      captures.get(text(v.operationId))?.cancel(); captures.delete(text(v.operationId));
       const pending = prepared.get(text(v.operationId));
       if (pending) { filler.cancel(pending); prepared.delete(pending.plan.operationId); }
       manual.retire(text(v.operationId)); manualPlan = null;
