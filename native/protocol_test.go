@@ -158,25 +158,6 @@ func TestMalformedFrameStopsBeforePINAndBackend(t *testing.T) {
 		t.Fatal("malformed request caused sensitive operation")
 	}
 }
-func TestPeerRoomBoundary(t *testing.T) {
-	rules := []PeerRule{{UID: 1100, Cgroup: "/machine.slice/internet", Executable: "/opt/immutable/passsman-bridge", Principal: Principal{Room: "internet", ExtensionOrigin: extension, Profile: "p"}}}
-	for _, cg := range []string{"/machine.slice/internet", "/machine.slice/internet/app.scope"} {
-		if _, err := matchPeer(1100, cg, rules[0].Executable, rules); err != nil {
-			t.Fatal("room rejected")
-		}
-	}
-	for _, cg := range []string{"/machine.slice/internet-evil", "/machine.slice/corporate", "/", ""} {
-		if _, err := matchPeer(1100, cg, rules[0].Executable, rules); err == nil {
-			t.Fatal("room boundary bypass")
-		}
-	}
-	if _, err := matchPeer(1101, rules[0].Cgroup, rules[0].Executable, rules); err == nil {
-		t.Fatal("UID ignored")
-	}
-	if _, err := matchPeer(1100, rules[0].Cgroup, "/tmp/forged", rules); err == nil {
-		t.Fatal("executable ignored")
-	}
-}
 func TestSegmentedOTPIsExactAndPreservesZero(t *testing.T) {
 	for _, count := range []int{4, 6, 8} {
 		t.Run(fmt.Sprint(count), func(t *testing.T) {

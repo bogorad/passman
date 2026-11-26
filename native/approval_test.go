@@ -174,7 +174,7 @@ func TestWrongPINThrottleIsSharedAcrossSessions(t *testing.T) {
 	if out := r.fill("one"); out.Code != "denied" {
 		t.Fatal("wrong PIN accepted")
 	}
-	s, err := r.b.NewSession(Principal{Room: "developer", ExtensionOrigin: extension, Profile: "profile-b"})
+	s, err := r.b.NewSession(Principal{ExtensionOrigin: extension})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -360,7 +360,8 @@ func TestRunSleepWatchExpiresOnSleepAndRefusesGreenWhileDown(t *testing.T) {
 	stop := make(chan struct{})
 	var mu sync.Mutex
 	calls := 0
-	watch := func(ctx context.Context, sleep, _ func()) error {
+	watch := func(ctx context.Context, sleep, _, ready func()) error {
+		ready()
 		mu.Lock()
 		calls++
 		n := calls
@@ -407,7 +408,8 @@ func TestRunSleepWatchExpiresOnSleepAndRefusesGreenWhileDown(t *testing.T) {
 func TestRunSleepWatchRetriesWithBackoffAndRecovers(t *testing.T) {
 	r := setup(t)
 	attempts := make(chan struct{}, 4)
-	watch := func(ctx context.Context, _, _ func()) error {
+	watch := func(ctx context.Context, _, _, ready func()) error {
+		ready()
 		attempts <- struct{}{}
 		if len(attempts) < 2 {
 			return errors.New("no bus")

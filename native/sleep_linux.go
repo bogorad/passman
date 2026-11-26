@@ -31,16 +31,16 @@ func isLogindOwnerChange(s *dbus.Signal) bool {
 
 // WatchSleep blocks until ctx is done or the bus fails. It calls onSleep
 // synchronously on PrepareForSleep(true) while a logind delay lock is held,
-// then releases the lock. On resume it takes a new lock and calls onResume
+// then releases the lock. onReady (when not nil) runs once the first lock is held. On resume it takes a new lock and calls onResume
 // (when not nil). If the bus fails, it calls onSleep (fail closed) and
 // returns an error. It returns nil when ctx is done.
-func WatchSleep(ctx context.Context, onSleep func(), onResume func()) error {
+func WatchSleep(ctx context.Context, onSleep func(), onResume, onReady func()) error {
 	bus, err := dialLogind()
 	if err != nil {
 		onSleep()
 		return fmt.Errorf("sleep watcher: %w", err)
 	}
-	return runSleepWatcher(ctx, bus, onSleep, onResume)
+	return runSleepWatcher(ctx, bus, onSleep, onResume, onReady)
 }
 
 // sleepBus is the small D-Bus surface used by the state machine.
@@ -53,7 +53,7 @@ type sleepBus interface {
 	close()
 }
 
-func runSleepWatcher(ctx context.Context, bus sleepBus, onSleep func(), onResume func()) error {
+func runSleepWatcher(ctx context.Context, bus sleepBus, onSleep, onResume, onReady func()) error {
 	defer bus.close()
 	sigs := bus.signals()
 	lock, err := bus.inhibit()
@@ -68,6 +68,9 @@ func runSleepWatcher(ctx context.Context, bus sleepBus, onSleep func(), onResume
 		}
 	}
 	defer release()
+	if onReady != nil {
+		onReady()
+	}
 	for {
 		select {
 		case <-ctx.Done():

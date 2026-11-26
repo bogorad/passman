@@ -138,7 +138,7 @@ func rbwBroker(t *testing.T, d *fakeDux) (*Broker, *Session, Command) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := b.NewSession(Principal{Room: "internet", ExtensionOrigin: extension, Profile: "p"})
+	s, err := b.NewSession(Principal{ExtensionOrigin: extension})
 	if err != nil {
 		t.Fatal(err)
 	}

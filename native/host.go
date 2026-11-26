@@ -4,23 +4,26 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"regexp"
+	"sync"
 	"syscall"
 )
 
 type HostConfig struct {
-	ExtensionOrigin string     `json:"extensionOrigin"`
-	Account         string     `json:"account"`
-	VaultPINHelper  string     `json:"vaultPinHelper"`
-	VaultPINStore   string     `json:"vaultPinStore"`
-	RBW             string     `json:"rbw"`
-	RBWCache        string     `json:"rbwCache"`
-	AttemptsPath    string     `json:"attemptsPath"`
-	Peers           []PeerRule `json:"peers"`
+	ExtensionOrigin string `json:"extensionOrigin"`
+	Account         string `json:"account"`
+	VaultPINHelper  string `json:"vaultPinHelper"`
+	VaultPINStore   string `json:"vaultPinStore"`
+	RBW             string `json:"rbw"`
+	RBWCache        string `json:"rbwCache"`
+	AttemptsPath    string `json:"attemptsPath"`
+	RelayExecutable string `json:"relayExecutable"`
 }
 
 // LoadHostConfig reads only a root-owned, non-writable deployment configuration.
@@ -61,10 +64,10 @@ func LoadHostConfig(path string) (HostConfig, error) {
 	if d.Decode(&cfg) != nil || d.Decode(new(any)) != io.EOF {
 		return cfg, errInvalid
 	}
-	if !regexp.MustCompile(`^chrome-extension://[a-p]{32}/$`).MatchString(cfg.ExtensionOrigin) || !validText(cfg.Account, 128) || len(cfg.Peers) == 0 || len(cfg.Peers) > 8 {
+	if !regexp.MustCompile(`^chrome-extension://[a-p]{32}/$`).MatchString(cfg.ExtensionOrigin) || !validText(cfg.Account, 128) {
 		return cfg, errInvalid
 	}
-	for _, value := range []string{cfg.VaultPINHelper, cfg.VaultPINStore, cfg.RBW, cfg.RBWCache, cfg.AttemptsPath} {
+	for _, value := range []string{cfg.VaultPINHelper, cfg.VaultPINStore, cfg.RBW, cfg.RBWCache, cfg.AttemptsPath, cfg.RelayExecutable} {
 		if !filepath.IsAbs(value) || filepath.Clean(value) != value {
 			return cfg, errInvalid
 		}
@@ -72,18 +75,19 @@ func LoadHostConfig(path string) (HostConfig, error) {
 	if !(VaultPIN{Command: Command{Path: cfg.VaultPINHelper}, StorePath: cfg.VaultPINStore}).valid() {
 		return cfg, errInvalid
 	}
-	for _, peer := range cfg.Peers {
-		if peer.Principal.ExtensionOrigin != cfg.ExtensionOrigin || (peer.Principal.Room != "internet" && peer.Principal.Room != "developer") || !validText(peer.Principal.Profile, 512) {
-			return cfg, errInvalid
-		}
-	}
 	return cfg, nil
 }
 
 // RunHost is the concrete composition. It never selects a fixture backend.
 // rbw's separate agent must already have the provisioned account and host-only
 // pinentry provider configured; this process creates or changes neither.
-func RunHost(ctx context.Context, cfg HostConfig, listener *net.UnixListener, environment []string) error {
+// relay carries Chrome relay connections; duxListener carries the Dux socket.
+// Any goroutine that ends with an error stops the others, and RunHost returns
+// that error so the service manager restarts the service.
+func RunHost(ctx context.Context, cfg HostConfig, relay, duxListener *net.UnixListener, environment []string) error {
+	if relay == nil || duxListener == nil {
+		return errors.New("missing listener")
+	}
 	attempts := FileAttempts{Path: cfg.AttemptsPath}
 	if err := attempts.parent(); err != nil {
 		return err
@@ -101,15 +105,39 @@ func RunHost(ctx context.Context, cfg HostConfig, listener *net.UnixListener, en
 	env := NonSecretEnvironment(environment)
 	backend := &RBWBackend{Command: Command{Path: cfg.RBW, Environment: env}, CachePath: cfg.RBWCache}
 	pin := VaultPIN{Command: Command{Path: cfg.VaultPINHelper, Environment: env}, Account: cfg.Account, StorePath: cfg.VaultPINStore}
-	// TODO(W2b): serve Dux socket and relay listener
 	dux := NewDuxServer()
-	b, err := New(Config{AllowedExtensions: map[string]bool{cfg.ExtensionOrigin: true}, Attempts: attempts}, backend, pin, dux)
+	b, err := New(Config{AllowedExtensions: map[string]bool{cfg.ExtensionOrigin: true}, Attempts: attempts, RequireSleepWatch: true}, backend, pin, dux)
 	if err != nil {
 		return err
 	}
+	// WIRE: b.AttachExplorer(dux)
 	runCtx, cancel := context.WithCancel(ctx)
-	done := make(chan struct{})
-	go func() { defer close(done); b.RunExpiry(runCtx) }()
-	defer func() { cancel(); <-done }()
-	return b.ServeUnix(runCtx, listener, cfg.Peers)
+	defer cancel()
+	var wg sync.WaitGroup
+	errs := make(chan error, 4)
+	run := func(name string, f func() error) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			err := f()
+			if err == nil && runCtx.Err() == nil {
+				err = errors.New("stopped")
+			}
+			if err != nil && !(errors.Is(err, context.Canceled) && runCtx.Err() != nil) {
+				errs <- fmt.Errorf("%s: %w", name, err)
+			}
+			cancel()
+		}()
+	}
+	run("dux", func() error { return dux.Serve(runCtx, duxListener) })
+	run("relay", func() error { return b.ServeUnix(runCtx, relay, cfg.RelayExecutable, cfg.ExtensionOrigin) })
+	run("expiry", func() error { b.RunExpiry(runCtx); return nil })
+	run("sleep-watch", func() error { b.RunSleepWatch(runCtx, WatchSleep); return nil })
+	wg.Wait()
+	select {
+	case err := <-errs:
+		return err
+	default:
+		return ctx.Err()
+	}
 }

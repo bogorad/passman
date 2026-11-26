@@ -98,7 +98,7 @@ func setup(t *testing.T) *rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := b.NewSession(Principal{Room: "internet", ExtensionOrigin: extension, Profile: "profile-a"})
+	s, err := b.NewSession(Principal{ExtensionOrigin: extension})
 	if err != nil {
 		t.Fatal(err)
 	}

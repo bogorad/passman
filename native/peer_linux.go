@@ -6,38 +6,28 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"strings"
 	"syscall"
 )
 
-// PeerRule is trusted deployment configuration. Cgroup is the host-observed
-// cgroup-v2 room boundary, not a user-supplied role. Executable is the exact
-// immutable native bridge binary. Profiles have separate configured endpoints.
-type PeerRule struct {
-	UID        uint32    `json:"uid"`
-	Cgroup     string    `json:"cgroup"`
-	Executable string    `json:"executable"`
-	Principal  Principal `json:"principal"`
-}
-
-func matchPeer(uid uint32, cgroup, executable string, rules []PeerRule) (Principal, error) {
-	for _, rule := range rules {
-		if !filepath.IsAbs(rule.Cgroup) || rule.Cgroup == "/" || filepath.Clean(rule.Cgroup) != rule.Cgroup || !filepath.IsAbs(rule.Executable) {
-			continue
-		}
-		if uid == rule.UID && executable == rule.Executable && (cgroup == rule.Cgroup || strings.HasPrefix(cgroup, rule.Cgroup+"/")) {
-			return rule.Principal, nil
-		}
+// matchRelayPeer accepts a peer only when it runs as the broker's own user and
+// its executable is exactly the configured relay binary.
+func matchRelayPeer(uid, ownUID uint32, executable, relayExecutable string) error {
+	if !filepath.IsAbs(relayExecutable) || filepath.Clean(relayExecutable) != relayExecutable {
+		return fmt.Errorf("unauthorized-peer")
 	}
-	return Principal{}, fmt.Errorf("unauthorized-peer")
+	if uid != ownUID || executable != relayExecutable {
+		return fmt.Errorf("unauthorized-peer")
+	}
+	return nil
 }
 
-// AuthenticatePeer uses kernel socket credentials, then reads only process
-// identity metadata. It does not inspect process command lines or environment.
-func AuthenticatePeer(conn *net.UnixConn, rules []PeerRule) (Principal, error) {
+// AuthenticatePeer uses kernel socket credentials, then reads only the peer's
+// executable link. It does not inspect command lines or environment. The
+// extension origin is never taken from the peer.
+func AuthenticatePeer(conn *net.UnixConn, relayExecutable string) error {
 	raw, err := conn.SyscallConn()
 	if err != nil {
-		return Principal{}, err
+		return err
 	}
 	var cred *syscall.Ucred
 	var sockErr error
@@ -45,44 +35,26 @@ func AuthenticatePeer(conn *net.UnixConn, rules []PeerRule) (Principal, error) {
 		cred, sockErr = syscall.GetsockoptUcred(int(fd), syscall.SOL_SOCKET, syscall.SO_PEERCRED)
 	})
 	if err != nil {
-		return Principal{}, err
+		return err
 	}
 	if sockErr != nil {
-		return Principal{}, sockErr
+		return sockErr
 	}
 	if cred == nil || cred.Pid <= 0 {
-		return Principal{}, errInvalid
+		return errInvalid
 	}
-	prefix := fmt.Sprintf("/proc/%d", cred.Pid)
-	executable, err := os.Readlink(prefix + "/exe")
+	executable, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", cred.Pid))
 	if err != nil {
-		return Principal{}, err
+		return err
 	}
-	data, err := os.ReadFile(prefix + "/cgroup")
-	if err != nil {
-		return Principal{}, err
-	}
-	if len(data) > 4096 {
-		return Principal{}, errInvalid
-	}
-	var cgroup string
-	for _, line := range strings.Split(string(data), "\n") {
-		if strings.HasPrefix(line, "0::") {
-			if cgroup != "" {
-				return Principal{}, errInvalid
-			}
-			cgroup = strings.TrimPrefix(line, "0::")
-		}
-	}
-	if cgroup == "" {
-		return Principal{}, errInvalid
-	}
-	return matchPeer(cred.Uid, cgroup, executable, rules)
+	return matchRelayPeer(cred.Uid, uint32(os.Geteuid()), executable, relayExecutable)
 }
 
-// ServeUnix accepts a listener created by the host's protected socket unit.
-// This library does not create broad filesystem permissions or install a unit.
-func (b *Broker) ServeUnix(ctx context.Context, listener *net.UnixListener, rules []PeerRule) error {
+// ServeUnix accepts relay connections on a listener created by the user
+// service's socket unit. A peer must have the broker's UID and run the
+// configured relay executable. Every accepted session gets the configured
+// extension origin as its principal.
+func (b *Broker) ServeUnix(ctx context.Context, listener *net.UnixListener, relayExecutable, extensionOrigin string) error {
 	stop := make(chan struct{})
 	defer close(stop)
 	go func() {
@@ -100,12 +72,11 @@ func (b *Broker) ServeUnix(ctx context.Context, listener *net.UnixListener, rule
 			}
 			return err
 		}
-		principal, err := AuthenticatePeer(conn, rules)
-		if err != nil {
+		if AuthenticatePeer(conn, relayExecutable) != nil {
 			_ = conn.Close()
 			continue
 		}
-		s, err := b.NewSession(principal)
+		s, err := b.NewSession(Principal{ExtensionOrigin: extensionOrigin})
 		if err != nil {
 			_ = conn.Close()
 			continue

@@ -243,7 +243,6 @@ func validatePending(record PendingRecord) error {
 	if len(record.ID) != 64 || !validText(b.ItemID, 512) || !validText(b.ItemRevision, 512) ||
 		!validText(b.Operation.OperationID, 512) || !validText(b.Operation.PlanDigest, 128) ||
 		!validDocument(b.Context.DocumentIdentity) || b.Context.TabID < 0 || b.Context.FrameID < 0 ||
-		(b.Principal.Room != "internet" && b.Principal.Room != "developer") || !validText(b.Principal.Profile, 512) ||
 		!validText(b.Principal.ExtensionOrigin, 512) || record.CreatedAt < 0 || record.ExpiresAt <= record.CreatedAt {
 		return ErrPendingUnavailable
 	}

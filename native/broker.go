@@ -46,13 +46,10 @@ type Approval struct {
 	AllowEmbedding bool
 }
 
-// Principal is supplied by authenticated host transport, never request JSON.
-// Peer authentication must establish the room, installation and profile before
-// NewSession. The extension must independently establish browser sender context.
+// Principal is supplied by authenticated host configuration, never request JSON.
+// The extension must independently establish browser sender context.
 type Principal struct {
-	Room            string `json:"room"`
 	ExtensionOrigin string `json:"extensionOrigin"`
-	Profile         string `json:"profile"`
 }
 type Config struct {
 	AllowedExtensions map[string]bool
@@ -61,6 +58,9 @@ type Config struct {
 	Attempts          AttemptStore
 	// FixtureItemIDs accepts the synthetic fixture item IDs. Fixture hosts only.
 	FixtureItemIDs bool
+	// RequireSleepWatch makes PIN authorization refuse until RunSleepWatch
+	// reports a running sleep watcher. Real hosts set it.
+	RequireSleepWatch bool
 	// Nil disables generation/capture/save wire operations. A configured flow
 	// service requires protected storage and explicit host approval adapters.
 	Flows *FlowConfig
@@ -81,6 +81,8 @@ type Broker struct {
 	failures    int
 	nextAttempt time.Time
 	sessions    map[*Session]bool
+	// notifyMu orders PIN-state notifications to Dux.
+	notifyMu sync.Mutex
 }
 type Session struct {
 	broker     *Broker
@@ -125,10 +127,10 @@ func New(config Config, backend Backend, pin PINAuthority, dux DuxUI) (*Broker, 
 	if err != nil {
 		return nil, err
 	}
-	return &Broker{config: config, backend: backend, pin: verifier, dux: dux, sessions: map[*Session]bool{}, failures: attempts.Failures, nextAttempt: time.UnixMilli(attempts.NextAttempt)}, nil
+	return &Broker{config: config, sleepDown: config.RequireSleepWatch, backend: backend, pin: verifier, dux: dux, sessions: map[*Session]bool{}, failures: attempts.Failures, nextAttempt: time.UnixMilli(attempts.NextAttempt)}, nil
 }
 func (b *Broker) NewSession(p Principal) (*Session, error) {
-	if (p.Room != "internet" && p.Room != "developer") || !b.config.AllowedExtensions[p.ExtensionOrigin] || !validText(p.Profile, 512) {
+	if !b.config.AllowedExtensions[p.ExtensionOrigin] {
 		return nil, errors.New("unauthorized-peer")
 	}
 	b.mu.Lock()
@@ -267,20 +269,34 @@ func (b *Broker) ExpirePIN() {
 	if r, ok := b.backend.(revoker); ok {
 		r.Revoke()
 	}
-	b.dux.SetPINState(false)
+	b.publishPINState()
+}
+
+// publishPINState sends the current PIN state to Dux. The notify mutex makes the
+// read and the send one step, so Dux never ends on a stale state.
+func (b *Broker) publishPINState() {
+	b.notifyMu.Lock()
+	defer b.notifyMu.Unlock()
+	b.mu.Lock()
+	given := b.pinAuthorized
+	b.mu.Unlock()
+	b.dux.SetPINState(given)
 }
 
 // RunSleepWatch runs watch (production passes WatchSleep) with ExpirePIN as the
-// sleep handler. While the watcher is not running, PIN authorization is refused.
+// sleep handler. PIN authorization is refused until the watcher calls onReady
+// (it holds its first inhibitor lock) and again after the watcher returns.
 // A failed watcher restarts with capped backoff (1s doubling to 60s).
-func (b *Broker) RunSleepWatch(ctx context.Context, watch func(ctx context.Context, onSleep, onResume func()) error) {
+func (b *Broker) RunSleepWatch(ctx context.Context, watch func(ctx context.Context, onSleep, onResume, onReady func()) error) {
 	delay := time.Second
-	for ctx.Err() == nil {
+	ready := func() {
 		b.mu.Lock()
 		b.sleepDown = false
 		b.mu.Unlock()
+	}
+	for ctx.Err() == nil {
 		started := time.Now()
-		_ = watch(ctx, b.ExpirePIN, nil)
+		_ = watch(ctx, b.ExpirePIN, nil, ready)
 		b.mu.Lock()
 		b.sleepDown = true
 		b.mu.Unlock()
@@ -333,7 +349,7 @@ func (b *Broker) refresh(ctx context.Context) {
 			if r, ok := b.backend.(revoker); ok {
 				r.Revoke()
 			}
-			b.dux.SetPINState(false)
+			b.publishPINState()
 		}
 	}
 }
@@ -447,7 +463,7 @@ func (b *Broker) duxPIN(ctx context.Context, prompt DuxPrompt, epoch uint64) str
 	b.failures = 0
 	b.nextAttempt = time.Time{}
 	b.mu.Unlock()
-	b.dux.SetPINState(true)
+	b.publishPINState()
 	return ""
 }
 

@@ -1,13 +1,25 @@
 [Unit]
-Description=Passsman host credential broker
-Requires=passsman-host.socket
-After=graphical-session.target
-PartOf=graphical-session.target
+Description=Passman broker (user service)
+Requires=passsman-native.socket passsman-dux.socket
+After=passsman-native.socket passsman-dux.socket
 
 [Service]
 Type=simple
-ExecStart=@HOST_BINARY@
+ExecStart=@BINDIR@/passsman-host
 UMask=0077
 Restart=on-failure
-RestartSec=2
+RestartSec=5
 TimeoutStopSec=40
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+# rbw and the PIN helper need the user's rbw state and the system bus (logind).
+# State paths are in /etc/passsman/host.json; extend ReadWritePaths to match.
+ReadWritePaths=-%S/passman -%h/.cache/rbw -%h/.local/share/rbw

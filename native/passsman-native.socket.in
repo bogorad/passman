@@ -1,0 +1,13 @@
+[Unit]
+Description=Passman relay socket (Chrome native host)
+
+[Socket]
+ListenStream=%t/passman/native.sock
+SocketMode=0600
+DirectoryMode=0700
+FileDescriptorName=native
+Service=passsman-host.service
+RemoveOnStop=true
+
+[Install]
+WantedBy=sockets.target

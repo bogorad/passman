@@ -18,7 +18,7 @@ const testOrigin = "http://127.0.0.1:4312"
 
 func environment(t *testing.T) map[string]string {
 	t.Helper()
-	return map[string]string{"PASSSMAN_FIXTURE_MODE": "synthetic-only", "PASSSMAN_FIXTURE_EXTENSION_ORIGIN": testExtension, "PASSSMAN_FIXTURE_ORIGIN": testOrigin, "PASSSMAN_FIXTURE_ROOM": "internet", "PASSSMAN_FIXTURE_TMPDIR": t.TempDir()}
+	return map[string]string{"PASSSMAN_FIXTURE_MODE": "synthetic-only", "PASSSMAN_FIXTURE_EXTENSION_ORIGIN": testExtension, "PASSSMAN_FIXTURE_ORIGIN": testOrigin, "PASSSMAN_FIXTURE_TMPDIR": t.TempDir()}
 }
 
 func framedHost(t *testing.T, mode Mode, env map[string]string) func(broker.Request) broker.Response {
@@ -204,9 +204,9 @@ func TestConfiguredFixtureKeepsDenyControls(t *testing.T) {
 	}
 }
 
-func TestShimRejectsWrongIdentityRoomOriginAndDelay(t *testing.T) {
+func TestShimRejectsWrongIdentityOriginAndDelay(t *testing.T) {
 	for _, tc := range []struct{ key, value string }{
-		{"PASSSMAN_FIXTURE_MODE", ""}, {"PASSSMAN_FIXTURE_EXTENSION_ORIGIN", "chrome-extension://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/"}, {"PASSSMAN_FIXTURE_ORIGIN", "https://example.test"}, {"PASSSMAN_FIXTURE_ORIGIN", testOrigin + "/login"}, {"PASSSMAN_FIXTURE_ROOM", "corporate"}, {"PASSSMAN_FIXTURE_ROOM", "research"}, {"PASSSMAN_FIXTURE_TMPDIR", ""}, {"PASSSMAN_E2E_CONFIRM_DELAY_MS", "-1"}, {"PASSSMAN_E2E_CONFIRM_DELAY_MS", "2001"}, {"PASSSMAN_E2E_CONFIRM_DELAY_MS", "not-a-number"},
+		{"PASSSMAN_FIXTURE_MODE", ""}, {"PASSSMAN_FIXTURE_EXTENSION_ORIGIN", "chrome-extension://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/"}, {"PASSSMAN_FIXTURE_ORIGIN", "https://example.test"}, {"PASSSMAN_FIXTURE_ORIGIN", testOrigin + "/login"}, {"PASSSMAN_FIXTURE_TMPDIR", ""}, {"PASSSMAN_E2E_CONFIRM_DELAY_MS", "-1"}, {"PASSSMAN_E2E_CONFIRM_DELAY_MS", "2001"}, {"PASSSMAN_E2E_CONFIRM_DELAY_MS", "not-a-number"},
 	} {
 		t.Run(tc.key+tc.value, func(t *testing.T) {
 			env := environment(t)

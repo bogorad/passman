@@ -222,10 +222,6 @@ func Run(mode Mode, args []string, getenv func(string) string, conn io.ReadWrite
 	if getenv("PASSSMAN_FIXTURE_MODE") != "synthetic-only" || len(args) != 2 || args[1] != ext || !regexp.MustCompile(`^chrome-extension://[a-p]{32}/$`).MatchString(ext) || err != nil || !broker.ValidOrigin(origin) || (u.Hostname() != "127.0.0.1" && u.Hostname() != "localhost" && u.Hostname() != "::1") {
 		return 2
 	}
-	room := getenv("PASSSMAN_FIXTURE_ROOM")
-	if room != "internet" && room != "developer" {
-		return 2
-	}
 	parent := getenv("PASSSMAN_FIXTURE_TMPDIR")
 	if mode == AlwaysYes && parent == "" {
 		return 2
@@ -276,7 +272,7 @@ func Run(mode Mode, args []string, getenv func(string) string, conn io.ReadWrite
 	if err != nil {
 		return 2
 	}
-	s, err := b.NewSession(broker.Principal{Room: room, ExtensionOrigin: ext, Profile: "disposable-fixture"})
+	s, err := b.NewSession(broker.Principal{ExtensionOrigin: ext})
 	if err != nil {
 		return 2
 	}

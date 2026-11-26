@@ -25,7 +25,7 @@ func TestAttemptStateSurvivesBrokerRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := b.NewSession(Principal{Room: "internet", ExtensionOrigin: extension, Profile: "replacement-process"})
+	s, err := b.NewSession(Principal{ExtensionOrigin: extension})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -172,7 +172,7 @@ func TestSaveBindsExactSelectedAccountAndRequiresHostConfirmation(t *testing.T) 
 	}
 	for _, mutate := range []func(*PendingBinding){
 		func(b *PendingBinding) { b.ItemID = "another-account" }, func(b *PendingBinding) { b.ItemRevision = "2" },
-		func(b *PendingBinding) { b.Context.FrameOrigin = "https://example.test:444" }, func(b *PendingBinding) { b.Principal.Profile = "another-profile" },
+		func(b *PendingBinding) { b.Context.FrameOrigin = "https://example.test:444" }, func(b *PendingBinding) { b.Principal.ExtensionOrigin = "chrome-extension://another-installation/" },
 		func(b *PendingBinding) { b.Context.PrivateContext = true }, func(b *PendingBinding) { b.Operation.OperationID = "other-operation" },
 	} {
 		other := binding

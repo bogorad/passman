@@ -239,7 +239,7 @@ func TestFlowWireGenerationReplayAndSessionIsolation(t *testing.T) {
 	if out := r.s.Handle(context.Background(), generate); out.Code != "replayed" || generator.calls != 1 {
 		t.Fatal("generation replay accepted")
 	}
-	other, err := r.b.NewSession(Principal{Room: "developer", ExtensionOrigin: extension, Profile: "other-profile"})
+	other, err := r.b.NewSession(Principal{ExtensionOrigin: extension})
 	if err != nil {
 		t.Fatal(err)
 	}

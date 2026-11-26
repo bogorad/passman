@@ -388,19 +388,16 @@ func TestRevocationDuringExtractionSuppressesResult(t *testing.T) {
 		t.Fatal("revocation leaked result")
 	}
 }
-func TestRoomExtensionAndConnectionIsolation(t *testing.T) {
+func TestExtensionAndConnectionIsolation(t *testing.T) {
 	r := setup(t)
-	for _, room := range []string{"corporate", "research", "host", ""} {
-		if _, err := r.b.NewSession(Principal{Room: room, ExtensionOrigin: extension, Profile: "p"}); err == nil {
-			t.Fatal("unauthorized room")
+	for _, origin := range []string{"", "chrome-extension://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/"} {
+		if _, err := r.b.NewSession(Principal{ExtensionOrigin: origin}); err == nil {
+			t.Fatal("unauthorized extension")
 		}
-	}
-	if _, err := r.b.NewSession(Principal{Room: "internet", ExtensionOrigin: "chrome-extension://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/", Profile: "p"}); err == nil {
-		t.Fatal("unauthorized extension")
 	}
 	r.green(t)
 	a := r.approve(t)
-	s, err := r.b.NewSession(Principal{Room: "developer", ExtensionOrigin: extension, Profile: "profile-b"})
+	s, err := r.b.NewSession(Principal{ExtensionOrigin: extension})
 	if err != nil {
 		t.Fatal(err)
 	}

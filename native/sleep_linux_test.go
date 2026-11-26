@@ -92,7 +92,7 @@ func drive(t *testing.T, bus *fakeSleepBus, onResume func(), body func(cancel co
 	defer cancel()
 	res := make(chan error, 1)
 	go func() {
-		res <- runSleepWatcher(ctx, bus, func() { bus.record("onSleep") }, onResume)
+		res <- runSleepWatcher(ctx, bus, func() { bus.record("onSleep") }, onResume, func() { bus.record("ready") })
 	}()
 	body(cancel)
 	select {
@@ -130,7 +130,7 @@ func TestSleepCallsOnSleepBeforeRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkEvents(t, bus, []string{"inhibit", "onSleep", "release", "inhibit", "release", "bus-close"})
+	checkEvents(t, bus, []string{"inhibit", "ready", "onSleep", "release", "inhibit", "release", "bus-close"})
 }
 
 func TestResumeReinhibitsThenCallsOnResume(t *testing.T) {
@@ -144,7 +144,7 @@ func TestResumeReinhibitsThenCallsOnResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkEvents(t, bus, []string{"inhibit", "onSleep", "release", "inhibit", "onResume", "onSleep", "release", "bus-close"})
+	checkEvents(t, bus, []string{"inhibit", "ready", "onSleep", "release", "inhibit", "onResume", "onSleep", "release", "bus-close"})
 }
 
 func TestInitialInhibitFailureExpiresAndErrors(t *testing.T) {
@@ -170,7 +170,7 @@ func TestResumeInhibitFailureExpiresAndErrors(t *testing.T) {
 	if resumed {
 		t.Fatal("onResume called after failed inhibit")
 	}
-	checkEvents(t, bus, []string{"inhibit", "onSleep", "release", "inhibit-fail", "onSleep", "bus-close"})
+	checkEvents(t, bus, []string{"inhibit", "ready", "onSleep", "release", "inhibit-fail", "onSleep", "bus-close"})
 }
 
 func TestSignalChannelCloseExpiresAndErrors(t *testing.T) {
@@ -178,7 +178,7 @@ func TestSignalChannelCloseExpiresAndErrors(t *testing.T) {
 	if err := drive(t, bus, nil, func(context.CancelFunc) { close(bus.ch) }); err == nil {
 		t.Fatal("want error")
 	}
-	checkEvents(t, bus, []string{"inhibit", "onSleep", "release", "bus-close"})
+	checkEvents(t, bus, []string{"inhibit", "ready", "onSleep", "release", "bus-close"})
 }
 
 func TestContextCancelReturnsNilAndReleases(t *testing.T) {
@@ -186,7 +186,7 @@ func TestContextCancelReturnsNilAndReleases(t *testing.T) {
 	if err := drive(t, bus, nil, func(cancel context.CancelFunc) { cancel() }); err != nil {
 		t.Fatal(err)
 	}
-	checkEvents(t, bus, []string{"inhibit", "release", "bus-close"})
+	checkEvents(t, bus, []string{"inhibit", "ready", "release", "bus-close"})
 }
 
 func TestRepeatedCycles(t *testing.T) {

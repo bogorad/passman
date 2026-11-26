@@ -14,7 +14,7 @@ import (
 
 func pendingTestBinding() PendingBinding {
 	document := "synthetic-document"
-	return PendingBinding{Principal: Principal{Room: "internet", Profile: "synthetic-profile", ExtensionOrigin: "chrome-extension://synthetic-installation/"},
+	return PendingBinding{Principal: Principal{ExtensionOrigin: "chrome-extension://synthetic-installation/"},
 		Context:   BrowserContext{DocumentIdentity: DocumentIdentity{DocumentID: &document, RegisteredNonce: "synthetic-nonce", NavigationEpoch: 1, TopOrigin: "https://example.test", FrameOrigin: "https://example.test"}, TabID: 1, FrameID: 0},
 		Operation: OperationIdentity{OperationID: "synthetic-operation", PlanDigest: "synthetic-digest"}, ItemID: "synthetic-account", ItemRevision: "1"}
 }
@@ -72,10 +72,10 @@ func TestPendingEncryptedRestartAndScope(t *testing.T) {
 		t.Fatal("expected one scoped pending")
 	}
 	other := binding.Principal
-	other.Room = "developer"
+	other.ExtensionOrigin = "chrome-extension://another-installation/"
 	rows, err = restarted.List(other, false)
 	if err != nil || len(rows) != 0 {
-		t.Fatal("room scope crossed")
+		t.Fatal("origin scope crossed")
 	}
 	rows, err = restarted.List(binding.Principal, true)
 	if err != nil || len(rows) != 0 {
@@ -211,7 +211,7 @@ func TestPendingExpiryAndDiscardTombstone(t *testing.T) {
 func TestPendingBindingAndRecordValidation(t *testing.T) {
 	store, _, _ := pendingTestStore(t)
 	for _, mutate := range []func(*PendingBinding){
-		func(b *PendingBinding) { b.Principal.Room = "corporate" },
+		func(b *PendingBinding) { b.Principal.ExtensionOrigin = "" },
 		func(b *PendingBinding) { b.Context.FrameOrigin = "https://example.test/path" },
 		func(b *PendingBinding) { b.ItemID = "" },
 		func(b *PendingBinding) { b.ItemRevision = "" },
