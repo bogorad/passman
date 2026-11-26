@@ -4,7 +4,7 @@ import { createFiller, type PreparedFill } from '../fill/index.js';
 import { SelectedFlow } from '../flows/index.js';
 import { createDOMCapturePort } from '../flows/dom.js';
 import { parseBrowserContext, parseFillGrant, parseFillPlan, type BrowserContext, type FillGrant, type FillOperation, type GroupAssessment } from '../contracts/index.js';
-import { EXTENSION_VERSION, UNAVAILABLE, accountFlow, parseContextResponse, parseStatus, record, text, type Status } from './protocol.js';
+import { EXTENSION_VERSION, UNAVAILABLE, accountFlow, parseContextResponse, parseMatchesReply, parseStatus, record, text, type Status } from './protocol.js';
 import { InlineControl } from './inline.js';
 import { ManualSelectionSession, parseRuleDefinition, applyRuleToAssessment, resolveRule, type RuleDefinition } from '../rules/index.js';
 
@@ -21,7 +21,7 @@ const nonce = newDocumentNonce();
 let rules: readonly RuleDefinition[] = [];
 const manual = new ManualSelectionSession();
 let manualPlan: import('../contracts/index.js').FillPlan | null = null;
-const control = new InlineControl(document, () => { void activate(); });
+const control = new InlineControl(document, () => { void openList(); }, (itemId) => { void activate(itemId); });
 const lifecycle = new DocumentLifecycle({
   document,
   onChange: () => { collect(); render(); },
@@ -96,6 +96,7 @@ function cancel(): void {
   for (const capture of captures.values()) capture.cancel();
   captures.clear();
   manual.clear(); manualPlan = null;
+  control.closeList();
 }
 async function request(body: Record<string, unknown>): Promise<unknown> {
   return chrome.runtime.sendMessage({ version: EXTENSION_VERSION, ...body });
@@ -136,13 +137,21 @@ function updateStatus(next: Status): void {
   // Repeated locked state may accompany a pending, value-free first request.
   if (!next.available || becameLocked) cancel();
 }
-async function activate(): Promise<void> {
+/** Ask the worker for the name list. The worker picks the context from its own
+ * registration of this frame. This script sends no context. */
+async function openList(): Promise<void> {
+  if (!status.available) { render(); return; }
+  try {
+    control.showMatches(parseMatchesReply(await request({ type: 'matches' })));
+  } catch { unavailable(); }
+}
+async function activate(itemId: string): Promise<void> {
   if (!status.available) { render(); return; }
   collect();
   const selected = selection();
   if (!selected.group) { control.result(selected.reason ?? 'ambiguous-group'); return; }
   try {
-    const result = record(await request({ type: 'activate', groupHandle: selected.group.groupHandle }), ['status', 'reason', 'completedHandles']);
+    const result = record(await request({ type: 'activate', groupHandle: selected.group.groupHandle, itemId }), ['status', 'reason', 'completedHandles']);
     control.result(typeof result.reason === 'string' ? result.reason : String(result.status));
   } catch { unavailable(); }
 }

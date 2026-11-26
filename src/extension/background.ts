@@ -1,21 +1,19 @@
 import { ChromeFrameRegistry, sameContext } from '../chrome/index.js';
-import { parseBrowserContext, parseFieldObservation, type BrowserContext, type FillAssignment, type FieldRole, type FillGrant, type FillOutcome, type FillPlan } from '../contracts/index.js';
-import { ManualSelectionSession, MappingRepository, parseRuleDefinition } from '../rules/index.js';
-import { validFlowPlan, type AccountFlow, type FlowReply } from '../contracts/flow-wire.js';
+import { parseBrowserContext, type BrowserContext, type FillGrant, type FillOutcome, type FillPlan } from '../contracts/index.js';
+import { MappingRepository, parseRuleDefinition } from '../rules/index.js';
 import { NativeClient, token } from './native.js';
-import { EXTENSION_VERSION, UNAVAILABLE, accountFlow, planReply, parseOutcome, record, text, type FrameSummary, type GroupSummary, type Status, type PendingSummary } from './protocol.js';
+import {
+  EXTENSION_VERSION, UNAVAILABLE, parseContentActivate, parseContentMatches, parseOutcome, parsePopupActivate, parsePopupMatches, planReply, record, text,
+  type FrameSummary, type GroupSummary, type MatchesReply, type PopupSnapshot, type Status,
+} from './protocol.js';
 
 let status: Status = UNAVAILABLE;
 let associated = false;
 let statusRequest: Promise<Status> | null = null;
 const contexts = new Map<string, BrowserContext>();
 interface ActiveOperation { context: BrowserContext; operationId: string; grantId: string | null; approved: boolean; flowPlan?: FillPlan }
-interface PendingFlow { context: BrowserContext; plan: FillPlan; authFlow: AccountFlow; grantId: string; grant: FillGrant; expiresAt: number; state: 'approved' | 'generated' | 'captured'; pendingId?: string; busy: boolean; captureAuthorized: boolean }
 const active = new Map<string, ActiveOperation>();
-const pendingFlows = new Map<string, PendingFlow>();
 const key = (context: BrowserContext): string => `${context.tabId}:${context.frameId}`;
-const manual = new ManualSelectionSession();
-const selections = new Map<string, BrowserContext>();
 const mappingStorage = chrome.extension.inIncognitoContext ? chrome.storage.session : chrome.storage.local;
 const mappings = new MappingRepository({
   read: async () => (await mappingStorage.get('passsman-mappings'))['passsman-mappings'],
@@ -25,8 +23,6 @@ const mappings = new MappingRepository({
 const native = new NativeClient(() => {
   associated = false; status = UNAVAILABLE;
   active.clear();
-  pendingFlows.clear();
-  manual.clear(); selections.clear();
   void broadcastStatus();
 });
 const registry = new ChromeFrameRegistry(chrome, (context, reason) => {
@@ -34,9 +30,6 @@ const registry = new ChromeFrameRegistry(chrome, (context, reason) => {
   const operation = active.get(key(context));
   if (operation?.grantId) void cancelOperation(operation);
   active.delete(key(context));
-  const pending = pendingFlows.get(key(context));
-  if (pending) { pendingFlows.delete(key(context)); void cancelFlow(pending); }
-  for (const [id, selected] of selections) if (sameContext(context, selected)) { manual.cancel(id); selections.delete(id); }
   void send(context, { type: 'invalidate', reason }).catch(() => {});
 });
 // All event listeners register during worker initialization.
@@ -79,7 +72,6 @@ async function refreshStatus(): Promise<Status> {
       const becameLocked = !status.locked && locked;
       status = { available: true, locked, expiresAt: result.lock.expiresAt, code: locked ? 'vault-locked' : 'unlocked' };
       if (status.locked) {
-        pendingFlows.clear();
         for (const [id, operation] of active) if (becameLocked || operation.approved) active.delete(id);
       }
     } catch { status = UNAVAILABLE; associated = false; }
@@ -125,29 +117,31 @@ async function approvalState(): Promise<void> {
   if (!unlocked.available) throw new Error('native-unavailable');
   if (unlocked.locked) throw new Error('vault-locked');
 }
-async function cancelFlow(flow: PendingFlow): Promise<void> {
-  await native.requestFlow({ action: 'cancel', context: flow.context, operation: identity(flow.plan), grantId: flow.grantId }).catch(() => {});
-}
 async function cancelOperation(operation: ActiveOperation): Promise<void> {
   if (!operation.grantId) return;
-  if (operation.flowPlan) await native.requestFlow({ action: 'cancel', context: operation.context, operation: identity(operation.flowPlan), grantId: operation.grantId }).catch(() => {});
-  else await native.request({ type: 'native-cancel', grantId: operation.grantId }).catch(() => {});
+  await native.request({ type: 'native-cancel', grantId: operation.grantId }).catch(() => {});
 }
-function acceptPending(flow: PendingFlow, reply: FlowReply): void {
-  if (reply.authFlow !== flow.authFlow || reply.state !== 'pending' || !reply.pendingId || reply.expiresAt <= Date.now() ||
-      (flow.pendingId !== undefined && flow.pendingId !== reply.pendingId)) throw new Error('invalid-pending-receipt');
-  flow.pendingId = reply.pendingId;
-  flow.expiresAt = Math.min(flow.expiresAt, reply.expiresAt);
+const SAFE_CODE = /^[a-z][a-z0-9-]{0,95}$/;
+/** Ask the host for the item names that match this exact frame. The list is
+ * returned to the caller and dropped. The worker keeps no names and no IDs. */
+async function matches(context: BrowserContext): Promise<MatchesReply> {
+  try {
+    const state = await refreshStatus();
+    if (!state.available) return { code: 'native-unavailable' };
+    if (!registry.matches(context)) return { code: 'stale-document' };
+    if (state.locked) return { code: 'vault-locked' };
+    const response = await native.request({ type: 'native-match', context });
+    if (!registry.matches(context)) return { code: 'stale-document' };
+    if (response.type === 'native-matches') return { items: response.items };
+    if (response.type === 'native-error' && SAFE_CODE.test(response.code)) return { code: response.code };
+  } catch { /* Fall through to the fixed unavailable code. */ }
+  return { code: 'native-unavailable' };
 }
-function liveFlow(flow: PendingFlow): void {
-  if (pendingFlows.get(key(flow.context)) !== flow || !registry.matches(flow.context) || status.locked || !status.available) throw new Error('stale-document');
-  if (flow.expiresAt <= Date.now()) throw new Error('pending-flow-expired');
-}
-async function activate(context: BrowserContext, groupHandle: string, manualPlan?: FillPlan): Promise<FillOutcome> {
+/** Fill once for the item the user picked. The item must be in a fresh host
+ * list for this exact context. The page never chooses the item or the context. */
+async function activate(context: BrowserContext, groupHandle: string, itemId: string): Promise<FillOutcome> {
   if (active.has(key(context))) return { status: 'abstained', reason: 'operation-in-progress' };
-  if (pendingFlows.has(key(context))) return { status: 'abstained', reason: 'pending-flow-exists' };
-  const operation: ActiveOperation = { context, operationId: manualPlan?.operationId ?? token(), grantId: null, approved: false };
-  let retained = false;
+  const operation: ActiveOperation = { context, operationId: token(), grantId: null, approved: false };
   active.set(key(context), operation);
   const fresh = (): void => {
     if (active.get(key(context)) !== operation || !registry.matches(context)) throw new Error('stale-document');
@@ -156,40 +150,22 @@ async function activate(context: BrowserContext, groupHandle: string, manualPlan
     const state = await refreshStatus();
     if (!state.available) throw new Error('native-unavailable');
     fresh();
-    const selected = manualPlan ? null : planReply(await send(context, { type: 'plan', groupHandle, operationId: operation.operationId }));
-    let plan = manualPlan ?? selected!.plan;
+    const listed = await matches(context);
+    if ('code' in listed) throw new Error(listed.code);
+    if (!listed.items.some((item) => item.id === itemId)) throw new Error('item-not-found');
+    fresh();
+    const selected = planReply(await send(context, { type: 'plan', groupHandle, operationId: operation.operationId }));
+    let plan = selected.plan;
     if (plan.operationId !== operation.operationId || plan.groupHandle !== groupHandle || !sameContext(context, { ...plan.document, tabId: context.tabId, frameId: context.frameId })) throw new Error('stale-document');
+    // Version 1 fills saved logins only. Password creation and change are not offered.
+    if (plan.operation === 'generate-new-password' || plan.operation === 'change-password' || plan.operation === 'manual-single-field') throw new Error('unsupported-operation');
     plan = { ...plan, planDigest: await digest(plan) };
     fresh();
     const prepared = record(await send(context, { type: 'prepare', plan }), ['status', 'reason']);
     if (prepared.status !== 'prepared') throw new Error(typeof prepared.reason === 'string' ? prepared.reason : 'changed-target');
     fresh();
-    if (plan.operation === 'generate-new-password' || plan.operation === 'change-password') {
-      const authFlow = accountFlow(selected?.authFlow);
-      if (!validFlowPlan(plan, authFlow, 'generate')) throw new Error('unsupported-flow');
-      operation.flowPlan = plan;
-      const approval = await native.requestFlow({ action: 'prepare', context, plan, authFlow, purpose: 'generate' });
-      if (approval.type !== 'native-flow-approved') throw new Error(approval.type === 'native-error' ? approval.code : 'approval-declined');
-      operation.grantId = approval.grantId;
-      await approvalState();
-      operation.approved = true;
-      fresh();
-      if (!grantMatches(approval.grant, context, plan) || approval.flow.authFlow !== authFlow || approval.flow.expiresAt <= Date.now()) throw new Error('stale-document');
-      const ready = record(await send(context, { type: 'ready', operationId: plan.operationId }), ['status', 'reason']);
-      if (ready.status !== 'prepared') throw new Error(typeof ready.reason === 'string' ? ready.reason : 'changed-target');
-      fresh();
-      const generated = await native.requestFlow({ action: 'generate', context, operation: identity(plan), grantId: approval.grantId });
-      fresh();
-      if (generated.type !== 'native-flow-generated') throw new Error(generated.type === 'native-error' ? generated.code : 'generation-unavailable');
-      if (!grantMatches(generated.grant, context, plan) || generated.grant.state !== 'reserved') throw new Error('stale-document');
-      const pending: PendingFlow = { context, plan, authFlow, grantId: approval.grantId, grant: generated.grant,
-        expiresAt: approval.flow.expiresAt, state: 'generated', busy: false, captureAuthorized: false };
-      acceptPending(pending, generated.flow);
-      // Host confirms encrypted pending storage before this exact-document delivery.
-      pendingFlows.set(key(context), pending); retained = true;
-      return parseOutcome(await send(context, { type: 'commit', grant: generated.grant, values: generated.values }));
-    }
-    const approval = await native.request({ type: 'native-approve', context, plan });
+    // The host asks Dux Shell outside Chrome. Nothing is filled before it answers.
+    const approval = await native.request({ type: 'native-approve', context, plan, itemId });
     if (approval.type !== 'native-approved') throw new Error(approval.type === 'native-error' ? approval.code : 'approval-declined');
     operation.grantId = approval.grantId;
     await approvalState();
@@ -207,107 +183,13 @@ async function activate(context: BrowserContext, groupHandle: string, manualPlan
     // The only secret-bearing browser message has one exact document target.
     return parseOutcome(await send(context, { type: 'commit', grant: released.grant, values: released.values }));
   } catch (error) {
-    return { status: 'abstained', reason: error instanceof Error && /^[a-z][a-z0-9-]{0,95}$/.test(error.message) ? error.message : 'native-unavailable' };
+    return { status: 'abstained', reason: error instanceof Error && SAFE_CODE.test(error.message) ? error.message : 'native-unavailable' };
   } finally {
     if (active.get(key(context)) === operation) active.delete(key(context));
-    if (operation.grantId && !retained) void cancelOperation(operation);
+    if (operation.grantId) void cancelOperation(operation);
     void send(context, { type: 'cancel', operationId: operation.operationId }).catch(() => {});
   }
 }
-async function capture(context: BrowserContext, groupHandle: string): Promise<{ status: string; reason?: string }> {
-  if (active.has(key(context))) return { status: 'abstained', reason: 'operation-in-progress' };
-  const operation: ActiveOperation = { context, operationId: token(), grantId: null, approved: false };
-  active.set(key(context), operation);
-  let flow = pendingFlows.get(key(context));
-  let ownsFlow = false;
-  try {
-    await refreshStatus();
-    if (!status.available) throw new Error('native-unavailable');
-    if (active.get(key(context)) !== operation || !registry.matches(context)) throw new Error('stale-document');
-    if (flow) {
-      liveFlow(flow);
-      if (flow.busy || flow.state !== 'generated' || flow.plan.groupHandle !== groupHandle) throw new Error('pending-flow-exists');
-    } else {
-      const selected = planReply(await send(context, { type: 'plan', groupHandle, operationId: operation.operationId }));
-      let plan = selected.plan;
-      const authFlow = accountFlow(selected.authFlow);
-      if (plan.operationId !== operation.operationId || plan.groupHandle !== groupHandle ||
-          !sameContext(context, { ...plan.document, tabId: context.tabId, frameId: context.frameId }) || !validFlowPlan(plan, authFlow, 'capture')) throw new Error('stale-document');
-      plan = { ...plan, planDigest: await digest(plan) };
-      operation.flowPlan = plan;
-      const approval = await native.requestFlow({ action: 'prepare', context, plan, authFlow, purpose: 'capture' });
-      if (approval.type !== 'native-flow-approved') throw new Error(approval.type === 'native-error' ? approval.code : 'approval-declined');
-      operation.grantId = approval.grantId;
-      await approvalState();
-      operation.approved = true;
-      if (active.get(key(context)) !== operation || !registry.matches(context) || !grantMatches(approval.grant, context, plan) ||
-          approval.flow.authFlow !== authFlow || approval.flow.expiresAt <= Date.now()) throw new Error('stale-document');
-      flow = { context, plan, authFlow, grantId: approval.grantId, grant: approval.grant, expiresAt: approval.flow.expiresAt,
-        state: 'approved', busy: false, captureAuthorized: false };
-      pendingFlows.set(key(context), flow);
-    }
-    flow.busy = true; flow.captureAuthorized = true; ownsFlow = true;
-    const result = record(await send(context, { type: 'capture', plan: flow.plan, authFlow: flow.authFlow, grant: flow.grant, expiresAt: flow.expiresAt }), ['status', 'pendingId', 'reason']);
-    liveFlow(flow);
-    if (result.status !== 'candidate' || result.pendingId !== flow.pendingId || pendingFlows.get(key(context))?.state !== 'captured') throw new Error(typeof result.reason === 'string' ? result.reason : 'capture-transfer-failed');
-    return { status: 'flow-pending' };
-  } catch (error) {
-    if (flow && ownsFlow) {
-      if (pendingFlows.get(key(context)) === flow) pendingFlows.delete(key(context));
-      void cancelFlow(flow);
-    }
-    else if (operation.grantId) void cancelOperation(operation);
-    return { status: 'abstained', reason: error instanceof Error && /^[a-z][a-z0-9-]{0,95}$/.test(error.message) ? error.message : 'capture-transfer-failed' };
-  } finally {
-    if (flow && ownsFlow) { flow.captureAuthorized = false; flow.busy = false; }
-    if (active.get(key(context)) === operation) active.delete(key(context));
-  }
-}
-
-async function captureTransfer(context: BrowserContext, operationId: string, input: unknown): Promise<Record<string, string>> {
-  const flow = pendingFlows.get(key(context));
-  if (!flow || flow.plan.operationId !== operationId || !flow.busy || !flow.captureAuthorized) throw new Error('capture-not-approved');
-  liveFlow(flow);
-  // The approval permits one extraction and one immediate transfer only.
-  flow.captureAuthorized = false;
-  const raw = record(input, flow.plan.assignments.map((assignment) => assignment.handle));
-  const values: Record<string, string> = Object.create(null) as Record<string, string>;
-  try {
-    for (const assignment of flow.plan.assignments) values[assignment.handle] = text(raw[assignment.handle], 4096);
-    const response = await native.requestFlow({ action: 'capture', context, operation: identity(flow.plan), grantId: flow.grantId, values });
-    liveFlow(flow);
-    if (response.type !== 'native-flow-captured') throw new Error(response.type === 'native-error' ? response.code : 'capture-transfer-failed');
-    acceptPending(flow, response.flow); flow.state = 'captured';
-    return { ...identity(flow.plan), pendingId: flow.pendingId! };
-  } finally { for (const handle of Object.keys(values)) delete values[handle]; }
-}
-
-async function decide(context: BrowserContext, groupHandle: string, decision: unknown, outcome: unknown): Promise<{ status: string; reason?: string }> {
-  const flow = pendingFlows.get(key(context));
-  if (!flow || flow.plan.groupHandle !== groupHandle) return { status: 'abstained', reason: 'pending-flow-expired' };
-  let ownsFlow = false;
-  try {
-    await refreshStatus(); liveFlow(flow);
-    if (flow.busy || active.has(key(context))) throw new Error('operation-in-progress');
-    if ((decision !== 'save' && decision !== 'update' && decision !== 'discard') || outcome !== 'outcome-unknown') throw new Error('invalid-decision');
-    if (decision !== 'discard' && (flow.state !== 'captured' || (decision === 'save') !== (flow.authFlow === 'registration'))) throw new Error('invalid-decision');
-    flow.busy = true; ownsFlow = true;
-    const response = await native.requestFlow({ action: 'decide', context, operation: identity(flow.plan), grantId: flow.grantId, decision, outcome });
-    liveFlow(flow);
-    if (response.type !== 'native-flow-decided') throw new Error(response.type === 'native-error' ? response.code : 'save-rejected-or-unknown');
-    if (response.flow.pendingId !== flow.pendingId || response.flow.authFlow !== flow.authFlow ||
-        (response.flow.state !== 'discarded' && (decision === 'discard' || response.flow.state !== 'committed'))) throw new Error('invalid-pending-receipt');
-    return { status: response.flow.state === 'discarded' ? 'flow-discarded' : 'flow-saved' };
-  } catch (error) {
-    return { status: 'abstained', reason: error instanceof Error && /^[a-z][a-z0-9-]{0,95}$/.test(error.message) ? error.message : 'save-rejected-or-unknown' };
-  } finally {
-    if (ownsFlow) {
-      if (pendingFlows.get(key(context)) === flow) pendingFlows.delete(key(context));
-      void cancelFlow(flow);
-    }
-  }
-}
-
 async function sendRules(context: BrowserContext): Promise<void> {
   const items = await mappings.inspect(context.privateContext);
   if (registry.matches(context)) await send(context, { type: 'rules', rules: items.map((item) => item.definition) });
@@ -315,7 +197,7 @@ async function sendRules(context: BrowserContext): Promise<void> {
 async function updateRules(): Promise<void> {
   await Promise.allSettled([...contexts.values()].map(sendRules));
 }
-async function snapshot(): Promise<{ status: Status; frames: readonly FrameSummary[]; pending: readonly PendingSummary[] }> {
+async function snapshot(): Promise<PopupSnapshot> {
   const tab = await currentTab();
   await refreshStatus();
   // After a worker restart, content must register fresh browser identity.
@@ -336,51 +218,20 @@ async function snapshot(): Promise<{ status: Status; frames: readonly FrameSumma
       result.push({ context, groups });
     } catch { /* A disappearing frame is omitted; it cannot receive a fill. */ }
   }
-  const pending: PendingSummary[] = [];
-  for (const [id, flow] of pendingFlows) {
-    if (flow.expiresAt <= Date.now() || !registry.matches(flow.context)) { pendingFlows.delete(id); void cancelFlow(flow); continue; }
-    if (flow.context.tabId === tab.id && flow.context.privateContext === tab.incognito && flow.state !== 'approved') pending.push({
-      context: flow.context, operationId: flow.plan.operationId, groupHandle: flow.plan.groupHandle, authFlow: flow.authFlow, state: flow.state, expiresAt: flow.expiresAt,
-    });
-  }
-  return { status, frames: result, pending };
+  return { status, frames: result };
 }
 
 chrome.runtime.onMessage.addListener((raw: unknown, sender, respond) => {
   if (sender.id !== chrome.runtime.id) return false;
   void (async () => {
-    const v = record(raw, ['version', 'type', 'nonce', 'groupHandle', 'context', 'role', 'selectionId', 'definition', 'id', 'overwrite', 'operationId', 'values', 'decision', 'outcome']);
+    const v = record(raw, ['version', 'type', 'nonce', 'groupHandle', 'context', 'definition', 'id', 'itemId']);
     if (v.version !== EXTENSION_VERSION) throw new Error('invalid-version');
     if (isPopup(sender)) {
       if (v.type === 'snapshot') return snapshot();
-      if (v.type === 'activate') return activate(await selectedContext(v.context), text(v.groupHandle));
-      if (v.type === 'capture') return capture(await selectedContext(v.context), text(v.groupHandle));
-      if (v.type === 'flow-decide') return decide(await selectedContext(v.context), text(v.groupHandle), v.decision, v.outcome);
-      if (v.type === 'manual-preview') {
-        const context = await selectedContext(v.context);
-        const role = text(v.role) as FieldRole;
-        const sources: Partial<Record<FieldRole, FillAssignment['source']>> = { username: 'username', 'email-identifier': 'username', 'current-password': 'saved-password', otp: 'otp' };
-        const source = sources[role];
-        if (!source) throw new Error('unsupported-role');
-        const overwrite = v.overwrite;
-        if (overwrite !== 'empty-only' && overwrite !== 'explicitly-approved') throw new Error('invalid-overwrite');
-        const data = record(await send(context, { type: 'manual-field' }), ['field']);
-        const field = parseFieldObservation(data.field);
-        const { tabId: _tab, frameId: _frame, ...document } = context;
-        const preview = manual.prepare({ document, field, role, source, overwrite, now: Date.now() });
-        selections.set(preview.selectionId, context);
-        return preview;
-      }
-      if (v.type === 'manual-confirm') {
-        const id = text(v.selectionId);
-        const context = selections.get(id);
-        selections.delete(id);
-        if (!context) throw new Error('selection-unavailable');
-        await selectedContext(context);
-        const data = record(await send(context, { type: 'manual-field' }), ['field']);
-        const { tabId: _tab, frameId: _frame, ...document } = context;
-        const plan = manual.confirm(id, { document, field: parseFieldObservation(data.field), now: Date.now() }, { operationId: token(), planDigest: 'pending' });
-        return activate(context, plan.groupHandle, plan);
+      if (v.type === 'matches') return matches(await selectedContext(parsePopupMatches(raw)));
+      if (v.type === 'activate') {
+        const picked = parsePopupActivate(raw);
+        return activate(await selectedContext(picked.context), picked.groupHandle, picked.itemId);
       }
       if (v.type === 'mappings-inspect') return { mappings: await mappings.inspect((await currentTab()).incognito) };
       if (v.type === 'mapping-save') {
@@ -420,14 +271,16 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, respond) => {
       return { context, status, rules: (await mappings.inspect(context.privateContext)).map((item) => item.definition) };
     }
     const context = registered(sender);
-    if (v.type === 'capture-transfer') {
-      record(raw, ['version', 'type', 'operationId', 'values']);
-      return captureTransfer(context, text(v.operationId), v.values);
+    // A content script never supplies a context. The worker uses the one it
+    // registered for this sender frame and document.
+    if (v.type === 'matches') { parseContentMatches(raw); return matches(context); }
+    if (v.type === 'activate') {
+      const picked = parseContentActivate(raw);
+      return activate(context, picked.groupHandle, picked.itemId);
     }
-    record(raw, ['version', 'type', 'groupHandle']);
+    record(raw, ['version', 'type']);
     if (v.type === 'unregister') { registry.unregister(context); return { ok: true }; }
     if (v.type === 'status') return refreshStatus();
-    if (v.type === 'activate') return activate(context, text(v.groupHandle));
     throw new Error('unsupported-message');
   })().then(respond, () => respond({ status: 'abstained', reason: 'missing-permission' }));
   return true;

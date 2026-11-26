@@ -396,3 +396,10 @@ export function parseMessage(value: unknown): SecretFreeMessage | ValueBearingMe
   if (value.type === "diagnostic") return parseDiagnostic(value);
   throw new TypeError("unsupported message type; use a typed parser for operation payloads");
 }
+
+// Native name-list and approval wire types live in broker.ts. Re-exported here
+// so callers have one contract entry point.
+export {
+  MATCH_ERROR_CODES, MAX_MATCH_ITEMS, approveRequest, matchRequest, matchesResponse, parseBrokerRequest, parseBrokerResponse, parseMatchItems,
+  type BrokerRequest, type BrokerResponse, type MatchErrorCode, type MatchItem,
+} from "./broker.js";

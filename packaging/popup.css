@@ -14,3 +14,5 @@ summary { cursor: pointer; font-weight: 600; }
 label, select, textarea { display: block; width: 100%; box-sizing: border-box; margin: 6px 0; }
 select, textarea { font: inherit; padding: 5px; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+[role=listbox] { display: flex; flex-direction: column; }
+[role=option] { display: block; width: 100%; margin: 2px 0; text-align: left; overflow-wrap: anywhere; }
