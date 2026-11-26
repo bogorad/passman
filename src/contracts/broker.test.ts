@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { CONTRACT_VERSION, MATCH_ERROR_CODES } from './index.js';
-import { approveRequest, matchRequest, matchesResponse, parseBrokerRequest, parseBrokerResponse } from './broker.js';
+import { approveRequest, countRequest, countResponse, matchRequest, matchesResponse, parseBrokerRequest, parseBrokerResponse } from './broker.js';
 
 const context = {
   tabId: 1, frameId: 0, documentId: 'doc-1', registeredNonce: 'nonce-1', navigationEpoch: 1,
@@ -91,4 +91,36 @@ test('native responses reject extra values outside the release variant', () => {
   assert.deepEqual(parseBrokerResponse(response), response);
   assert.throws(() => parseBrokerResponse({ ...response, values: { field: 'synthetic' } }));
   assert.throws(() => parseBrokerResponse({ ...response, code: 'é'.repeat(40_000) }));
+});
+
+test('native-count request carries only version, type, requestId and context', () => {
+  const request = countRequest('request-1', context);
+  assert.deepEqual(request, { version: CONTRACT_VERSION, type: 'native-count', requestId: 'request-1', context });
+  const base = { version: CONTRACT_VERSION, requestId: 'request-1', type: 'native-count' };
+  assert.throws(() => parseBrokerRequest(base));
+  assert.throws(() => parseBrokerRequest({ ...base, context, plan }));
+  assert.throws(() => parseBrokerRequest({ ...base, context, itemId: 'item-1' }));
+  assert.throws(() => parseBrokerRequest({ ...base, context, extra: 1 }));
+});
+
+test('native-count response is an integer from 0 to 10000 and nothing else', () => {
+  const ok = { version: CONTRACT_VERSION, requestId: 'request-1', type: 'native-count', count: 3 };
+  assert.deepEqual(parseBrokerResponse(ok), ok);
+  assert.deepEqual(countResponse('request-1', 3), ok);
+  assert.equal(parseBrokerResponse({ ...ok, count: 0 }).type, 'native-count');
+  assert.equal(parseBrokerResponse({ ...ok, count: 10_000 }).type, 'native-count');
+  for (const bad of [-1, 10_001, 1.5, NaN, Infinity, '3', null, undefined, true])
+    assert.throws(() => parseBrokerResponse({ ...ok, count: bad }));
+  assert.throws(() => parseBrokerResponse({ ...ok, items: [] }));
+  assert.throws(() => parseBrokerResponse({ ...ok, extra: 1 }));
+});
+
+test('count is forbidden on every other response type', () => {
+  const base = { version: CONTRACT_VERSION, requestId: 'request-1' };
+  assert.throws(() => parseBrokerResponse({ ...base, type: 'native-error', code: 'vault-locked', count: 1 }));
+  assert.throws(() => parseBrokerResponse({ ...base, type: 'native-cancelled', count: 1 }));
+  assert.throws(() => parseBrokerResponse({ ...base, type: 'native-matches', items: [], count: 1 }));
+  assert.throws(() => parseBrokerResponse({ ...base, type: 'native-status', lock: { version: CONTRACT_VERSION, type: 'lock-state', locked: false, expiresAt: null }, count: 1 }));
+  for (const code of ['vault-locked', 'unavailable', 'not-associated'])
+    assert.equal(parseBrokerResponse({ ...base, type: 'native-error', code }).type, 'native-error');
 });

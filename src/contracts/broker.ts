@@ -5,6 +5,8 @@ import { canonicalWebOrigin } from '../chrome/frames.js';
  * string only. It is never a password and the browser never persists it. */
 export interface MatchItem { readonly id: string; readonly name: string }
 export const MAX_MATCH_ITEMS = 64;
+/** Upper bound of a native-count answer. The host sends a number only. */
+export const MAX_MATCH_COUNT = 10_000;
 /** Codes the host adds for the pick-then-approve flow. Other codes stay opaque. */
 export const MATCH_ERROR_CODES = ['vault-locked', 'item-not-found', 'dux-unavailable'] as const;
 export type MatchErrorCode = typeof MATCH_ERROR_CODES[number];
@@ -16,7 +18,7 @@ export type BrokerRequest = {
   readonly requestId: string;
 } & (
   | { readonly type: 'native-associate' | 'native-status' | 'native-lock' | 'native-unlock' }
-  | { readonly type: 'native-match'; readonly context: BrowserContext }
+  | { readonly type: 'native-match' | 'native-count'; readonly context: BrowserContext }
   | { readonly type: 'native-approve'; readonly context: BrowserContext; readonly plan: FillPlan; readonly itemId: string }
   | { readonly type: 'native-release'; readonly context: BrowserContext; readonly operation: OperationIdentity; readonly grantId: string }
   | { readonly type: 'native-cancel'; readonly grantId: string }
@@ -27,6 +29,7 @@ export type BrokerResponse = {
   readonly requestId: string;
 } & (
   | { readonly type: 'native-matches'; readonly items: readonly MatchItem[] }
+  | { readonly type: 'native-count'; readonly count: number }
   | { readonly type: 'native-approved'; readonly grantId: string; readonly grant: FillGrant }
   | { readonly type: 'native-released'; readonly grant: FillGrant; readonly values: Readonly<Record<string, string>> }
   | { readonly type: 'native-status'; readonly lock: LockStateMessage }
@@ -74,7 +77,7 @@ export function parseBrokerRequest(value: unknown): BrokerRequest {
     return { ...base, type: header.type as typeof simple[number] };
   }
   switch (header.type) {
-    case 'native-match':
+    case 'native-match': case 'native-count':
       record(value, ['version', 'requestId', 'type', 'context']);
       return { ...base, type: header.type, context: parseBrowserContext(header.context) };
     case 'native-approve':
@@ -91,13 +94,18 @@ export function parseBrokerRequest(value: unknown): BrokerRequest {
 }
 
 export function parseBrokerResponse(value: unknown): BrokerResponse {
-  const header = record(value, ['version', 'requestId', 'type', 'grantId', 'grant', 'values', 'lock', 'code', 'items']);
+  const header = record(value, ['version', 'requestId', 'type', 'grantId', 'grant', 'values', 'lock', 'code', 'items', 'count']);
   if (header.version !== CONTRACT_VERSION) throw new TypeError('invalid native version');
   const base = { version: CONTRACT_VERSION, requestId: text(header.requestId) };
   switch (header.type) {
     case 'native-matches':
       record(value, ['version', 'requestId', 'type', 'items']);
       return { ...base, type: header.type, items: parseMatchItems(header.items) };
+    case 'native-count': {
+      record(value, ['version', 'requestId', 'type', 'count']);
+      if (typeof header.count !== 'number' || !Number.isInteger(header.count) || header.count < 0 || header.count > MAX_MATCH_COUNT) throw new TypeError('invalid native count');
+      return { ...base, type: header.type, count: header.count };
+    }
     case 'native-approved':
       record(value, ['version', 'requestId', 'type', 'grantId', 'grant']);
       return { ...base, type: header.type, grantId: text(header.grantId), grant: parseFillGrant(header.grant) };
@@ -129,6 +137,12 @@ export function parseBrokerResponse(value: unknown): BrokerResponse {
 
 export function matchRequest(requestId: string, context: BrowserContext): BrokerRequest {
   return parseBrokerRequest({ version: CONTRACT_VERSION, type: 'native-match', requestId, context });
+}
+export function countRequest(requestId: string, context: BrowserContext): BrokerRequest {
+  return parseBrokerRequest({ version: CONTRACT_VERSION, type: 'native-count', requestId, context });
+}
+export function countResponse(requestId: string, count: number): BrokerResponse {
+  return parseBrokerResponse({ version: CONTRACT_VERSION, type: 'native-count', requestId, count });
 }
 export function approveRequest(requestId: string, context: BrowserContext, plan: FillPlan, itemId: string): BrokerRequest {
   return parseBrokerRequest({ version: CONTRACT_VERSION, type: 'native-approve', requestId, context, plan, itemId });

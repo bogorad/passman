@@ -1,4 +1,4 @@
-import { explain, type MatchesReply, type Status } from './protocol.js';
+import { buttonVisible, explain, type MatchesReply, type Status } from './protocol.js';
 import { renderMatches } from './matches-ui.js';
 
 /** The closed root is CSS encapsulation. It is never an approval surface. */
@@ -40,9 +40,9 @@ export class InlineControl {
     document.addEventListener('pointerdown', this.outside, true);
   }
   mount(): void { this.document.documentElement.append(this.host); }
-  render(detected: boolean, status: Status, target: Element | null): void {
+  render(detected: boolean, status: Status, target: Element | null, count: number | null): void {
     this.target = target;
-    this.button.hidden = !detected || !status.available || !target;
+    this.button.hidden = !buttonVisible({ detected, hasTarget: target !== null, status, count });
     if (this.button.hidden) this.closeList();
     this.position();
   }
