@@ -11,6 +11,7 @@ status: proposed
 # Passman knowledge catalog
 
 Start at the [README](README.md) for the fill flow and build commands.
+[AGENTS.md](AGENTS.md) holds the repository rules, including the version rule.
 The extension and broker share one fill protocol and test suite. This catalog
 covers both components.
 

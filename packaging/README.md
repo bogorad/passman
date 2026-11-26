@@ -6,6 +6,9 @@
 `build/extension/`. Load that directory as an unpacked extension in a
 disposable desktop Chrome profile.
 
+The `version` in the manifest is the product version. See the version rule in
+[AGENTS.md](../AGENTS.md#version-numbers).
+
 An unpacked extension has no native host by default. The current package can
 detect forms and treats the missing host as unavailable. There is no browser
 fallback for approval or release.
