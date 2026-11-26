@@ -381,7 +381,7 @@ type fakeExt struct {
 
 func newFakeExt(t *testing.T, b *Broker, answer func(string) any) *fakeExt {
 	t.Helper()
-	s, err := b.NewSession(Principal{Room: "internet", ExtensionOrigin: extension, Profile: "p"})
+	s, err := b.NewSession(Principal{ExtensionOrigin: extension})
 	if err != nil {
 		t.Fatal(err)
 	}
