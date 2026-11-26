@@ -4,8 +4,9 @@
 
 Accepted 2026-11-26. Revised 2026-11-26: broker is a user service with a
 native-messaging relay; names come from `rbw list --raw`; matching is by
-exact origin; Dux may hold item metadata and, in the explorer only, a
-revealed or copied password (see [vault-explorer](vault-explorer.md)).
+exact origin; Dux may hold item metadata and, in the explorer only, notes and
+a revealed or copied password or custom field value (see
+[vault-explorer](vault-explorer.md)).
 
 ## Decision
 
@@ -50,8 +51,9 @@ Chrome sends origins only, never full page URLs.
 Dux Shell is UI only. It shows the icon, the fill popup and the vault
 explorer. It never runs `rbw get`. For a fill, it returns the user's answer
 and the PIN. It never receives the values that a fill releases to Chrome.
-In the explorer, it may receive item metadata (name, username, URIs, folder)
-and, on a reveal or copy action, one password (see
+In the explorer, it may receive item metadata (name, username, URIs, folder),
+the notes and custom field names of an opened item, and, on a reveal or copy
+action, one password or one custom field value (see
 [vault-explorer](vault-explorer.md)).
 
 The Dux plugin connects to the broker's Dux socket. If no Dux plugin is

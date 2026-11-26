@@ -11,6 +11,6 @@ The [Passman ADRs](docs/adr/README.md) record the accepted design.
   keyboard focus for PIN entry and approval.
 - **Native host installation.** Choose a stable Chrome extension ID and the
   native host manifest install path.
-- **Explorer fields.** Decide if the explorer shows notes, custom fields, and
-  TOTP codes. See the [vault explorer ADR](docs/adr/vault-explorer.md).
+- **Explorer TOTP.** Decide if the explorer shows TOTP codes. Notes and custom
+  fields are decided. See the [vault explorer ADR](docs/adr/vault-explorer.md).
 - **Explorer editing.** Editing is not in version 1. Decide the model later.

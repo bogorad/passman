@@ -2,12 +2,15 @@
 
 ## Status
 
-Accepted 2026-11-26.
+Accepted 2026-11-26. Revised 2026-11-26 on operator request: the explorer
+also lists Secure Note items and shows notes and custom fields; every field is
+selectable by character and has a Copy button.
 
 ## Decision
 
-Dux Shell has a vault explorer. It lets the user find an item, see its
-metadata, and reveal or copy its password. Editing is not in version 1.
+Dux Shell has a vault explorer. It lets the user find an item, see all its
+fields, select or copy any part of them, and reveal or copy secret values.
+Editing is not in version 1.
 
 ### Open
 
@@ -20,8 +23,9 @@ metadata, and reveal or copy its password. Editing is not in version 1.
 
 ### Find
 
-- The broker reads `rbw list --raw` and sends Dux the login items with
-  `id`, `name`, `user`, `folder` and URIs. This output has no password.
+- The broker reads `rbw list --raw` and sends Dux the Login and Secure Note
+  items with `id`, `type`, `name`, `user`, `folder` and URIs. This output has
+  no password and no notes.
 - The user filters by name or username. The filter ignores case and matches
   any part of the text.
 - **Site hint.** When the explorer opens, the broker asks the connected
@@ -35,7 +39,20 @@ metadata, and reveal or copy its password. Editing is not in version 1.
 
 ### View
 
-- An item shows its name, username, URIs and folder.
+- An item shows its name, username, URIs, folder, notes and custom fields.
+- **Details.** When the user opens an item, Dux asks the broker for its notes
+  and custom fields. Only `rbw get --raw` returns them, and that output also
+  has the password, the TOTP secret and the password history. The broker
+  keeps only the notes and the custom field names, drops the rest at once,
+  and sends the notes and the field names to Dux. Custom field values are
+  secret: they stay hidden until **Reveal**, like the password.
+- **Select and copy.** All shown text is selectable by character, so the user
+  can copy part of a field with the normal copy key. Each field also has a
+  **Copy** button. The Copy button for the password, a custom field value or
+  the notes uses the sensitive clipboard hint and the clipboard clear below.
+  The Copy button for name, username, URI or folder copies plain text with no
+  clear. Text that the user selects and copies with the copy key does not get
+  the clipboard clear.
 - The password is hidden. **Reveal** asks the broker for it. The broker reads
   only the password field of that item ID with `rbw` and sends it to Dux in
   one socket message. Dux shows it until the user hides it, picks another
@@ -74,11 +91,15 @@ metadata, and reveal or copy its password. Editing is not in version 1.
   guarantee that all string copies are cleared.
 - Every program of the user can read the clipboard while it holds a copied
   password.
-- The Dux socket protocol needs list, site-hint, reveal and copy messages.
-  The native protocol needs a request from the broker to the extension for
-  the active origin.
+- Notes and custom field values enter the Dux process when the user opens an
+  item or reveals a field. The same rules as for passwords apply.
+- Text copied by selection stays on the clipboard until something replaces
+  it.
+- The Dux socket protocol needs list, site-hint, details, reveal and copy
+  messages. The native protocol needs a request from the broker to the
+  extension for the active origin.
 
 ## Not in version 1
 
-Editing, notes, custom fields, TOTP codes, attachments, and items that are not
-logins. See [open decisions](../../open-decisions.md).
+Editing, TOTP codes, attachments, password history, and Card and Identity
+items. See [open decisions](../../open-decisions.md).
