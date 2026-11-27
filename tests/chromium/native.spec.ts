@@ -369,6 +369,52 @@ test('native: Ask Jev marks the fields, the pick fills with those roles, and the
   } finally { await session.close(); }
 });
 
+// An email-first step modelled on a live Amazon report: mixed heading, one
+// visible identifier, a country select, hidden inputs and a hidden password.
+const amazonHidden = Array.from({ length: 20 }, (_, n) => `<input type="hidden" name="h${n}" value="x">`).join('');
+const amazonStep = (opaque = false) => '<form id="login"><h1>Sign in or create account</h1>'
+  + (opaque
+    ? '<div>Email or mobile phone number</div><input id="claim_field" name="claim" type="text">'
+    : '<label for="ap_email">Email or mobile phone number</label><input id="ap_email" name="email" type="text">')
+  + '<label for="cc">Country</label><select id="cc" name="countryCode"><option value="1">+1</option><option value="44">+44</option></select>'
+  + amazonHidden
+  + '<label for="ap_password">Password</label><input id="ap_password" name="password" type="password" autocomplete="current-password" style="display:none">'
+  + '<input id="continue" type="submit" value="Continue"></form>';
+
+test('native: email-first step with a mixed heading lists the login and fills only the identifier', async () => {
+  const session = await launch({ unlock: true, approve: true });
+  try {
+    const page = await openPage(session);
+    await page.evaluate((markup) => { document.body.innerHTML = markup; }, amazonStep());
+    const popup = await openPopup(session, page);
+    await expect(names(popup).getByRole('option', { name: primary, exact: true })).toBeVisible();
+    await names(popup).getByRole('option', { name: primary, exact: true }).click();
+    await expect(popup.locator('#status')).toHaveText(filled);
+    await expect(page.locator('#ap_email')).toHaveValue('synthetic-user');
+    await expect(page.locator('#ap_password')).toHaveValue('');
+    expect(await submitCount(page)).toBe(0);
+  } finally { await session.close(); }
+});
+
+test('native: Ask Jev identifier role on the email-first step lists the login and the pick fills it', async () => {
+  const session = await launch({ unlock: true, approve: true });
+  try {
+    const page = await openPage(session);
+    await page.evaluate((markup) => { document.body.innerHTML = markup; history.replaceState(null, '', '/login'); }, amazonStep(true));
+    const popup = await openPopup(session, page);
+    const ask = popup.getByRole('button', { name: 'Ask Jev', exact: true });
+    await expect(ask).toBeVisible();
+    await ask.click();
+    await expect(popup.locator('#jev-note')).toContainText('Jev: field 1 = username');
+    await expect(names(popup).getByRole('option', { name: primary, exact: true })).toBeVisible();
+    await names(popup).getByRole('option', { name: primary, exact: true }).click();
+    await expect(popup.locator('#status')).toHaveText(filled);
+    await expect(page.locator('#claim_field')).toHaveValue('synthetic-user');
+    await expect(page.locator('#ap_password')).toHaveValue('');
+    expect(await submitCount(page)).toBe(0);
+  } finally { await session.close(); }
+});
+
 test('native: Ask Jev is not offered for a login form that already has a username', async () => {
   const session = await launch({ unlock: true, approve: true });
   try {

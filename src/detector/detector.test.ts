@@ -229,3 +229,57 @@ test('login words in group context select identifier-first', () => {
   assert.equal(classifyGroup([field('e', 'email-identifier')], { text: ['ENTRAR'] }).selectedFlow, 'identifier-first');
   assert.equal(classifyGroup([field('e', 'email-identifier')], { text: [] }).selectedFlow, 'non-authentication');
 });
+
+test('mixed heading with one identifier and no visible password is identifier-first', () => {
+  const email = field('e', 'email-identifier');
+  const hiddenPassword = field('p', 'current-password', { visibleAtCollection: false });
+  for (const fields of [[email], [email, hiddenPassword]]) {
+    const group = classifyGroup(fields, { text: ['Sign in or create account', 'Continue'] });
+    assert.equal(group.selectedFlow, 'identifier-first');
+    assert.equal(group.need, 'identifier-only');
+    assert.deepEqual(group.blockers, []);
+    // The list fill for this step writes only the identifier, never the hidden password.
+    assert.deepEqual(assignFields(group, 'identifier').assignments, [{ handle: 'e', role: 'email-identifier', source: 'username' }]);
+  }
+  // Login and register words in separate texts are not a mixed heading.
+  assert.equal(classifyGroup([email], { text: ['Sign in', 'Create account'] }).selectedFlow, 'non-authentication');
+  assert.equal(classifyGroup([email], { text: ['Create account', 'Continue'] }).selectedFlow, 'non-authentication');
+  // A mixed heading with a visible current password is a login, not a contradiction.
+  const login = classifyGroup([email, field('p', 'current-password')], { text: ['Sign in or create account'] });
+  assert.equal(login.selectedFlow, 'login');
+  assert.deepEqual(assignFields(login, 'login').assignments.map((entry) => entry.handle), ['e', 'p']);
+});
+
+test('a rule-assigned identifier overrides a non-authentication context result', () => {
+  const targeted = field('e', 'email-identifier', { featureIds: ['rule:targeted'] });
+  for (const text of [['Create account'], ['Sign in or create account'], []]) {
+    const group = classifyGroup([targeted], { text });
+    assert.equal(group.selectedFlow, 'identifier-first', text.join(' '));
+    assert.deepEqual(assignFields(group, 'identifier').assignments.map((entry) => entry.handle), ['e']);
+  }
+  // With a visible current password the same rule gives a login that fills both.
+  const withPassword = classifyGroup([targeted, field('p', 'current-password')], { text: ['Create account'] });
+  assert.equal(withPassword.selectedFlow, 'login');
+  assert.deepEqual(assignFields(withPassword, 'login').assignments.map((entry) => entry.handle), ['e', 'p']);
+  // A hidden rule target never counts: it is not visible, so it is not active.
+  const hiddenTarget = field('e', 'email-identifier', { featureIds: ['rule:targeted'], visibleAtCollection: false });
+  assert.equal(classifyGroup([hiddenTarget], { text: ['Sign in'] }).selectedFlow, 'non-authentication');
+});
+
+test('search-only page and real registration are never turned into a sign-in fill', () => {
+  const search = field('q', 'other', { inputType: 'search' });
+  for (const text of [['Sign in'], ['Sign in or create account']]) {
+    const group = classifyGroup([search], { text });
+    assert.equal(group.selectedFlow, 'non-authentication');
+    assert.deepEqual(assignFields(group, 'identifier').assignments, []);
+  }
+  // A search control carrying a targeted marker still has no identifier role.
+  const targetedSearch = field('q', 'other', { inputType: 'search', featureIds: ['rule:targeted'] });
+  assert.equal(classifyGroup([targetedSearch], { text: ['Sign in'] }).selectedFlow, 'non-authentication');
+  const registration = classifyGroup(
+    [field('u', 'username'), field('n', 'new-password'), field('c', 'confirm-new-password')],
+    { text: ['Create account'] },
+  );
+  assert.equal(registration.selectedFlow, 'registration');
+  assert.equal(registration.need, 'new-secret-requested');
+});

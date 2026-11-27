@@ -55,15 +55,23 @@ export function compoundIdentifierRole(value: string): 'username' | 'email-ident
   return null;
 }
 
-function context(features: GroupFeatures): { login: boolean; register: boolean; reset: boolean; change: boolean; challenge: boolean; negative: boolean } {
-  const text = features.text.map(normalizeText).join(' ');
+function context(features: GroupFeatures): { login: boolean; register: boolean; reset: boolean; change: boolean; challenge: boolean; negative: boolean; mixed: boolean } {
+  const entries = features.text.map(normalizeText);
+  const text = entries.join(' ');
+  const loginPattern = word('sign\\s*in|log\\s*in|login|authenticate|continue|enter\\s*password|confirm\\s*your\\s*password|вход|войти|авторизация|iniciar\\s*sesi[oó]n|entrar|acceder');
+  const registerPattern = word('sign\\s*up|register|registration|create\\s*(an?\\s*)?account|join\\s*us|регистрация|зарегистрироваться|registrarse|crear\\s*(una\\s*)?cuenta');
   return {
-    login: word('sign\\s*in|log\\s*in|login|authenticate|continue|enter\\s*password|confirm\\s*your\\s*password|вход|войти|авторизация|iniciar\\s*sesi[oó]n|entrar|acceder').test(text),
-    register: word('sign\\s*up|register|registration|create\\s*(an?\\s*)?account|join\\s*us|регистрация|зарегистрироваться|registrarse|crear\\s*(una\\s*)?cuenta').test(text),
+    login: loginPattern.test(text),
+    register: registerPattern.test(text),
     reset: word('(reset|forgot|recover)\\s*(your\\s*)?password').test(text),
     change: word('(change|update)\\s*(your\\s*)?password').test(text),
     challenge: word('verification|verify|authentication|one\\s*time|otp|security\\s*code').test(text),
     negative: word('newsletter|subscribe|contact\\s*us|checkout|payment|shipping|search').test(text),
+    // One text naming both sign-in and create-account (for example the heading
+    // "Sign in or create account") is a mixed heading. Login and register words
+    // in separate elements (a sign-in heading plus a create-account button) are
+    // not mixed: that conflict stays contradictory.
+    mixed: entries.some((entry) => loginPattern.test(entry) && registerPattern.test(entry)),
   };
 }
 
@@ -161,6 +169,15 @@ export function classifyGroup(fields: readonly FieldObservation[], features: Gro
   const confirmation = role('confirm-new-password');
   const otp = role('otp') + role('otp-slot');
   const ctx = context(features);
+  // A rule (Jev or a saved mapping) that assigns an identifier to a visible,
+  // editable field is explicit evidence of a sign-in step. It overrides a
+  // non-authentication result from context words alone. Hard blocks do not
+  // move: `active` already holds only visible, editable fields, a search
+  // control never counts here, and contradictory roles stay blockers below.
+  const targetedIdentifier = active.some((field) => field.featureIds.includes('rule:targeted')
+    && (field.semanticRole === 'username' || field.semanticRole === 'email-identifier')
+    && field.inputType !== 'search' && !field.featureIds.includes('search-control')
+    && !field.featureIds.includes('contradictory-semantics'));
   const blockers: string[] = [];
   const hypotheses: { flow: AuthFlow; score: number }[] = [];
   const candidate = (flow: AuthFlow, score: number): void => { hypotheses.push({ flow, score }); };
@@ -176,10 +193,16 @@ export function classifyGroup(fields: readonly FieldObservation[], features: Gro
     if (confirmation && !fresh) blockers.push('unpaired-confirmation');
   } else if (current) {
     candidate(identifiers ? 'login' : 'reauthentication', 100);
-    if (ctx.register || ctx.reset) blockers.push('contradictory-flow');
+    // A mixed heading, or a rule-assigned identifier, shows a sign-in step with
+    // a current password: the register word in it is not a contradiction. A
+    // reset word, or register and login words from separate elements, stays so.
+    if ((ctx.register || ctx.reset) && !(!ctx.reset && ctx.register && (ctx.mixed || targetedIdentifier))) blockers.push('contradictory-flow');
   } else if (otp) candidate('otp-challenge', 100);
   else if (role('recovery-code')) candidate('recovery-challenge', 100);
-  else if (identifiers && ctx.login && !ctx.negative && !ctx.register) candidate('identifier-first', 90);
+  // No visible new or confirm password reaches this branch (they are handled
+  // above), so one identifier with a mixed heading is an email-first sign-in
+  // step, and a rule-assigned identifier needs no login word at all.
+  else if (identifiers && !ctx.negative && (targetedIdentifier || (ctx.login && (!ctx.register || ctx.mixed)))) candidate('identifier-first', targetedIdentifier ? 95 : 90);
   else if (identifiers && active.some((field) => field.autocomplete.detail === 'username') && !ctx.negative && !ctx.register) candidate('identifier-first', 65);
   else candidate('non-authentication', 80);
   if (ctx.negative && (current || fresh || otp)) { candidate('non-authentication', 90); blockers.push('contradictory-flow'); }

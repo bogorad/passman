@@ -111,8 +111,13 @@ toolbar popup has it. A click is the only trigger. See the
 5. The content script turns the roles into rules of the same format as a manual
    mapping. A rule is kept only when its selector finds exactly the chosen
    element. The rules apply to this document, so the form is a sign-in form to
-   fill. The user picks a login, Dux asks for approval ("Field roles from Jev."),
-   and the fill goes the normal way.
+   fill. A rule that assigns an identifier (and optionally a current password)
+   to visible, editable fields makes the group fillable in the toolbar popup
+   even when context words alone gave `non-authentication`: the popup then
+   lists the matching logins for that frame. Hard blocks still win: a search,
+   captcha, hidden or disabled field never gets a value. The user picks a
+   login, Dux asks for approval ("Field roles from Jev."), and the fill goes
+   the normal way.
 6. After a complete fill that used these rules, the worker saves them through the
    broker as field mappings. It asks no question. A rule has the page path as its
    scope and its ID depends on origin, frame, path and role, so a new answer
@@ -268,6 +273,20 @@ Keep role scores, flow hypotheses, and credential need separate. Distinguish
 identifiers, current/new passwords, confirmations, OTP, PINs, recovery codes,
 payment codes, and non-login controls. Masking alone is insufficient.
 Conflicts, unsupported controls, incomplete collection, and ties cause abstention.
+
+Mixed heading: one text that names both sign-in and create-account (for
+example the heading "Sign in or create account") does not block sign-in when
+the fields show a sign-in step: one visible identifier and no visible
+new-password or confirmation field. With no visible password that step is
+`identifier-first` and a list fill writes only the identifier; with a visible
+current password it is a login. Login and registration words in separate
+elements (a sign-in heading plus a create-account button) are not a mixed
+heading and stay contradictory. Only visible, editable fields count toward a
+flow: a password input that is not visible neither counts nor gets a value,
+and hidden inputs and non-editable controls such as a country-code `select`
+do not change the flow. A real registration form (identifier, new password
+and confirmation under a create-account heading) stays `registration`, and a
+search box alone is never made fillable by context words.
 
 Focus or explicit selection chooses one local group. Multiple plausible groups
 need user selection. Bound assignment within that group. Saved passwords target
