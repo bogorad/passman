@@ -10,9 +10,6 @@ import (
 	"time"
 )
 
-// Under -race each fake rbw call starts a slow process, so the tests that run
-// the real adapter read with a long deadline and keep their request count low.
-
 const (
 	dtLogin = "018f2e42-aaaa-7bbb-8ccc-0123456789ab" // syntheticItemID
 	dtNote  = "018f2e42-bbbb-7bbb-8ccc-0123456789ab"
@@ -55,6 +52,7 @@ func reqField(id, item string, index int) string {
 	return fmt.Sprintf(`{"version":"passman-dux/4","type":"field","id":%q,"itemId":%q,"index":%d}`, id, item, index)
 }
 
+// readLong keeps the original wire line for escaping and disclosure checks.
 func (c *duxClient) readLong() (string, map[string]any) {
 	c.t.Helper()
 	_ = c.c.SetReadDeadline(time.Now().Add(90 * time.Second))

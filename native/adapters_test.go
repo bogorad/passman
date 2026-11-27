@@ -176,7 +176,17 @@ func fixtureCommand(t *testing.T) Command {
 			t.Errorf("rbw was called in a forbidden form: %q", data)
 		}
 	})
-	return Command{Path: os.Args[0], Environment: []string{"PASSSMAN_COMMAND_FIXTURE=1", "PASSSMAN_COMMAND_DIR=" + dir}, Timeout: 5 * time.Second}
+	return Command{
+		Path: os.Args[0],
+		Environment: []string{
+			"PASSSMAN_COMMAND_FIXTURE=1",
+			"PASSSMAN_COMMAND_DIR=" + dir,
+			// Each child handles one command synchronously. The race runtime's
+			// default one-second exit sleep would delay every fixture call.
+			"GORACE=atexit_sleep_ms=0",
+		},
+		Timeout: 5 * time.Second,
+	}
 }
 func TestCommandBoundsAndRedactsFailures(t *testing.T) {
 	command := fixtureCommand(t)
