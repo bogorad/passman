@@ -160,6 +160,20 @@ func TestIndexDefaultMatchTypeFromConfiguration(t *testing.T) {
 	}
 }
 
+func TestExplorerMatchesUsesTheConfiguredDefaultMatchType(t *testing.T) {
+	entries := []string{listEntry(1, "default", "https://paypal.com/")}
+	r, _ := indexRBW(t, entries, nil)
+	ids, err := r.ExplorerMatches(context.Background(), "https://www.paypal.com/login?next=1")
+	if err != nil || len(ids) != 1 {
+		t.Fatalf("base-domain explorer match: ids=%v err=%v", ids, err)
+	}
+	r.DefaultMatch = MatchExact
+	ids, err = r.ExplorerMatches(context.Background(), "https://www.paypal.com/login?next=1")
+	if err != nil || len(ids) != 0 {
+		t.Fatalf("exact explorer match: ids=%v err=%v", ids, err)
+	}
+}
+
 func TestSourceADecodesNoSecrets(t *testing.T) {
 	banned := []string{"password", "notes", "totp", "value", "history", "passkey", "fido", "secret", "key", "card", "ssn"}
 	var walk func(reflect.Type, string)
@@ -392,7 +406,7 @@ func TestFrameURLNeverLoggedStoredOrReturned(t *testing.T) {
 	if _, err := r.Matches(context.Background(), fixtureOrigin, "https://other.example.test/"+secret); err == nil || strings.Contains(err.Error(), secret) {
 		t.Fatal("error names the URL")
 	}
-	if _, err := decodeRequest([]byte(`{"version":"passsman/4","type":"native-match","requestId":"r","frameUrl":"`+frameURL+`#`+secret+`","context":{}}`), true); err == nil || strings.Contains(err.Error(), secret) {
+	if _, err := decodeRequest([]byte(`{"version":"passsman/5","type":"native-match","requestId":"r","frameUrl":"`+frameURL+`#`+secret+`","context":{}}`), true); err == nil || strings.Contains(err.Error(), secret) {
 		t.Fatal("decode error names the URL")
 	}
 	setRBWUnlocked(t, command, false)

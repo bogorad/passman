@@ -6,8 +6,8 @@ ADR](docs/adr/host-owns-the-vault.md) and the [source status](IMPLEMENTATION-STA
 ## Page and browser
 
 Treat the page as hostile. It controls the form, labels, layout, and event
-handlers. It can imitate the field button or trick the user into choosing an
-identity in Chrome. A click in Chrome only starts a request. Form detection
+handlers. It can trick the user into choosing an identity in Chrome. A click
+in Chrome only starts a request. Form detection
 uses bounded field metadata and empty or non-empty state.
 
 The broker owns matching. It sends item names and selection IDs for the
@@ -20,17 +20,16 @@ items for each tab's top frame URL, without the fragment. So the broker sees eve
 top URL that the user visits, also in private windows. A URL can hold a token in
 its path or query. The broker uses it for one request only. It does not log or
 store it, and it puts it in no error. The approval and the fill stay bound to the
-origin and the document. The
-in-field button shows only when its frame has a count above 0, or when the
-vault is locked. So a page can learn that the user has a saved login for its
-own origin. Bitwarden shows the same information. With a Base domain match
+origin and the document. A page can learn that the user has a saved login for its own origin.
+Bitwarden shows the same information. With a Base domain match
 type, every subdomain of the registrable domain also sees the item name in the
 list. The Dux popup shows the exact host before a fill.
 
-The broker can ask the extension for the origin of the active tab, as a
-filter hint for the Dux explorer. The extension sends an origin and a focus
-time only. It stores no origin, and it answers `null` for private windows.
-The hint grants nothing.
+The broker can ask the extension for the URL of the active tab, without its
+fragment, as a filter hint for the Dux explorer. The extension sends the URL
+and a focus time only. It stores no URL, and it answers `null` for private
+windows. The broker applies the saved URI match type, then sends the URL origin
+as the Dux filter label. The hint grants nothing.
 
 The Dux Shell popup is the trusted approval check. It opens from the Passman
 icon outside Chrome. It shows the item name and target site.

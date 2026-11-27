@@ -196,7 +196,7 @@ func (r *RBWBackend) warm() {
 
 // matching returns the Login items that match the frame, and the cache
 // revision it used. frameURL is used here only. It is not logged or stored.
-func (r *RBWBackend) matching(ctx context.Context, origin, frameURL string) ([]indexItem, string, error) {
+func (r *RBWBackend) matching(ctx context.Context, origin, frameURL string, hideEmpty bool) ([]indexItem, string, error) {
 	if !ValidOrigin(origin) {
 		return nil, "", errInvalid
 	}
@@ -223,6 +223,12 @@ func (r *RBWBackend) matching(ctx context.Context, origin, frameURL string) ([]i
 	}
 	var found []indexItem
 	for _, item := range idx.items {
+		// Items with neither credential cannot be filled. Keep them out of
+		// both the name list and the count while retaining one-sided items so
+		// release can return the existing no-username or no-password result.
+		if hideEmpty && item.NoUsername && item.NoPassword {
+			continue
+		}
 		for _, u := range item.URIs {
 			t := u.T
 			if !u.Set {
@@ -244,7 +250,7 @@ func (r *RBWBackend) matching(ctx context.Context, origin, frameURL string) ([]i
 // match type of each URI. Item.Revision changes when the item or the cache
 // changes.
 func (r *RBWBackend) Matches(ctx context.Context, origin, frameURL string) ([]Item, error) {
-	found, revision, err := r.matching(ctx, origin, frameURL)
+	found, revision, err := r.matching(ctx, origin, frameURL, true)
 	if err != nil {
 		return nil, err
 	}
@@ -259,8 +265,29 @@ func (r *RBWBackend) Matches(ctx context.Context, origin, frameURL string) ([]It
 
 // Count returns the number of items Matches would return.
 func (r *RBWBackend) Count(ctx context.Context, origin, frameURL string) (int, error) {
-	found, _, err := r.matching(ctx, origin, frameURL)
+	found, _, err := r.matching(ctx, origin, frameURL, true)
 	return len(found), err
+}
+
+// ExplorerMatches returns IDs whose saved URIs match the transient explorer
+// hint URL. The URL is used only for this request and is never retained.
+func (r *RBWBackend) ExplorerMatches(ctx context.Context, frameURL string) (map[string]struct{}, error) {
+	if _, ok := parseFrameURL(frameURL, ""); !ok {
+		return nil, errInvalid
+	}
+	origin, ok := frameURLOrigin(frameURL)
+	if !ok {
+		return nil, errInvalid
+	}
+	found, _, err := r.matching(ctx, origin, frameURL, false)
+	if err != nil {
+		return nil, err
+	}
+	ids := make(map[string]struct{}, len(found))
+	for _, item := range found {
+		ids[item.ID] = struct{}{}
+	}
+	return ids, nil
 }
 
 // listEntries is the one place that reads `rbw list --raw` for the index.

@@ -256,16 +256,31 @@ func TestIndexFlagsFromGet(t *testing.T) {
 	writeGet(t, command, idN(3), doc(`""`, `"SECRET-PW"`))
 	writeGet(t, command, idN(4), doc(`null`, `""`))
 	items, err := r.Matches(context.Background(), "https://paypal.com", "https://paypal.com/")
-	if err != nil || len(items) != 4 {
+	if err != nil || len(items) != 3 {
 		t.Fatal(items, err)
+	}
+	if count, err := r.Count(context.Background(), "https://paypal.com", "https://paypal.com/"); err != nil || count != 3 {
+		t.Fatalf("count = %d, %v", count, err)
 	}
 	got := map[string][2]bool{}
 	for _, item := range items {
 		got[item.ID] = [2]bool{item.NoUsername, item.NoPassword}
 	}
-	want := map[string][2]bool{idN(1): {false, false}, idN(2): {false, true}, idN(3): {true, false}, idN(4): {true, true}}
+	want := map[string][2]bool{idN(1): {false, false}, idN(2): {false, true}, idN(3): {true, false}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatal(got)
+	}
+	r.imu.Lock()
+	var empty indexItem
+	for _, item := range r.index.items {
+		if item.ID == idN(4) {
+			empty = item
+			break
+		}
+	}
+	r.imu.Unlock()
+	if !empty.NoUsername || !empty.NoPassword {
+		t.Fatalf("empty item flags lost: %+v", empty)
 	}
 	r.imu.Lock()
 	dump := fmt.Sprintf("%+v", r.index.items)

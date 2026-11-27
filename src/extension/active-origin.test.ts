@@ -21,17 +21,17 @@ test('query validation accepts only the exact shape', () => {
   assert.ok(parseActiveOriginQuery({ ...query, requestId: 'h-' + 'a'.repeat(64) }));
 });
 
-test('answer shape is fixed and origin must be canonical', () => {
-  const answer = activeOriginAnswer('h-1', { origin: 'https://example.com', focusedAt: 5 });
-  assert.deepEqual(Object.keys(answer).sort(), ['focusedAt', 'origin', 'requestId', 'type', 'version']);
-  assert.deepEqual(activeOriginAnswer('h-1', null), { version: CONTRACT_VERSION, type: 'native-active-origin', requestId: 'h-1', origin: null, focusedAt: null });
+test('answer shape is fixed and URL must be fragment-free HTTP(S)', () => {
+  const answer = activeOriginAnswer('h-1', { url: 'https://example.com/path?q=1', focusedAt: 5 });
+  assert.deepEqual(Object.keys(answer).sort(), ['focusedAt', 'requestId', 'type', 'url', 'version']);
+  assert.deepEqual(activeOriginAnswer('h-1', null), { version: CONTRACT_VERSION, type: 'native-active-origin', requestId: 'h-1', url: null, focusedAt: null });
   const base = { version: CONTRACT_VERSION, type: 'native-active-origin', requestId: 'h-1' };
-  for (const origin of ['https://example.com/path', 'https://example.com?q=1', 'ftp://example.com', 'https://example.com:443', 'chrome://settings', 'https://u:p@example.com', 'example.com'])
-    assert.throws(() => parseActiveOriginAnswer({ ...base, origin, focusedAt: 1 }), TypeError, origin);
-  assert.throws(() => parseActiveOriginAnswer({ ...base, origin: 'https://example.com', focusedAt: null }));
-  assert.throws(() => parseActiveOriginAnswer({ ...base, origin: null, focusedAt: 1 }));
-  assert.throws(() => parseActiveOriginAnswer({ ...base, origin: null, focusedAt: null, tabId: 1 }));
-  assert.throws(() => parseActiveOriginAnswer({ ...base, origin: 'https://example.com', focusedAt: 1.5 }));
+  for (const url of ['https://example.com/path#fragment', 'https://example.com?q=1#fragment', 'ftp://example.com', 'https://example.com:443', 'chrome://settings', 'https://u:p@example.com', 'example.com'])
+    assert.throws(() => parseActiveOriginAnswer({ ...base, url, focusedAt: 1 }), TypeError, url);
+  assert.throws(() => parseActiveOriginAnswer({ ...base, url: 'https://example.com/path', focusedAt: null }));
+  assert.throws(() => parseActiveOriginAnswer({ ...base, url: null, focusedAt: 1 }));
+  assert.throws(() => parseActiveOriginAnswer({ ...base, url: null, focusedAt: null, tabId: 1 }));
+  assert.throws(() => parseActiveOriginAnswer({ ...base, url: 'https://example.com', focusedAt: 1.5 }));
 });
 
 interface FakeTab { url?: string | undefined; incognito: boolean }
@@ -44,13 +44,13 @@ function fake(over: Partial<ActiveOriginChrome> & { tabs?: FakeTab[]; windows?: 
   };
 }
 
-test('answer carries only the origin and the focus time', async () => {
+test('answer carries the fragment-free URL and focus time', async () => {
   const tracker = new FocusTracker(fake(), () => 1234);
   await tracker.focusChanged(1);
   const answer = await answerActiveOrigin(parseActiveOriginQuery(query)!, tracker);
-  assert.deepEqual(answer, { version: CONTRACT_VERSION, type: 'native-active-origin', requestId: 'h-abc-123', origin: 'https://example.com', focusedAt: 1234 });
+  assert.deepEqual(answer, { version: CONTRACT_VERSION, type: 'native-active-origin', requestId: 'h-abc-123', url: 'https://example.com/a/b?q=secret', focusedAt: 1234 });
   const text = JSON.stringify(answer);
-  assert.ok(!text.includes('secret') && !text.includes('/a/b') && !text.includes('tab'));
+  assert.ok(text.includes('secret') && text.includes('/a/b') && !text.includes('#h') && !text.includes('tab'));
 });
 
 test('private window and private tab answer null', async () => {
@@ -66,7 +66,7 @@ test('the incognito instance always answers null', async () => {
   const tracker = new FocusTracker(fake({ incognitoContext: true }));
   await tracker.focusChanged(1);
   const answer = await answerActiveOrigin(parseActiveOriginQuery(query)!, tracker);
-  assert.equal(answer.origin, null);
+  assert.equal(answer.url, null);
   assert.equal(answer.focusedAt, null);
 });
 
@@ -89,14 +89,14 @@ test('focus loss keeps the last normal window; a private window does not replace
   clock = 20;
   await tracker.focusChanged(-1);
   await tracker.focusChanged(2);
-  assert.deepEqual(await tracker.current(), { origin: 'https://example.com', focusedAt: 10 });
+  assert.deepEqual(await tracker.current(), { url: 'https://example.com/a/b?q=secret', focusedAt: 10 });
 });
 
 test('a hung Chrome call answers null within the timeout', async () => {
   const tracker = new FocusTracker(fake({ activeTabs: () => new Promise(() => {}) }));
   await tracker.focusChanged(1);
   const answer = await answerActiveOrigin(parseActiveOriginQuery(query)!, tracker, 20);
-  assert.equal(answer.origin, null);
+  assert.equal(answer.url, null);
 });
 
 class FakePort {
@@ -134,10 +134,10 @@ test('queries and unknown frames do not disturb a pending request', async () => 
   await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(drops.length, 0);
   assert.equal(port.disconnected, 0);
-  const answers = port.sent.slice(1) as { type: string; requestId: string; origin: string | null }[];
+  const answers = port.sent.slice(1) as { type: string; requestId: string; url: string | null }[];
   assert.deepEqual(answers.map((a) => a.type), ['native-active-origin']);
   assert.deepEqual(answers.map((a) => a.requestId), ['h-abc-123']);
-  assert.equal(answers[0]!.origin, 'https://example.com');
+  assert.equal(answers[0]!.url, 'https://example.com/a/b?q=secret');
   let settled = false;
   void pending.then(() => { settled = true; }, () => { settled = true; });
   await new Promise((resolve) => setTimeout(resolve, 5));

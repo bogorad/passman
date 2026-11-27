@@ -1,5 +1,5 @@
 import { CONTRACT_VERSION, parseBrowserContext, parseFillGrant, parseFillPlan, type BrowserContext, type FillGrant, type FillPlan, type LockStateMessage, type OperationIdentity } from './index.js';
-import { canonicalWebOrigin } from '../chrome/frames.js';
+import { canonicalWebOrigin, frameUrlWithoutFragment } from '../chrome/frames.js';
 
 /** One saved login offered for the current site. `name` is the host display
  * string only. It is never a password and the browser never persists it. */
@@ -398,7 +398,8 @@ export interface ActiveOriginAnswer {
   readonly version: typeof CONTRACT_VERSION;
   readonly type: 'native-active-origin';
   readonly requestId: string;
-  readonly origin: string | null;
+  /** The active tab URL without its fragment. */
+  readonly url: string | null;
   readonly focusedAt: number | null;
 }
 const HINT_REQUEST_ID = /^h-[A-Za-z0-9-]{1,64}$/;
@@ -416,19 +417,19 @@ export function parseActiveOriginQuery(value: unknown): ActiveOriginQuery | null
 }
 
 export function parseActiveOriginAnswer(value: unknown): ActiveOriginAnswer {
-  const v = record(value, ['version', 'type', 'requestId', 'origin', 'focusedAt']);
+  const v = record(value, ['version', 'type', 'requestId', 'url', 'focusedAt']);
   if (Object.keys(v).length !== 5 || v.version !== CONTRACT_VERSION || v.type !== 'native-active-origin') throw new TypeError('invalid active origin answer');
   if (typeof v.requestId !== 'string' || !HINT_REQUEST_ID.test(v.requestId)) throw new TypeError('invalid active origin request id');
-  if (v.origin === null && v.focusedAt === null) return { version: CONTRACT_VERSION, type: 'native-active-origin', requestId: v.requestId, origin: null, focusedAt: null };
-  if (typeof v.origin !== 'string' || canonicalWebOrigin(v.origin) !== v.origin) throw new TypeError('invalid active origin');
+  if (v.url === null && v.focusedAt === null) return { version: CONTRACT_VERSION, type: 'native-active-origin', requestId: v.requestId, url: null, focusedAt: null };
+  if (typeof v.url !== 'string' || new TextEncoder().encode(v.url).length > MAX_FRAME_URL || frameUrlWithoutFragment(v.url) !== v.url) throw new TypeError('invalid active tab URL');
   if (typeof v.focusedAt !== 'number' || !Number.isSafeInteger(v.focusedAt) || v.focusedAt < 0) throw new TypeError('invalid active origin time');
-  return { version: CONTRACT_VERSION, type: 'native-active-origin', requestId: v.requestId, origin: v.origin, focusedAt: v.focusedAt };
+  return { version: CONTRACT_VERSION, type: 'native-active-origin', requestId: v.requestId, url: v.url, focusedAt: v.focusedAt };
 }
 
-/** Answer with an origin and its focus time, or with null for both. Any
+/** Answer with a URL and its focus time, or with null for both. Any
  * doubt must call this with null. */
-export function activeOriginAnswer(requestId: string, hint: { readonly origin: string; readonly focusedAt: number } | null): ActiveOriginAnswer {
-  return parseActiveOriginAnswer({ version: CONTRACT_VERSION, type: 'native-active-origin', requestId, origin: hint?.origin ?? null, focusedAt: hint?.focusedAt ?? null });
+export function activeOriginAnswer(requestId: string, hint: { readonly url: string; readonly focusedAt: number } | null): ActiveOriginAnswer {
+  return parseActiveOriginAnswer({ version: CONTRACT_VERSION, type: 'native-active-origin', requestId, url: hint?.url ?? null, focusedAt: hint?.focusedAt ?? null });
 }
 
 export function filledRequest(requestId: string, grantId: string, status: FillReportStatus, completedHandles: readonly string[]): BrokerRequest {

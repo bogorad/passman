@@ -15,9 +15,13 @@ passkeys are outside version 1. Detection still distinguishes those roles.
 
 ## User interaction
 
-An in-field button and toolbar button open the same matching identity list.
+The toolbar button opens the matching identity list. The in-field button is
+removed for now. Beads issue `passman-diu` tracks bringing it back.
 Each row shows the item name exactly as `rbw list --raw` returns it in
 `.name`. That output has no password. Passman does not change the name.
+The Chrome list and its toolbar count omit items that have neither a username
+nor a password.
+Beads issue `passman-466` tracks later support for passkey-only items.
 
 An item matches when one of its saved URIs matches the recipient frame URL by
 the Bitwarden match type of that URI (Base domain, Host, Starts with, Exact,
@@ -38,7 +42,10 @@ empty value gives `no-username` or `no-password`. With Base domain, every subdom
 registrable domain sees the item name in the list. The Dux popup shows the
 exact host before a fill.
 
-The broker sends matching names only while `rbw` is unlocked.
+The broker sends matching names only while `rbw` is unlocked. It excludes an
+item with neither a username nor a password from `native-match` and
+`native-count`. An item that has only one value stays in the list and gives
+`no-username` or `no-password` when that value is needed.
 Otherwise, the list shows “Vault locked — click the Passman icon in the Dux
 bar”.
 
@@ -47,11 +54,16 @@ Passive lookup gets a count only. For each tab, the worker sends
 active, when the top frame registers or changes, and when the vault status
 changes. The broker returns a number and no names or IDs. The toolbar badge
 shows the number (`99+` above 99), nothing for 0, and `!` when the vault is
-locked. The in-field button shows only when its frame has a count above 0, or
-when the vault is locked. Names come only after a click (`native-match`).
+locked. Names come only after a click (`native-match`).
 The broker answers from the match index. It sees each top frame URL that the
 user visits, without the fragment. It uses the URL for that one request. It does
 not log or store it. The count also shows in private windows.
+
+When the Dux explorer opens, the broker asks the extension for the active tab
+URL without its fragment. The extension answers only for the last-focused
+normal window. The broker applies the same Bitwarden match-type rule to that
+URL, uses the matching items as the initial explorer filter, and sends only the
+origin as the filter label. It keeps the URL for that request only.
 
 Selection sends an item ID, validated context, and a plan without values to the
 Go broker. It checks the request and asks Dux Shell for a popup from its Passman
@@ -65,8 +77,7 @@ step, or manual field. Chrome selection starts the request. The Dux popup
 grants approval. An absent Dux plugin causes immediate refusal with a clear
 extension message.
 
-The field button uses a closed shadow root and object identity for UI isolation.
-The page can cover or imitate it. The Dux popup is the trusted approval surface.
+The Dux popup is the trusted approval surface.
 
 ### Ask Jev
 
@@ -368,7 +379,7 @@ Remote executable rules and DOM inference are excluded.
 
 Native messaging uses UTF-8 JSON with a four-byte little-endian length prefix
 on Linux. The [TypeScript contract](src/contracts/broker.ts) and
-[Go protocol](native/protocol.go) use literal version `passsman/4` and a
+[Go protocol](native/protocol.go) use literal version `passsman/5` and a
 64,000-byte limit. Validate fields, types, enums, origins, duplicate keys, and
 unknown keys before host operations. Malformed transport ends the connection.
 Reserve stdout for frames.
@@ -389,7 +400,7 @@ lists the message types and error codes.
 | Mappings (`native-mappings-list`, `native-mapping-put`, `native-mapping-delete`) | An optional origin and cursor; one mapping definition; or a mapping ID. | `native-mappings` (a page of definitions and `next`), `native-mapping-saved`, `native-mapping-deleted`, or `mappings-unavailable`, `mappings-full`. |
 | Diagnostics (`native-diag`) | One event of a fixed kind: origins and fixed codes only. Sent only when the status says `diagnostics: true`. | `native-diagnosed`, `diagnostics-off`, or `rate-limited`. |
 | Cancel (`native-cancel`) | Grant identity. | Cancellation result. |
-| Active origin | Broker to extension: `native-active-origin-query`. | Extension to broker: `native-active-origin` with the origin and focus time, or `null`. Used for the explorer filter hint. |
+| Active tab URL | Broker to extension: `native-active-origin-query`. | Extension to broker: `native-active-origin` with the fragment-free URL and focus time, or `null`. The broker uses it once for the explorer filter and returns its origin as the Dux label. |
 
 `native-lock` returns a status and changes nothing. `native-unlock` is
 rejected with `unsupported-operation`. Both exist for old extensions only.
@@ -442,7 +453,7 @@ persistent limits, green-state approval, sleep expiry, and retained authorizatio
 after screen lock or idle time. Synthetic tests need separate live evidence.
 
 Test the packaged extension in desktop Google Chrome with synthetic credentials
-first. Exercise both buttons, item names, live Dux UI, and direct delivery.
+first. Exercise the toolbar button, item names, live Dux UI, and direct delivery.
 Record versions, permissions, source/build identity, results, limits, and rollback.
 Measure recognition, abstention, fill, mutation latency, work slices, and memory.
 DOM-only tests do not prove the packaged UI or `logind` handling.

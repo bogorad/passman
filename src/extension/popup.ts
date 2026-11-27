@@ -1,4 +1,4 @@
-import { EXTENSION_VERSION, explain, explainOutcome, jevLine, jevOffered, jevSignInLine, parseJevReply, parseMatchesReply, parseOutcome, parseStatus, type FrameSummary, type PopupSnapshot } from './protocol.js';
+import { EXTENSION_VERSION, explain, explainOutcome, jevLine, jevOffered, jevSignInLine, parseJevReply, parseMatchesReply, parseOutcome, parseStatus, popupGroup, type FrameSummary, type PopupSnapshot } from './protocol.js';
 import type { ManualPreview } from '../rules/manual.js';
 import { renderMatches } from './matches-ui.js';
 import { installMappingUI } from './mapping-ui.js';
@@ -91,26 +91,27 @@ async function load(): Promise<void> {
     const state = parseStatus(snapshot.status);
     if (!state.available) { status.textContent = explain('native-unavailable'); return; }
     let shown = false;
+    let ambiguous = false;
     for (const frame of snapshot.frames) {
-      const groups = frame.groups.filter((group) => fillable.has(group.flow));
-      if (!groups.length) continue;
+      const fillableGroups = frame.groups.filter((group) => fillable.has(group.flow));
+      if (!fillableGroups.length) continue;
+      const group = popupGroup(frame, fillable);
+      if (!group) { ambiguous = true; continue; }
       const reply = parseMatchesReply(await send({ type: 'matches', context: frame.context }));
-      for (const group of groups) {
-        shown = true;
-        const section = document.createElement('section');
-        const title = document.createElement('h2');
-        const flowName = flowNames[group.flow] ?? 'Sign in';
-        title.textContent = frame.context.frameOrigin === frame.context.topOrigin ? flowName : `${flowName} — ${frame.context.frameOrigin}`;
-        const body = document.createElement('div');
-        section.append(title, body);
-        forms.append(section);
-        renderMatches(document, body, reply, {
-          onPick: (itemId) => { void pick(frame.context, group.groupHandle, itemId); },
-          onClose: () => window.close(),
-        });
-      }
+      shown = true;
+      const section = document.createElement('section');
+      const title = document.createElement('h2');
+      const flowName = flowNames[group.flow] ?? 'Sign in';
+      title.textContent = frame.context.frameOrigin === frame.context.topOrigin ? flowName : `${flowName} — ${frame.context.frameOrigin}`;
+      const body = document.createElement('div');
+      section.append(title, body);
+      forms.append(section);
+      renderMatches(document, body, reply, {
+        onPick: (itemId) => { void pick(frame.context, group.groupHandle, itemId); },
+        onClose: () => window.close(),
+      });
     }
-    if (!shown) status.textContent = explain('no-authentication-group');
+    if (!shown) status.textContent = explain(ambiguous ? 'ambiguous-group' : 'no-authentication-group');
     renderJev(snapshot.frames);
   } catch { status.textContent = explain('missing-permission'); }
 }

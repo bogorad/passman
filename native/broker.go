@@ -572,6 +572,9 @@ func (s *Session) match(ctx context.Context, c BrowserContext, frameURL string) 
 	}
 	out := make([]MatchItem, 0, len(items))
 	for _, item := range items {
+		if item.NoUsername && item.NoPassword {
+			continue
+		}
 		if item.Origin != c.FrameOrigin || !validText(item.ID, 512) || !validText(item.Label, 512) {
 			continue
 		}

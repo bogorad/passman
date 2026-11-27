@@ -1,5 +1,5 @@
 import { test, expect, chromium, type BrowserContext, type Page, type Worker } from '@playwright/test';
-import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { access, cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { startFixtureServer } from '../fixture-server.js';
 
@@ -15,6 +15,7 @@ const extension = path.resolve('build/extension');
 const nativeHost = path.resolve('build/passsman-fixture-host');
 const alwaysYesHost = path.resolve('build/passsman-e2e-shim');
 const scratchRoot = path.resolve('tmp/playwright-native');
+const missingHostExtension = path.join(scratchRoot, 'missing-host-extension');
 const unavailable = 'Password manager unavailable. The host connection is not available.';
 const filled = 'The selected fields were filled. The form was not submitted.';
 const declined = 'The host did not approve this fill.';
@@ -38,6 +39,7 @@ interface HostOptions {
 interface BrowserSession {
   context: BrowserContext;
   worker: Worker;
+  extensionId: string;
   directory: string;
   close(): Promise<void>;
 }
@@ -63,6 +65,7 @@ function environment(configHome: string, directory: string, host?: HostOptions):
 async function launch(host?: HostOptions): Promise<BrowserSession> {
   const directory = await mkdtemp(path.join(scratchRoot, 'native-'));
   const configHome = path.join(directory, 'config');
+  const extensionPath = host?.absent ? missingHostExtension : extension;
   // Chromium resolves user native hosts beneath its chosen user data directory.
   const profile = path.join(configHome, 'chromium');
   let context: BrowserContext | undefined;
@@ -87,7 +90,7 @@ async function launch(host?: HostOptions): Promise<BrowserSession> {
       viewport: null,
       ...(executablePath ? { executablePath } : { channel: 'chromium' }),
       env: environment(configHome, directory, host),
-      args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`, '--enable-unsafe-extension-debugging',
+      args: [`--disable-extensions-except=${extensionPath}`, `--load-extension=${extensionPath}`, '--enable-unsafe-extension-debugging',
         ...(process.env.PASSSMAN_HEADED === '1' ? ['--ozone-platform=x11'] : [])],
     });
     const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker');
@@ -95,6 +98,7 @@ async function launch(host?: HostOptions): Promise<BrowserSession> {
     return {
       context: liveContext,
       worker,
+      extensionId: new URL(worker.url()).host,
       directory,
       close: async () => {
         try { await liveContext.close(); }
@@ -114,6 +118,10 @@ test.beforeAll(async () => {
   await access(nativeHost);
   await access(alwaysYesHost);
   await mkdir(scratchRoot, { recursive: true });
+  await cp(extension, missingHostExtension, { recursive: true });
+  const missingManifest = JSON.parse(await readFile(path.join(missingHostExtension, 'manifest.json'), 'utf8')) as Record<string, unknown>;
+  delete missingManifest.key;
+  await writeFile(path.join(missingHostExtension, 'manifest.json'), `${JSON.stringify(missingManifest, null, 2)}\n`);
   server = await startFixtureServer();
   try {
     // Chrome derives an unpacked extension ID from its build path. Discover it
@@ -126,6 +134,7 @@ test.beforeAll(async () => {
       expect(manifest.name).toBe('Passman');
       expect(manifest.permissions).toContain('nativeMessaging');
       expect(manifest.action?.default_popup).toBe('popup.html');
+      expect(discovery.extensionId).toBe(extensionId);
     } finally { await discovery.close(); }
   } catch (error) {
     await server.close();
@@ -133,7 +142,11 @@ test.beforeAll(async () => {
   }
 });
 
-test.afterAll(async () => { if (server) await server.close(); });
+test.afterAll(async () => {
+  if (server) await server.close();
+  await rm(missingHostExtension, { recursive: true, force: true });
+  await rm(scratchRoot, { recursive: true, force: true });
+});
 
 async function openPopup(session: BrowserSession, page: Page): Promise<Page> {
   await page.bringToFront();
@@ -150,9 +163,9 @@ async function openPopup(session: BrowserSession, page: Page): Promise<Page> {
   // The browser-level session is disposed when the isolated browser closes.
   const [popup] = await Promise.all([
     session.context.waitForEvent('page', { timeout: 5000 }),
-    (actions.send as (method: string, params: unknown) => Promise<unknown>)('Extensions.triggerAction', { id: extensionId, targetId: tab.targetId }),
+    (actions.send as (method: string, params: unknown) => Promise<unknown>)('Extensions.triggerAction', { id: session.extensionId, targetId: tab.targetId }),
   ]);
-  await expect(popup).toHaveURL(`chrome-extension://${extensionId}/popup.html`);
+  await expect(popup).toHaveURL(`chrome-extension://${session.extensionId}/popup.html`);
   return popup;
 }
 
@@ -191,38 +204,6 @@ async function approvalCounts(session: BrowserSession): Promise<{ pinPrompts: nu
   return { pinPrompts: events.pinPrompts as number, approvals: events.approvals as number };
 }
 
-interface DomNode { nodeName: string; attributes?: string[]; children?: DomNode[]; shadowRoots?: DomNode[]; backendNodeId: number }
-function findFieldButton(node: DomNode): DomNode | null {
-  const attributes = node.attributes ?? [];
-  if (node.nodeName === 'BUTTON' && attributes[attributes.indexOf('class') + 1] === 'fill') return node;
-  for (const child of [...(node.shadowRoots ?? []), ...(node.children ?? [])]) {
-    const found = findFieldButton(child);
-    if (found) return found;
-  }
-  return null;
-}
-
-/** Click the in-field button. Its root is closed, so read the browser's DOM
- * tree with shadow roots, then click the box with a real mouse event. */
-async function clickFieldButton(page: Page): Promise<void> {
-  await page.locator('#user').focus();
-  const session = await page.context().newCDPSession(page);
-  try {
-    await expect.poll(async () => {
-      const { root } = await session.send('DOM.getDocument', { depth: -1, pierce: true });
-      const button = findFieldButton(root as unknown as DomNode);
-      if (!button) return false;
-      try {
-        const { model } = await session.send('DOM.getBoxModel', { backendNodeId: button.backendNodeId });
-        const [x1, y1, x2, , , y3] = model.content;
-        if (x1 === undefined || y1 === undefined || x2 === undefined || y3 === undefined || x2 <= x1 || y3 <= y1) return false;
-        await page.mouse.click((x1 + x2) / 2, (y1 + y3) / 2);
-        return true;
-      } catch { return false; }
-    }, { message: 'The in-field button must be visible for a detected login form' }).toBe(true);
-  } finally { await session.detach(); }
-}
-
 test('native: popup list shows names, the pick starts approval, and the fill is not submitted', async () => {
   const session = await launch({ unlock: true, approve: true });
   try {
@@ -240,18 +221,31 @@ test('native: popup list shows names, the pick starts approval, and the fill is 
   } finally { await session.close(); }
 });
 
-test('native: in-field button shows the same name list and the pick fills the form', async () => {
+test('native: two fillable groups in one frame show one list and fill the focused group', async () => {
   const session = await launch({ unlock: true, approve: true });
   try {
     const page = await openPage(session);
-    await clickFieldButton(page);
-    // The list is in a closed root. The first row has focus, so Enter picks it.
-    await unchanged(page);
-    await page.keyboard.press('Enter');
-    await expect(page.locator('#user')).toHaveValue('synthetic-user');
-    await expect(page.locator('#password')).toHaveValue('synthetic-password-no-account');
-    expect(await submitCount(page)).toBe(0);
-    expect(await approvalCounts(session)).toEqual({ pinPrompts: 1, approvals: 1 });
+    await page.evaluate(() => {
+      document.body.innerHTML = '<form id="first"><h2>First sign in</h2>'
+        + '<label>Username<input id="first-user" name="username" autocomplete="username"></label>'
+        + '<label>Password<input id="first-password" name="password" type="password" autocomplete="current-password"></label>'
+        + '<button type="submit">Sign in</button></form>'
+        + '<form id="second"><h2>Second sign in</h2>'
+        + '<label>Username<input id="second-user" name="username" autocomplete="username"></label>'
+        + '<label>Password<input id="second-password" name="password" type="password" autocomplete="current-password"></label>'
+        + '<button type="submit">Sign in</button></form>';
+      (document.getElementById('second-password') as HTMLInputElement).focus();
+    });
+    const popup = await openPopup(session, page);
+    await expect(popup.locator('#forms section')).toHaveCount(1);
+    await expect(popup.locator('#forms [role="listbox"]')).toHaveCount(1);
+    await expect(names(popup).getByRole('option', { name: primary, exact: true })).toBeVisible();
+    await names(popup).getByRole('option', { name: primary, exact: true }).click();
+    await expect(popup.locator('#status')).toHaveText(filled);
+    await expect(page.locator('#first-user')).toHaveValue('');
+    await expect(page.locator('#first-password')).toHaveValue('');
+    await expect(page.locator('#second-user')).toHaveValue('synthetic-user');
+    await expect(page.locator('#second-password')).toHaveValue('synthetic-password-no-account');
   } finally { await session.close(); }
 });
 

@@ -38,9 +38,9 @@ automatically. Neither supplies the Dux integration.
 
 ## Current behavior
 
-- The field button and toolbar button show the same list of item names. A
-  pick asks the host for approval, revalidates the targets, and fills once in
-  the selected document.
+- The toolbar button shows the list of item names. The field button is removed
+  for now. A pick asks the host for approval, revalidates the targets, and
+  fills once in the selected document.
 - The toolbar can preview manual assignments and import reviewed mappings.
   Mappings change field interpretation. The host still controls release.
   Manual single-field fill uses the same name pick.

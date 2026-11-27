@@ -1,5 +1,5 @@
 import { parseBrowserContext, parseFillPlan, type AuthFlow, type BrowserContext, type FillOutcome, type FillPlan } from '../contracts/index.js';
-import { diagCode, itemText, MAX_MATCH_COUNT, MAX_MATCH_ITEMS, type MatchItem } from '../contracts/broker.js';
+import { diagCode, itemText, MAX_MATCH_ITEMS, type MatchItem } from '../contracts/broker.js';
 import { parseRuleDefinition, type RuleDefinition } from '../rules/index.js';
 
 export const EXTENSION_VERSION = 'passsman-extension/1';
@@ -12,10 +12,30 @@ export type MatchesReply = { readonly items: readonly MatchItem[] } | { readonly
 export interface Status { readonly available: boolean; readonly locked: boolean; readonly expiresAt: number | null; readonly code: string; readonly diagnostics?: boolean }
 export const UNAVAILABLE: Status = { available: false, locked: true, expiresAt: null, code: 'native-unavailable' };
 /** `identifier` is true when the group has a visible username or email field. */
-export interface GroupSummary { readonly groupHandle: string; readonly flow: AuthFlow; readonly fieldCount: number; readonly identifier: boolean }
+export interface GroupSummary {
+  readonly groupHandle: string;
+  readonly flow: AuthFlow;
+  readonly fieldCount: number;
+  readonly identifier: boolean;
+  readonly password: boolean;
+  readonly focused: boolean;
+}
 /** `inputs` is the number of inputs that an Ask Jev request would send for this frame. */
 export interface FrameSummary { readonly context: BrowserContext; readonly groups: readonly GroupSummary[]; readonly inputs: number }
 export interface PopupSnapshot { readonly status: Status; readonly frames: readonly FrameSummary[] }
+
+/** Choose one fillable group for a frame-level toolbar list. */
+export function popupGroup(frame: FrameSummary, fillable: ReadonlySet<string>): GroupSummary | null {
+  const groups = frame.groups.filter((group) => fillable.has(group.flow));
+  if (!groups.length) return null;
+  const focused = groups.filter((group) => group.focused);
+  if (focused.length > 1) return null;
+  if (focused.length === 1) return focused[0]!;
+  const complete = groups.filter((group) => group.identifier && group.password);
+  if (complete.length > 1) return null;
+  if (complete.length === 1) return complete[0]!;
+  return groups[0]!;
+}
 
 /** Field roles that Jev chose. `used` is true when the plan uses one of them. `save` lists the
  * new rules that the worker saves after a successful fill. */
@@ -113,38 +133,8 @@ export function matchesLine(reply: MatchesReply): string | null {
   if ('code' in reply) return explain(reply.code);
   return reply.items.length === 0 ? EMPTY_LINE : null;
 }
-/** Messages from a content script never carry a context. The worker uses the
- * context it registered for the sender frame. */
-export function parseContentMatches(raw: unknown): void {
-  const v = record(raw, ['version', 'type']);
-  if (v.version !== EXTENSION_VERSION || v.type !== 'matches') throw new TypeError('invalid-message');
-}
 /** A number for one site, or one fixed error code. Never stored or logged. */
 export type CountReply = { readonly count: number } | { readonly code: string };
-/** The worker counts for the sender frame it registered. No context is sent. */
-export function parseContentCount(raw: unknown): void {
-  const v = record(raw, ['version', 'type']);
-  if (v.version !== EXTENSION_VERSION || v.type !== 'count') throw new TypeError('invalid-message');
-}
-export function parseCountReply(value: unknown): CountReply {
-  if (value && typeof value === 'object' && !Array.isArray(value) && 'code' in value) {
-    return { code: text(record(value, ['code']).code, 96) };
-  }
-  const v = record(value, ['count']);
-  if (typeof v.count !== 'number' || !Number.isInteger(v.count) || v.count < 0 || v.count > MAX_MATCH_COUNT) throw new TypeError('invalid-count');
-  return { count: v.count };
-}
-/** The in-field button shows for a positive count, or while the vault is
- * locked so the list can show the locked line. Unknown count stays hidden. */
-export function buttonVisible(input: { readonly detected: boolean; readonly hasTarget: boolean; readonly status: Status; readonly count: number | null }): boolean {
-  if (!input.detected || !input.hasTarget || !input.status.available) return false;
-  return input.status.locked || (input.count !== null && input.count > 0);
-}
-export function parseContentActivate(raw: unknown): { groupHandle: string; itemId: string } {
-  const v = record(raw, ['version', 'type', 'groupHandle', 'itemId']);
-  if (v.version !== EXTENSION_VERSION || v.type !== 'activate') throw new TypeError('invalid-message');
-  return { groupHandle: text(v.groupHandle), itemId: itemText(v.itemId) };
-}
 export function parsePopupMatches(raw: unknown): unknown {
   const v = record(raw, ['version', 'type', 'context']);
   if (v.version !== EXTENSION_VERSION || v.type !== 'matches') throw new TypeError('invalid-message');

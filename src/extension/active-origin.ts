@@ -1,9 +1,9 @@
-import { canonicalWebOrigin } from '../chrome/frames.js';
+import { frameUrlWithoutFragment } from '../chrome/frames.js';
 import { activeOriginAnswer, type ActiveOriginAnswer, type ActiveOriginQuery } from '../contracts/broker.js';
 
 export const ACTIVE_ORIGIN_TIMEOUT_MS = 1_000;
 
-/** The few Chrome calls the hint needs. Tests supply fakes. */
+/** The few Chrome calls the active-tab URL hint needs. Tests supply fakes. */
 export interface ActiveOriginChrome {
   readonly incognitoContext: boolean;
   getWindow(windowId: number): Promise<{ readonly incognito: boolean; readonly type?: string | undefined } | undefined>;
@@ -37,8 +37,8 @@ export class FocusTracker {
     if (this.windowId === windowId) { this.windowId = null; this.focusedAt = null; }
   }
 
-  /** Origin of the active tab of the last-focused normal window, or null. */
-  async current(): Promise<{ readonly origin: string; readonly focusedAt: number } | null> {
+  /** URL of the active tab of the last-focused normal window, without its fragment. */
+  async current(): Promise<{ readonly url: string; readonly focusedAt: number } | null> {
     if (this.chromeApi.incognitoContext || this.windowId === null || this.focusedAt === null) return null;
     const windowId = this.windowId, focusedAt = this.focusedAt;
     try {
@@ -47,8 +47,8 @@ export class FocusTracker {
       const tabs = await this.chromeApi.activeTabs(windowId);
       const tab = tabs[0];
       if (tabs.length !== 1 || !tab || tab.incognito || typeof tab.url !== 'string') return null;
-      const origin = canonicalWebOrigin(tab.url);
-      return origin === null ? null : { origin, focusedAt };
+      const url = frameUrlWithoutFragment(tab.url);
+      return url === null ? null : { url, focusedAt };
     } catch { return null; }
   }
 }

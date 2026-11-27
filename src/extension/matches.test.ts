@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { renderMatches, type UiDocument, type UiElement, type UiEvent } from './matches-ui.js';
 import {
-  EMPTY_LINE, EXTENSION_VERSION, LOCKED_LINE, explain, matchesLine, parseContentActivate, parseContentMatches, parseMatchesReply,
+  EMPTY_LINE, EXTENSION_VERSION, LOCKED_LINE, explain, matchesLine, parseMatchesReply,
   parsePopupActivate, parsePopupMatches,
 } from './protocol.js';
 
@@ -112,24 +112,6 @@ test('keyboard: Up and Down move focus with wrap, Enter picks, Escape closes', (
   assert.deepEqual(picked, ['id-3']);
 });
 
-test('worker accepts a content activate only with an itemId and never a context', () => {
-  const base = { version: EXTENSION_VERSION, type: 'activate', groupHandle: 'group-1' };
-  assert.deepEqual(parseContentActivate({ ...base, itemId: 'item-1' }), { groupHandle: 'group-1', itemId: 'item-1' });
-  assert.throws(() => parseContentActivate(base));
-  assert.throws(() => parseContentActivate({ ...base, itemId: '' }));
-  assert.throws(() => parseContentActivate({ ...base, itemId: 'a\nb' }));
-  assert.throws(() => parseContentActivate({ ...base, itemId: 'x'.repeat(513) }));
-  assert.throws(() => parseContentActivate({ ...base, itemId: 'item-1', context: { tabId: 9 } }), 'content cannot choose a context');
-  assert.throws(() => parseContentActivate({ ...base, itemId: 'item-1', plan: {} }));
-});
-
-test('worker accepts a content matches request only with no context', () => {
-  assert.doesNotThrow(() => parseContentMatches({ version: EXTENSION_VERSION, type: 'matches' }));
-  assert.throws(() => parseContentMatches({ version: EXTENSION_VERSION, type: 'matches', context: { tabId: 9 } }));
-  assert.throws(() => parseContentMatches({ version: 'other', type: 'matches' }));
-  assert.throws(() => parseContentMatches({ version: EXTENSION_VERSION, type: 'matches', itemId: 'x' }));
-});
-
 test('popup messages carry the context for later validation and require itemId to approve', () => {
   const context = { tabId: 1 };
   assert.equal(parsePopupMatches({ version: EXTENSION_VERSION, type: 'matches', context }), context);
@@ -152,7 +134,7 @@ test('worker replies are parsed strictly', () => {
 });
 
 test('list code never writes HTML and never persists names', () => {
-  for (const file of ['matches-ui.ts', 'inline.ts', 'popup.ts', 'protocol.ts']) {
+  for (const file of ['matches-ui.ts', 'popup.ts', 'protocol.ts']) {
     const source = readFileSync(`src/extension/${file}`, 'utf8');
     assert.doesNotMatch(source, /innerHTML|outerHTML|insertAdjacentHTML|document\.write/, `${file} must not write HTML`);
     assert.doesNotMatch(source, /localStorage|sessionStorage|chrome\.storage|indexedDB|\bconsole\./, `${file} must not persist or log`);

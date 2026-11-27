@@ -183,7 +183,7 @@ func TestDiagRejectsAnythingThatIsNotACode(t *testing.T) {
 }
 
 func TestDiagRequestIsStrictOnTheWire(t *testing.T) {
-	good := `{"version":"passsman/4","type":"native-diag","requestId":"r","diag":{"kind":"fill","origin":"https://login.example.test","top":"https://login.example.test","status":"filled","phase":"commit","roles":["username","current-password"],"targets":2}}`
+	good := `{"version":"passsman/5","type":"native-diag","requestId":"r","diag":{"kind":"fill","origin":"https://login.example.test","top":"https://login.example.test","status":"filled","phase":"commit","roles":["username","current-password"],"targets":2}}`
 	if _, err := decodeRequest([]byte(good), true); err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +191,7 @@ func TestDiagRequestIsStrictOnTheWire(t *testing.T) {
 		"unknown event field": strings.Replace(good, `"targets":2`, `"targets":2,"value":"hunter2"`, 1),
 		"url field":           strings.Replace(good, `"targets":2`, `"targets":2,"url":"https://login.example.test/x"`, 1),
 		"label field":         strings.Replace(good, `"targets":2`, `"targets":2,"label":"Password"`, 1),
-		"no diag":             `{"version":"passsman/4","type":"native-diag","requestId":"r"}`,
+		"no diag":             `{"version":"passsman/5","type":"native-diag","requestId":"r"}`,
 		"duplicate key":       strings.Replace(good, `"phase":"commit"`, `"phase":"commit","phase":"x"`, 1),
 		"diag on match":       strings.Replace(good, `native-diag`, `native-status`, 1),
 		"extra top field":     strings.Replace(good, `"requestId":"r"`, `"requestId":"r","frameUrl":"https://login.example.test/x"`, 1),

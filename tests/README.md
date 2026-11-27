@@ -16,8 +16,8 @@ Use only synthetic values.
   permission or vault.
 - The native suite ([`native.spec.ts`](chromium/native.spec.ts)) loads the
   packaged extension and separate synthetic hosts through the browser's real
-  native messaging transport. Each test picks a name in the popup list or the
-  in-field list. The synthetic host then acts as broker and fake Dux and
+  native messaging transport. Each test picks a name in the popup list. The
+  synthetic host then acts as broker and fake Dux and
   approves or denies. The configurable host supports denial, wrong PIN, a
   later denial, and a second match. The shim approves valid requests
   automatically. The suite does not test the Dux plugin, the user service, or
@@ -48,8 +48,9 @@ go build -o ../build/passsman-fixture-host ./cmd/passsman-fixture-host
 go build -o ../build/passsman-e2e-shim ./cmd/passsman-e2e-shim
 ```
 
-From the repository root, run `npm run test:browser`. It builds both extension
-packages and starts Playwright. Set `PASSSMAN_HEADED=1` for a visible browser
+From the repository root, run `npm run test:browser`. The script builds both
+native test hosts and both extension packages before it starts Playwright. Set
+`PASSSMAN_HEADED=1` for a visible browser
 when a suitable display is available. The native suite sets
 `PW_CHROMIUM_ATTACH_TO_OTHER=1` to attach to the real toolbar popup.
 A regular tab at `popup.html` fails the production sender check.

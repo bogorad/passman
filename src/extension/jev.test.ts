@@ -5,7 +5,7 @@ import { parseBrokerRequest, parseBrokerResponse, parseJevForm, type JevInput } 
 import { parseRuleDefinition } from '../rules/index.js';
 import { BrokerMappings } from './broker-mappings.js';
 import { migrateMappings } from './mapping-migration.js';
-import { EXTENSION_VERSION, explain, jevLine, jevOffered, jevSignInLine, parseJevReply, parsePopupAskJev, planReply, type FrameSummary, type GroupSummary } from './protocol.js';
+import { EXTENSION_VERSION, explain, jevLine, jevOffered, jevSignInLine, parseJevReply, parsePopupAskJev, planReply, popupGroup, type FrameSummary, type GroupSummary } from './protocol.js';
 
 const context = {
   tabId: 1, frameId: 0, documentId: 'doc-1', registeredNonce: 'nonce-1', navigationEpoch: 1,
@@ -15,7 +15,8 @@ const input = (index: number, extra: Partial<JevInput> = {}): JevInput => ({ ind
 const form = { title: 'Sign in', submit: 'Continue', inputs: [input(1), input(2, { type: 'password' })] };
 
 const fillable = new Set(['login', 'identifier-first', 'reauthentication']);
-const group = (flow: GroupSummary['flow'], identifier: boolean): GroupSummary => ({ groupHandle: `g-${flow}`, flow, fieldCount: 2, identifier });
+let groupNumber = 0;
+const group = (flow: GroupSummary['flow'], identifier: boolean, password = false, focused = false): GroupSummary => ({ groupHandle: `g-${flow}-${++groupNumber}`, flow, fieldCount: 2, identifier, password, focused });
 const frame = (groups: GroupSummary[], inputs = 2): FrameSummary => ({ context: context as never, groups, inputs });
 
 test('Ask Jev button: shown with no fillable group, or a fillable group with no identifier', () => {
@@ -33,6 +34,19 @@ test('Ask Jev button: shown with no fillable group, or a fillable group with no 
 test('Ask Jev button: hidden when the frame has no input to send', () => {
   assert.equal(jevOffered(frame([], 0), fillable), false);
   assert.equal(jevOffered(frame([group('login', false)], 0), fillable), false);
+});
+
+test('the toolbar shows one list for the best group in a frame', () => {
+  const first = group('login', true, true);
+  const second = group('reauthentication', true, true);
+  assert.equal(popupGroup(frame([first, second]), fillable), null, 'two complete groups are ambiguous');
+  assert.equal(popupGroup(frame([group('login', false), second]), fillable)?.groupHandle, second.groupHandle);
+  const focused = group('login', false, false, true);
+  assert.equal(popupGroup(frame([second, focused]), fillable)?.groupHandle, focused.groupHandle);
+  const one = group('login', true, true);
+  assert.equal(popupGroup(frame([group('login', false), one]), fillable)?.groupHandle, one.groupHandle);
+  const firstOnly = group('login', false);
+  assert.equal(popupGroup(frame([firstOnly, group('reauthentication', false)]), fillable)?.groupHandle, firstOnly.groupHandle);
 });
 
 test('popup lines and fixed error texts', () => {

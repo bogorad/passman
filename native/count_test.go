@@ -24,18 +24,33 @@ func countAt(origin string) BrowserContext {
 	return c
 }
 
+func TestNativeCountHidesItemsWithoutUsernameAndPassword(t *testing.T) {
+	r := setup(t)
+	r.green(t)
+	c := target()
+	r.b.backend = manyItemsBackend{Backend: r.backend, items: []Item{
+		{ID: "018f2e42-aaaa-7bbb-8ccc-000000000011", Label: "empty", Origin: c.FrameOrigin, NoUsername: true, NoPassword: true},
+		{ID: "018f2e42-aaaa-7bbb-8ccc-000000000012", Label: "username only", Origin: c.FrameOrigin, NoPassword: true},
+		{ID: "018f2e42-aaaa-7bbb-8ccc-000000000013", Label: "password only", Origin: c.FrameOrigin, NoUsername: true},
+	}}
+	out := r.s.Handle(context.Background(), countRequest(c))
+	if out.Type != "native-count" || out.Count != 2 {
+		t.Fatalf("unexpected count reply: %+v", out)
+	}
+}
+
 func TestNativeCountFixtureWire(t *testing.T) {
 	r := setup(t)
 	r.s.Handle(context.Background(), request("native-associate"))
 	r.green(t)
 	out := r.s.Handle(context.Background(), countRequest(target()))
 	data, _ := json.Marshal(out)
-	if string(data) != `{"version":"passsman/4","type":"native-count","requestId":"request","count":1}` {
+	if string(data) != `{"version":"passsman/5","type":"native-count","requestId":"request","count":1}` {
 		t.Fatal(string(data))
 	}
 	out = r.s.Handle(context.Background(), countRequest(countAt("https://other.example.test")))
 	data, _ = json.Marshal(out)
-	if string(data) != `{"version":"passsman/4","type":"native-count","requestId":"request","count":0}` {
+	if string(data) != `{"version":"passsman/5","type":"native-count","requestId":"request","count":0}` {
 		t.Fatal(string(data))
 	}
 	if r.backend.Reads != 0 || r.dux.calls.Load() != 0 {
@@ -66,12 +81,12 @@ func TestNativeCountFixtureWire(t *testing.T) {
 func TestNativeCountStrictFields(t *testing.T) {
 	ctx, _ := json.Marshal(target())
 	p, _ := json.Marshal(plan(target()))
-	ok := fmt.Sprintf(`{"version":"passsman/4","type":"native-count","requestId":"r","frameUrl":"https://login.example.test/login","context":%s}`, ctx)
+	ok := fmt.Sprintf(`{"version":"passsman/5","type":"native-count","requestId":"r","frameUrl":"https://login.example.test/login","context":%s}`, ctx)
 	if _, err := decodeRequest([]byte(ok), true); err != nil {
 		t.Fatal(err)
 	}
 	bad := []string{
-		`{"version":"passsman/4","type":"native-count","requestId":"r"}`,
+		`{"version":"passsman/5","type":"native-count","requestId":"r"}`,
 		strings.Replace(ok, `"requestId":"r"`, `"requestId":"r","grantId":"g"`, 1),
 		strings.Replace(ok, `"requestId":"r"`, `"requestId":"r","itemId":"fixture-account"`, 1),
 		strings.Replace(ok, `"requestId":"r"`, fmt.Sprintf(`"requestId":"r","plan":%s`, p), 1),

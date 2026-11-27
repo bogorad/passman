@@ -98,6 +98,21 @@ func TestRBWAdapterUsesMetadataThenExactFields(t *testing.T) {
 	}
 }
 
+func TestRBWExplorerListIncludesCredentiallessLogin(t *testing.T) {
+	r, command := rbwBackend(t)
+	const passkeyID = "018f2e42-aaaa-7bbb-8ccc-000000000009"
+	list := `[{
+"id":"` + passkeyID + `","name":"Passkey only","user":null,"folder":null,
+"uris":["https://example.com/login"],"type":"Login"
+}]`
+	r.Command.Environment = append(r.Command.Environment, "PASSSMAN_COMMAND_LIST="+list)
+	setRBWUnlocked(t, command, true)
+	items, err := r.List(context.Background())
+	if err != nil || len(items) != 1 || items[0].ID != passkeyID || items[0].Name != "Passkey only" {
+		t.Fatalf("items=%+v err=%v", items, err)
+	}
+}
+
 func TestRBWRevokeCancelsInFlightCallAndReopensGate(t *testing.T) {
 	r, command := rbwBackend(t)
 	setRBWUnlocked(t, command, true)

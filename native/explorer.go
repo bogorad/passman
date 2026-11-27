@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/url"
 	"regexp"
 	"slices"
 	"sync"
@@ -16,12 +17,13 @@ import (
 )
 
 // Vault explorer on the broker side: the adapter for the Dux socket, and the
-// active-origin hint that the broker asks of the connected extensions.
+// active-tab URL hint that the broker asks of the connected extensions.
 
 // explorerBackend is implemented by backends that can serve the explorer.
 // *RBWBackend does. Fixtures without it make the explorer unavailable.
 type explorerBackend interface {
 	List(context.Context) ([]ExplorerItem, error)
+	ExplorerMatches(context.Context, string) (map[string]struct{}, error)
 	Password(context.Context, string) ([]byte, error)
 	Details(context.Context, string) (ItemDetails, error)
 	Field(context.Context, string, int) ([]byte, error)
@@ -55,7 +57,39 @@ func (a explorerAdapter) Open(ctx context.Context) ([]ExplorerItem, *string, str
 		<-hintCh
 		return nil, nil, a.failCode(ctx)
 	}
-	return items, <-hintCh, ""
+	hintURL := <-hintCh
+	if hintURL == nil {
+		return items, nil, ""
+	}
+	origin, ok := frameURLOrigin(*hintURL)
+	if !ok {
+		return items, nil, ""
+	}
+	ids, err := be.ExplorerMatches(ctx, *hintURL)
+	if err != nil {
+		return nil, nil, a.failCode(ctx)
+	}
+	filtered := make([]ExplorerItem, 0, len(items))
+	for _, item := range items {
+		if _, matched := ids[item.ID]; matched {
+			filtered = append(filtered, item)
+		}
+	}
+	return filtered, &origin, ""
+}
+
+func validHintURL(raw string) bool {
+	_, ok := parseFrameURL(raw, "")
+	return ok
+}
+
+func frameURLOrigin(raw string) (string, bool) {
+	u, err := url.Parse(raw)
+	if err != nil || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", false
+	}
+	origin := u.Scheme + "://" + u.Host
+	return origin, ValidOrigin(origin)
 }
 
 // checkItem confirms in a fresh list that itemID is an item of one of the
@@ -130,7 +164,7 @@ func (a explorerAdapter) Field(ctx context.Context, itemID string, index int) ([
 	return val, ""
 }
 
-// Active-origin hint.
+// Active-tab URL hint.
 
 const hintQueryType = "native-active-origin-query"
 const hintAnswerType = "native-active-origin"
@@ -149,7 +183,7 @@ type sessionLink struct {
 }
 
 type hintAnswer struct {
-	origin    string
+	url       string
 	focusedAt int64
 	ok        bool // false means null or a bad answer
 }
@@ -232,7 +266,7 @@ func parseHintAnswer(data []byte) (string, hintAnswer) {
 	if _, err := dec.Token(); err != io.EOF {
 		return id, hintAnswer{}
 	}
-	if len(f) != 5 || required(f, "version", "type", "requestId", "origin", "focusedAt") != nil {
+	if len(f) != 5 || required(f, "version", "type", "requestId", "url", "focusedAt") != nil {
 		return id, hintAnswer{}
 	}
 	var version, kind string
@@ -240,18 +274,18 @@ func parseHintAnswer(data []byte) (string, hintAnswer) {
 		json.Unmarshal(f["type"], &kind) != nil || kind != hintAnswerType {
 		return id, hintAnswer{}
 	}
-	originNull := bytes.Equal(f["origin"], []byte("null"))
+	urlNull := bytes.Equal(f["url"], []byte("null"))
 	timeNull := bytes.Equal(f["focusedAt"], []byte("null"))
-	if originNull || timeNull {
+	if urlNull || timeNull {
 		return id, hintAnswer{}
 	}
-	var origin string
+	var rawURL string
 	var at int64
-	if json.Unmarshal(f["origin"], &origin) != nil || !ValidOrigin(origin) ||
+	if json.Unmarshal(f["url"], &rawURL) != nil || !validHintURL(rawURL) ||
 		json.Unmarshal(f["focusedAt"], &at) != nil || at < 0 || at > 1<<53-1 {
 		return id, hintAnswer{}
 	}
-	return id, hintAnswer{origin: origin, focusedAt: at, ok: true}
+	return id, hintAnswer{url: rawURL, focusedAt: at, ok: true}
 }
 
 // peekFrameType reads only the "type" of a frame, or "" when it cannot.
@@ -265,7 +299,7 @@ func peekFrameType(data []byte) string {
 	return t.Type
 }
 
-// activeOriginHint asks every associated session for its active origin and
+// activeOriginHint asks every associated session for its active tab URL and
 // returns the answer with the largest focus time, or nil. It waits at most
 // hintTimeout in all. The hint is only a filter and grants nothing.
 func (b *Broker) activeOriginHint(ctx context.Context) *string {
@@ -306,7 +340,7 @@ func (b *Broker) activeOriginHint(ctx context.Context) *string {
 					}
 				default:
 					if best.ok {
-						return &best.origin
+						return &best.url
 					}
 					return nil
 				}
@@ -314,7 +348,7 @@ func (b *Broker) activeOriginHint(ctx context.Context) *string {
 		}
 	}
 	if best.ok {
-		return &best.origin
+		return &best.url
 	}
 	return nil
 }

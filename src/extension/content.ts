@@ -5,8 +5,7 @@ import type { DiagBody } from '../contracts/broker.js';
 import type { MutationDetail } from '../chrome/index.js';
 import { detectionBody, diagnosing, invalidationBody } from './diag.js';
 import { parseBrowserContext, parseFillGrant, parseFillPlan, type BrowserContext, type FillGrant, type FillOperation, type GroupAssessment } from '../contracts/index.js';
-import { EXTENSION_VERSION, UNAVAILABLE, parseContextResponse, parseCountReply, parseMatchesReply, parseStatus, record, text, type Status } from './protocol.js';
-import { InlineControl } from './inline.js';
+import { EXTENSION_VERSION, UNAVAILABLE, parseContextResponse, parseStatus, record, text, type Status } from './protocol.js';
 import { ManualSelectionSession, parseRuleDefinition, applyRuleToAssessment, resolveRule, type RuleContext, type RuleDefinition } from '../rules/index.js';
 import { buildJevPayload } from '../jev/payload.js';
 import { buildJevRules, isJevRule, persistable, type JevRole } from '../jev/roles.js';
@@ -35,10 +34,9 @@ function clearJev(): void {
   jevRules = []; jevPending = null; marks.clear();
   if (jevTimer) { clearTimeout(jevTimer); jevTimer = null; }
 }
-const control = new InlineControl(document, () => { void openList(); }, (itemId) => { void activate(itemId); });
 const lifecycle = new DocumentLifecycle({
   document,
-  onChange: () => { collect(); render(); reportDetection(); },
+  onChange: () => { collect(); reportDetection(); },
   onMutation: (detail) => reportInvalidation('ignored', detail),
   onInvalidate: (reason, detail) => {
     reportInvalidation(reason, detail);
@@ -48,7 +46,7 @@ const lifecycle = new DocumentLifecycle({
       void request({ type: 'unregister' }).catch(() => {});
     }
   },
-  probeShadowRoot: (element) => element === control.host || element === marks.host ? null : chromeShadowRoot(element),
+  probeShadowRoot: (element) => element === marks.host ? null : chromeShadowRoot(element),
 });
 
 // ---- Diagnostics. The host turns them on in its config and tells us in the status.
@@ -96,7 +94,7 @@ const filler = createFiller({
   resolve,
   isGrantActive: (grant) => activeGrant !== null && !status.locked && activeGrant.operationId === grant.operationId && activeGrant.planDigest === grant.planDigest,
   isFrameApproved: (binding) => activeGrant !== null && sameContext(activeGrant.binding, binding),
-  isOwnedUI: (element) => element === control.host,
+  isOwnedUI: (element) => element === marks.host,
 });
 
 /** Saved rules, with the Jev rules of this document on top. A Jev rule replaces a
@@ -135,39 +133,13 @@ function collect(): void {
 }
 function selection() {
   const focused = lifecycle.snapshot().focusedElement;
-  return selectGroup(groups, focused && focused !== control.host ? lifecycle.snapshot().handleFor(focused) : undefined);
-}
-function render(): void {
-  const selected = selection().group;
-  const target = selected?.fields.find((field) => field.editable && field.visibleAtCollection && field.semanticRole)?.handle;
-  const detected = groups.some((group) => group.selectedFlow !== 'non-authentication');
-  if (detected && !countAsked) { countAsked = true; refreshCount(); }
-  if (!detected) resetCount();
-  control.render(detected, status, target ? lifecycle.resolve(target) : null, count);
-}
-/** The count only decides whether the button shows. It is held in memory,
- * never stored, logged, or put in the page. */
-let count: number | null = null;
-let countAsked = false;
-let countEpoch = 0;
-function resetCount(): void { count = null; countAsked = false; countEpoch++; }
-/** Ask the worker for the count of this frame. This script sends no context. */
-function refreshCount(): void {
-  const epoch = ++countEpoch;
-  if (!status.available) { count = null; return; }
-  void request({ type: 'count' }).then((value) => {
-    if (epoch !== countEpoch) return;
-    const reply = parseCountReply(value);
-    count = 'count' in reply ? reply.count : null;
-    render();
-  }).catch(() => { if (epoch === countEpoch) { count = null; render(); } });
+  return selectGroup(groups, focused ? lifecycle.snapshot().handleFor(focused) : undefined);
 }
 function cancel(): void {
   activeGrant = null;
   for (const pending of prepared.values()) filler.cancel(pending);
   prepared.clear();
   manual.clear(); manualPlan = null;
-  control.closeList();
 }
 async function request(body: Record<string, unknown>): Promise<unknown> {
   return chrome.runtime.sendMessage({ version: EXTENSION_VERSION, ...body });
@@ -181,7 +153,7 @@ function connectDocument(): void {
     if (bridge !== port) return;
     bridge = null;
     if (!chrome.runtime.id) {
-      stopped = true; clearInterval(poll); lifecycle.destroy(); filler.destroy(); control.destroy(); marks.destroy(); clearJev();
+      stopped = true; clearInterval(poll); lifecycle.destroy(); filler.destroy(); marks.destroy(); clearJev();
     } else unavailable();
   });
   port.postMessage({ nonce });
@@ -196,39 +168,17 @@ async function register(): Promise<void> {
       updateStatus(response.status);
       rules = response.rules.map(parseRuleDefinition);
       collect();
-      render();
       reportDetection();
     } catch { unavailable(); }
   })();
   try { await reconnecting; } finally { reconnecting = null; }
 }
-function unavailable(): void { status = UNAVAILABLE; context = null; resetCount(); cancel(); clearJev(); render(); }
+function unavailable(): void { status = UNAVAILABLE; context = null; cancel(); clearJev(); }
 function updateStatus(next: Status): void {
   const becameLocked = !status.locked && next.locked;
-  const changed = status.available !== next.available || status.locked !== next.locked;
   status = next;
-  if (changed) { count = null; if (countAsked) refreshCount(); }
   // Repeated locked state may accompany a pending, value-free first request.
   if (!next.available || becameLocked) cancel();
-}
-/** Ask the worker for the name list. The worker picks the context from its own
- * registration of this frame. This script sends no context. */
-async function openList(): Promise<void> {
-  if (!status.available) { render(); return; }
-  try {
-    control.showMatches(parseMatchesReply(await request({ type: 'matches' })));
-  } catch { unavailable(); }
-}
-async function activate(itemId: string): Promise<void> {
-  if (!status.available) { render(); return; }
-  collect();
-  const selected = selection();
-  if (!selected.group) { control.result(selected.reason ?? 'ambiguous-group'); return; }
-  try {
-    const result = record(await request({ type: 'activate', groupHandle: selected.group.groupHandle, itemId }), ['status', 'reason', 'completedHandles']);
-    control.result(result.status === 'partial' || result.status === 'filled' || typeof result.reason !== 'string' ? String(result.status) : result.reason,
-      result.status === 'partial' && typeof result.reason === 'string' ? result.reason : undefined);
-  } catch { unavailable(); }
 }
 function operationFor(group: GroupAssessment): FillOperation | null {
   switch (group.selectedFlow) {
@@ -248,10 +198,10 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, respond) => {
     if (v.version !== EXTENSION_VERSION) throw new Error('invalid-version');
     if (v.type === 'status') {
       updateStatus(parseStatus(v.status));
-      render(); return { ok: true };
+      return { ok: true };
     }
     if (v.type === 'invalidate') {
-      context = null; resetCount(); cancel(); clearJev(); lifecycle.routeChanged();
+      context = null; cancel(); clearJev(); lifecycle.routeChanged();
       void register(); return { ok: true };
     }
     if (v.type === 'register-again') { await register(); return { ok: context !== null }; }
@@ -271,7 +221,7 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, respond) => {
       // A saved rule takes the place of the Jev rule with the same ID.
       jevRules = jevRules.filter((jev) => !rules.some((rule) => rule.id === jev.id));
       if (!jevRules.length) marks.clear();
-      cancel(); collect(); render();
+      cancel(); collect();
       return { ok: true };
     }
     if (v.type === 'manual-field') {
@@ -286,15 +236,17 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, respond) => {
       collect();
       // `identifier` tells the popup whether the group has a username field. `inputs` counts the
       // inputs that an Ask Jev request would send. Both are numbers and flags only.
-      const candidates = buildJevPayload(document, (element) => element === control.host || element === marks.host);
+      const candidates = buildJevPayload(document, (element) => element === marks.host);
       return { groups: groups.filter((group) => group.selectedFlow !== 'non-authentication').slice(0, 32).map((group) => ({ groupHandle: group.groupHandle, flow: group.selectedFlow, fieldCount: group.fields.length,
-        identifier: group.fields.some((field) => (field.semanticRole === 'username' || field.semanticRole === 'email-identifier') && field.editable && field.visibleAtCollection) })),
+        identifier: group.fields.some((field) => (field.semanticRole === 'username' || field.semanticRole === 'email-identifier') && field.editable && field.visibleAtCollection),
+        password: group.fields.some((field) => field.semanticRole === 'current-password' && field.editable && field.visibleAtCollection),
+        focused: (() => { const focused = lifecycle.snapshot().focusedElement; const handle = focused ? lifecycle.snapshot().handleFor(focused) : null; return handle !== null && group.fields.some((field) => field.handle === handle); })() })),
         inputs: candidates?.form.inputs.length ?? 0 };
     }
     if (v.type === 'jev-payload') {
       // One payload for this frame. The element handles stay in this script.
       collect();
-      const payload = buildJevPayload(document, (element) => element === control.host || element === marks.host);
+      const payload = buildJevPayload(document, (element) => element === marks.host);
       if (!payload) throw new Error('jev-no-fields');
       const id = newDocumentNonce();
       jevPending = { id, elements: payload.elements };
@@ -328,11 +280,11 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, respond) => {
       const numbered = (element: HTMLInputElement): number => [...pending.elements].find(([, candidate]) => candidate === element)![0];
       marks.show(accepted.map((rule) => ({ element: rule.element, text: `Jev: field ${numbered(rule.element)} = ${rule.role === 'current-password' ? 'password' : 'username'}` })));
       if (jevTimer) clearTimeout(jevTimer);
-      jevTimer = setTimeout(() => { clearJev(); collect(); render(); }, JEV_LIFETIME_MS);
-      cancel(); collect(); render();
+      jevTimer = setTimeout(() => { clearJev(); collect(); }, JEV_LIFETIME_MS);
+      cancel(); collect();
       return { marked: accepted.map((rule) => ({ index: numbered(rule.element), role: rule.role as JevRole })) };
     }
-    if (v.type === 'jev-clear') { clearJev(); collect(); render(); return { ok: true }; }
+    if (v.type === 'jev-clear') { clearJev(); collect(); return { ok: true }; }
     if (v.type === 'plan') {
       collect();
       const selected = selectGroup(groups, text(v.groupHandle));
@@ -389,7 +341,6 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, respond) => {
       activeGrant = grant;
       try {
         const outcome = filler.commit(pending, grant, values);
-        control.result(outcome.status === 'filled' || outcome.status === 'partial' ? outcome.status : outcome.reason, outcome.status === 'partial' ? outcome.reason : undefined);
         marks.clear();
         return outcome;
       } finally {
@@ -413,15 +364,13 @@ window.addEventListener('pageshow', () => { if (!context) void register(); });
 const poll = window.setInterval(() => {
   if (document.visibilityState !== 'visible') return;
   if (!context) { void register(); return; }
-  void request({ type: 'status' }).then((value) => { updateStatus(parseStatus(value)); render(); }).catch(unavailable);
+  void request({ type: 'status' }).then((value) => { updateStatus(parseStatus(value)); }).catch(unavailable);
 }, 5_000);
 window.addEventListener('pagehide', (event) => {
   cancel();
-  if (!event.persisted) { stopped = true; clearInterval(poll); bridge?.disconnect(); bridge = null; lifecycle.destroy(); filler.destroy(); control.destroy(); marks.destroy(); clearJev(); }
+  if (!event.persisted) { stopped = true; clearInterval(poll); bridge?.disconnect(); bridge = null; lifecycle.destroy(); filler.destroy(); marks.destroy(); clearJev(); }
 });
-lifecycle.own(control.host);
 lifecycle.own(marks.host);
-control.mount();
 marks.mount();
 lifecycle.start();
 void register();

@@ -70,7 +70,7 @@ are checked, to find a vault change. See [Matching](#matching).
 
 The [Go protocol](protocol.go) and [TypeScript contract](../src/contracts/broker.ts)
 define bounded UTF-8 JSON with a four-byte little-endian length prefix. The
-maximum frame is 64,000 bytes. The version string is `passsman/4`. Version 2 added `frameUrl`. Version 3 added `native-filled`. Version 4 added `native-ask-jev`, the mapping messages, `native-diag`, the `jevRoles` flag of `native-approve`, and `diagnostics` in `native-status`. The broker
+maximum frame is 64,000 bytes. The version string is `passsman/5`. Version 2 added `frameUrl`. Version 3 added `native-filled`. Version 4 added `native-ask-jev`, the mapping messages, `native-diag`, the `jevRoles` flag of `native-approve`, and `diagnostics` in `native-status`. Version 5 changed the explorer hint answer from an origin to the active tab URL without its fragment. The broker
 rejects duplicate keys and unknown fields. It closes the connection on a
 malformed frame. Requests cannot carry a PIN, a command, a socket path, an
 approval flag, or credential values.
@@ -81,8 +81,8 @@ Request types from the extension:
 | --- | --- |
 | `native-associate` | Start a session. The reply is `native-status`. |
 | `native-status` | The reply is `native-status` with `lock.locked`. The value is true when `rbw unlocked` fails. It also has `diagnostics`: true when the host config turns on [diagnostic events](#diagnostics). |
-| `native-count` | Needs `context` and `frameUrl`. The reply is `native-count` with `count`, an integer from 0 to 10000. It uses the same match rule as `native-match`. It needs no PIN and no Dux. The broker answers from the [match index](#matching), which it builds again only when the `rbw` cache changes. |
-| `native-match` | Needs `context` and `frameUrl`. The reply is `native-matches` with `items`: a list of `{"id", "name"}`. It needs no PIN and no Dux. |
+| `native-count` | Needs `context` and `frameUrl`. The reply is `native-count` with `count`, an integer from 0 to 10000. It uses the same match rule and empty-item filter as `native-match`. It needs no PIN and no Dux. The broker answers from the [match index](#matching), which it builds again only when the `rbw` cache changes. |
+| `native-match` | Needs `context` and `frameUrl`. The reply is `native-matches` with `items`: a list of `{"id", "name"}`. Items with neither a username nor a password are omitted. It needs no PIN and no Dux. |
 | `native-approve` | Needs `context`, `frameUrl`, `plan`, and `itemId`. May have `jevRoles: true` (only the value `true`) when an assigned field got its role from Jev. The broker then sets `jev` in the Dux prompt. The reply is `native-approved` with `grantId` and `grant`. |
 | `native-ask-jev` | Needs `context` and `form`. The reply is `native-jev` with `jev`. See [Ask Jev](#ask-jev). |
 | `native-mappings-list` | May have `origin` (an exact web origin) and `after` (a mapping ID). The reply is `native-mappings` with `items` and `next`. See [Field mappings](#field-mappings). |
@@ -98,8 +98,8 @@ Request types from the extension:
 Example `native-match` exchange:
 
 ```json
-{"version":"passsman/4","type":"native-match","requestId":"1","context":{"...":"..."},"frameUrl":"https://www.example.com/login?next=1"}
-{"version":"passsman/4","type":"native-matches","requestId":"1","items":[{"id":"<item UUID>","name":"Example"}]}
+{"version":"passsman/5","type":"native-match","requestId":"1","context":{"...":"..."},"frameUrl":"https://www.example.com/login?next=1"}
+{"version":"passsman/5","type":"native-matches","requestId":"1","items":[{"id":"<item UUID>","name":"Example"}]}
 ```
 
 A reply has at most 64 items. A name is the `.name` of the item in
@@ -141,13 +141,15 @@ The broker also sends one request of its own on the same port. The extension
 answers it. The answer is a filter hint for the explorer. It grants nothing.
 
 ```json
-{"version":"passsman/4","type":"native-active-origin-query","requestId":"h-<hex>"}
-{"version":"passsman/4","type":"native-active-origin","requestId":"h-<hex>","origin":"https://example.com","focusedAt":1790000000000}
+{"version":"passsman/5","type":"native-active-origin-query","requestId":"h-<hex>"}
+{"version":"passsman/5","type":"native-active-origin","requestId":"h-<hex>","url":"https://example.com/login?next=1","focusedAt":1790000000000}
 ```
 
-The extension answers with `"origin":null,"focusedAt":null` when it has no
-normal-window origin. The broker asks every associated session. It uses the
-answer with the latest `focusedAt` and waits at most one second in all.
+The extension answers with `"url":null,"focusedAt":null` when it has no
+normal-window URL. It removes the fragment before sending the URL. The broker
+asks every associated session. It uses the answer with the latest `focusedAt`
+and waits at most one second in all. The URL is used once to select explorer
+items by the saved URI match type. The Dux label is the URL origin.
 
 Approval binds the plan to the session, origin, document, field handles, and
 item. The broker reserves the operation before prompting. It consumes the grant
@@ -244,7 +246,8 @@ Only one `explorer-open` runs at a time.
 
 The broker answers with one or more `explorer-items` lines, in chunks of at
 most 100 items and 40 KiB. The last line has `"done":true` and `hint`. `hint`
-is the active-tab origin from Chrome, or `null`. An item has `type`: `"login"`
+is the active-tab origin from Chrome, or `null`. The broker derives this label
+from the fragment-free URL after it applies the saved URI match type. An item has `type`: `"login"`
 or `"note"`. Cards and identities are not listed. An item has `user` and
 `folder` as a string or `null`, and `uris` as a list. A note usually has `user`
 `null` and `uris` empty. It never has a password.
@@ -316,8 +319,8 @@ has `index` (1 to 32), `tag` (`input`), `type` (`text`, `email`, `password`,
 unknown field.
 
 ```json
-{"version":"passsman/4","type":"native-ask-jev","requestId":"7","context":{"...":"..."},"form":{"title":"Sign in","submit":"Continue","inputs":[{"index":1,"tag":"input","type":"text","name":"ident","id":"","autocomplete":"","placeholder":"","ariaLabel":"","label":"Phone number or email","inContainer":true,"flags":[]}]}}
-{"version":"passsman/4","type":"native-jev","requestId":"7","jev":{"username":1,"password":2,"signIn":0.75}}
+{"version":"passsman/5","type":"native-ask-jev","requestId":"7","context":{"...":"..."},"form":{"title":"Sign in","submit":"Continue","inputs":[{"index":1,"tag":"input","type":"text","name":"ident","id":"","autocomplete":"","placeholder":"","ariaLabel":"","label":"Phone number or email","inContainer":true,"flags":[]}]}}
+{"version":"passsman/5","type":"native-jev","requestId":"7","jev":{"username":1,"password":2,"signIn":0.75}}
 ```
 
 The reply has input numbers only, or `null`. `signIn` is shown to the user and

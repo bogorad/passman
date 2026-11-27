@@ -12,7 +12,7 @@
     "typecheck": "tsc --noEmit",
     "typecheck:tests": "tsc -p tests/tsconfig.json",
     "test:unit": "npm run build:unit && npm run build:corpus && node --test build/unit/*/*.test.js build/tests/*.test.js",
-    "test:browser": "npm run build:test-extension && npm run build:extension && playwright test -c tests/playwright.config.ts"
+    "test:browser": "mkdir -p build && cd native && go build -o ../build/passsman-fixture-host ./cmd/passsman-fixture-host && go build -o ../build/passsman-e2e-shim ./cmd/passsman-e2e-shim && cd .. && npm run build:test-extension && npm run build:extension && playwright test -c tests/playwright.config.ts"
   },
   "devDependencies": {
     "@playwright/test": "1.55.0",

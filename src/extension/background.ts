@@ -11,7 +11,7 @@ import { BADGE_COLOR, BadgeScheduler, badgeText } from './badge.js';
 import { NativeClient, token } from './native.js';
 import { Reconnector, startKeepAlive } from './reconnect.js';
 import {
-  EXTENSION_VERSION, UNAVAILABLE, assertFillable, assertListed, parseContentActivate, parseContentCount, parseContentMatches, parseOutcome, parseManualConfirm, parseManualPreview, parsePopupActivate, parsePopupAskJev, parsePopupMatches, planReply, record, reportFill, text,
+  EXTENSION_VERSION, UNAVAILABLE, assertFillable, assertListed, parseOutcome, parseManualConfirm, parseManualPreview, parsePopupActivate, parsePopupAskJev, parsePopupMatches, planReply, record, reportFill, text,
   type CountReply, type FrameSummary,type GroupSummary, type JevReply, type MatchesReply, type PopupSnapshot, type Status,
 } from './protocol.js';
 
@@ -400,11 +400,11 @@ async function snapshot(): Promise<PopupSnapshot> {
       const data = record(await send(context, { type: 'collect' }), ['groups', 'inputs']);
       if (!Array.isArray(data.groups) || data.groups.length > 32 || !Number.isSafeInteger(data.inputs) || (data.inputs as number) < 0 || (data.inputs as number) > 32) continue;
       const groups: GroupSummary[] = data.groups.map((input) => {
-        const group = record(input, ['groupHandle', 'flow', 'fieldCount', 'identifier']);
-        if (typeof group.identifier !== 'boolean') throw new Error('invalid-summary');
+        const group = record(input, ['groupHandle', 'flow', 'fieldCount', 'identifier', 'password', 'focused']);
+        if (typeof group.identifier !== 'boolean' || typeof group.password !== 'boolean' || typeof group.focused !== 'boolean') throw new Error('invalid-summary');
         const flow = text(group.flow, 64);
         if (!['login', 'identifier-first', 'reauthentication', 'registration', 'password-change', 'password-reset', 'otp-challenge', 'recovery-challenge', 'non-authentication', 'ambiguous'].includes(flow) || !Number.isSafeInteger(group.fieldCount)) throw new Error('invalid-summary');
-        return { groupHandle: text(group.groupHandle), flow: flow as GroupSummary['flow'], fieldCount: group.fieldCount as number, identifier: group.identifier };
+        return { groupHandle: text(group.groupHandle), flow: flow as GroupSummary['flow'], fieldCount: group.fieldCount as number, identifier: group.identifier, password: group.password, focused: group.focused };
       });
       result.push({ context, groups, inputs: data.inputs as number });
     } catch { /* A disappearing frame is omitted; it cannot receive a fill. */ }
@@ -486,14 +486,6 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, respond) => {
       return { context, status, rules: await rulesFor(context) };
     }
     const context = registered(sender);
-    // A content script never supplies a context. The worker uses the one it
-    // registered for this sender frame and document.
-    if (v.type === 'matches') { parseContentMatches(raw); return matches(context); }
-    if (v.type === 'count') { parseContentCount(raw); return count(context); }
-    if (v.type === 'activate') {
-      const picked = parseContentActivate(raw);
-      return activate(context, picked.groupHandle, picked.itemId);
-    }
     if (v.type === 'diag') { record(raw, ['version', 'type', 'event']); reportDiag(context, v.event); return { ok: true }; }
     record(raw, ['version', 'type']);
     if (v.type === 'unregister') { registry.unregister(context); return { ok: true }; }

@@ -296,10 +296,11 @@ func TestExplorerConnectionCloseCancelsWork(t *testing.T) {
 
 type explorerFakeBackend struct {
 	*FixtureBackend
-	mu     sync.Mutex
-	items  []ExplorerItem
-	pws    map[string]string
-	listed int
+	mu       sync.Mutex
+	items    []ExplorerItem
+	pws      map[string]string
+	matchIDs map[string]struct{}
+	listed   int
 }
 
 func (b *explorerFakeBackend) List(context.Context) ([]ExplorerItem, error) {
@@ -335,6 +336,10 @@ func (b *explorerFakeBackend) Ready(context.Context) bool {
 	b.FixtureBackend.mu.Lock()
 	defer b.FixtureBackend.mu.Unlock()
 	return !b.FixtureBackend.locked
+}
+
+func (b *explorerFakeBackend) ExplorerMatches(context.Context, string) (map[string]struct{}, error) {
+	return b.matchIDs, nil
 }
 
 func exBroker(t *testing.T, backend Backend) *Broker {
@@ -416,6 +421,26 @@ func TestAttachExplorerEndToEnd(t *testing.T) {
 	c.send(`{"version":"passman-dux/3","type":"password","id":"` + exID2 + `","itemId":"` + exUID + `"}`)
 	if m := c.read(); m["password"] != "secret" {
 		t.Fatalf("got %v", m)
+	}
+}
+
+func TestExplorerAdapterFiltersByURLHintAndReturnsOriginLabel(t *testing.T) {
+	be := &explorerFakeBackend{
+		FixtureBackend: &FixtureBackend{},
+		items: []ExplorerItem{
+			{ID: exUID, Name: "matched", URIs: []string{"https://example.com/login"}, Type: "login"},
+			{ID: exNoteUID, Name: "unmatched", Type: "note"},
+		},
+		matchIDs: map[string]struct{}{exUID: {}},
+	}
+	b := exBroker(t, be)
+	e := newFakeExt(t, b, hintReply("https://example.com/login?q=1", 1))
+	e.associate(t)
+	e.pump(t)
+	a := explorerAdapter{b}
+	items, hint, code := a.Open(context.Background())
+	if code != "" || len(items) != 1 || items[0].ID != exUID || hint == nil || *hint != "https://example.com" {
+		t.Fatalf("items=%+v hint=%v code=%s", items, hint, code)
 	}
 }
 
@@ -513,26 +538,26 @@ func (e *fakeExt) associate(t *testing.T) {
 	}
 }
 
-func hintReply(origin string, at int64) func(string) any {
+func hintReply(rawURL string, at int64) func(string) any {
 	return func(id string) any {
-		return map[string]any{"version": Version, "type": hintAnswerType, "requestId": id, "origin": origin, "focusedAt": at}
+		return map[string]any{"version": Version, "type": hintAnswerType, "requestId": id, "url": rawURL, "focusedAt": at}
 	}
 }
 func nullReply(id string) any {
-	return map[string]any{"version": Version, "type": hintAnswerType, "requestId": id, "origin": nil, "focusedAt": nil}
+	return map[string]any{"version": Version, "type": hintAnswerType, "requestId": id, "url": nil, "focusedAt": nil}
 }
 
 func TestHintMaxFocusWins(t *testing.T) {
 	b := exBroker(t, &FixtureBackend{})
-	a := newFakeExt(t, b, hintReply("https://old.example", 100))
-	c := newFakeExt(t, b, hintReply("https://new.example", 900))
+	a := newFakeExt(t, b, hintReply("https://old.example/a", 100))
+	c := newFakeExt(t, b, hintReply("https://new.example/b?q=1", 900))
 	n := newFakeExt(t, b, nullReply)
 	for _, e := range []*fakeExt{a, c, n} {
 		e.associate(t)
 		e.pump(t)
 	}
 	hint := b.activeOriginHint(context.Background())
-	if hint == nil || *hint != "https://new.example" {
+	if hint == nil || *hint != "https://new.example/b?q=1" {
 		t.Fatalf("hint %v", hint)
 	}
 }
@@ -541,28 +566,28 @@ func TestHintIgnoresBadAnswersAndKeepsSession(t *testing.T) {
 	b := exBroker(t, &FixtureBackend{})
 	bad := []func(string) any{
 		func(id string) any {
-			return map[string]any{"version": Version, "type": hintAnswerType, "requestId": id, "origin": "https://x.example/path", "focusedAt": 5}
+			return map[string]any{"version": Version, "type": hintAnswerType, "requestId": id, "url": "https://x.example/path#fragment", "focusedAt": 5}
 		},
 		func(id string) any {
-			return map[string]any{"version": Version, "type": hintAnswerType, "requestId": id, "origin": "https://x.example", "focusedAt": nil}
+			return map[string]any{"version": Version, "type": hintAnswerType, "requestId": id, "url": "https://x.example", "focusedAt": nil}
 		},
 		func(id string) any {
-			return map[string]any{"version": Version, "type": hintAnswerType, "requestId": id, "origin": nil, "focusedAt": 5}
+			return map[string]any{"version": Version, "type": hintAnswerType, "requestId": id, "url": nil, "focusedAt": 5}
 		},
 		func(id string) any {
-			return map[string]any{"version": Version, "type": hintAnswerType, "requestId": id, "origin": "https://x.example", "focusedAt": 1.5}
+			return map[string]any{"version": Version, "type": hintAnswerType, "requestId": id, "url": "https://x.example", "focusedAt": 1.5}
 		},
 		func(id string) any {
-			return map[string]any{"version": Version, "type": hintAnswerType, "requestId": id, "origin": "https://x.example", "focusedAt": -1}
+			return map[string]any{"version": Version, "type": hintAnswerType, "requestId": id, "url": "https://x.example", "focusedAt": -1}
 		},
 		func(id string) any {
-			return map[string]any{"version": Version, "type": hintAnswerType, "requestId": id, "origin": "https://x.example", "focusedAt": 5, "extra": 1}
+			return map[string]any{"version": Version, "type": hintAnswerType, "requestId": id, "url": "https://x.example", "focusedAt": 5, "extra": 1}
 		},
 		func(id string) any {
-			return map[string]any{"version": Version, "type": hintAnswerType, "requestId": id, "origin": "https://x.example"}
+			return map[string]any{"version": Version, "type": hintAnswerType, "requestId": id, "url": "https://x.example"}
 		},
 		func(string) any {
-			return map[string]any{"version": Version, "type": hintAnswerType, "requestId": "h-unknown", "origin": "https://x.example", "focusedAt": 5}
+			return map[string]any{"version": Version, "type": hintAnswerType, "requestId": "h-unknown", "url": "https://x.example", "focusedAt": 5}
 		},
 	}
 	var exts []*fakeExt
@@ -572,12 +597,12 @@ func TestHintIgnoresBadAnswersAndKeepsSession(t *testing.T) {
 		e.pump(t)
 		exts = append(exts, e)
 	}
-	good := newFakeExt(t, b, hintReply("https://good.example", 1))
+	good := newFakeExt(t, b, hintReply("https://good.example/path", 1))
 	good.associate(t)
 	good.pump(t)
 	start := time.Now()
 	hint := b.activeOriginHint(context.Background())
-	if hint == nil || *hint != "https://good.example" {
+	if hint == nil || *hint != "https://good.example/path" {
 		t.Fatalf("hint %v", hint)
 	}
 	// The unknown-ID answer never matches, so the wait ends by timeout.
@@ -598,7 +623,7 @@ func TestHintIgnoresBadAnswersAndKeepsSession(t *testing.T) {
 func TestHintBadAnswerDoesNotCloseSessionAndRequestsWork(t *testing.T) {
 	b := exBroker(t, &FixtureBackend{})
 	e := newFakeExt(t, b, func(id string) any {
-		return map[string]any{"version": Version, "type": hintAnswerType, "requestId": id, "origin": "nonsense", "focusedAt": 3}
+		return map[string]any{"version": Version, "type": hintAnswerType, "requestId": id, "url": "nonsense", "focusedAt": 3}
 	})
 	e.associate(t)
 	// Queries arrive while a normal request waits for its reply; both work.

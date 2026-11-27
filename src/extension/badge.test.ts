@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { BADGE_DEBOUNCE_MS, BADGE_LOCKED, BadgeScheduler, badgeText } from './badge.js';
-import { EXTENSION_VERSION, UNAVAILABLE, buttonVisible, parseContentCount, parseCountReply, type Status } from './protocol.js';
 
 test('badge text mapping', () => {
   assert.equal(badgeText({ count: 0 }), '');
@@ -59,38 +58,4 @@ test('a failed count clears the badge', async () => {
   const h = harness(async () => { throw new Error('x'); });
   h.scheduler.schedule(4); h.fire(); await settle();
   assert.deepEqual(h.applied, [[4, '']]);
-});
-
-const unlocked: Status = { available: true, locked: false, expiresAt: null, code: 'unlocked' };
-const locked: Status = { available: true, locked: true, expiresAt: null, code: 'vault-locked' };
-const visible = (status: Status, count: number | null, detected = true, hasTarget = true) => buttonVisible({ detected, hasTarget, status, count });
-
-test('button visibility rules', () => {
-  assert.equal(visible(unlocked, 1), true);
-  assert.equal(visible(unlocked, 5), true);
-  assert.equal(visible(unlocked, 0), false);
-  assert.equal(visible(unlocked, null), false);
-  assert.equal(visible(locked, null), true);
-  assert.equal(visible(locked, 0), true);
-  assert.equal(visible(UNAVAILABLE, 3), false);
-  assert.equal(visible(UNAVAILABLE, null), false);
-  assert.equal(visible(unlocked, 3, false), false);
-  assert.equal(visible(locked, null, false), false);
-  assert.equal(visible(unlocked, 3, true, false), false);
-});
-
-test('the content count message carries no context', () => {
-  parseContentCount({ version: EXTENSION_VERSION, type: 'count' });
-  assert.throws(() => parseContentCount({ version: EXTENSION_VERSION, type: 'count', context: {} }));
-  assert.throws(() => parseContentCount({ version: EXTENSION_VERSION, type: 'matches' }));
-  assert.throws(() => parseContentCount({ version: 'x', type: 'count' }));
-});
-
-test('count reply is strict', () => {
-  assert.deepEqual(parseCountReply({ count: 3 }), { count: 3 });
-  assert.deepEqual(parseCountReply({ code: 'vault-locked' }), { code: 'vault-locked' });
-  for (const bad of [-1, 10_001, 1.5, '3', null, NaN]) assert.throws(() => parseCountReply({ count: bad }));
-  assert.throws(() => parseCountReply({ count: 1, items: [] }));
-  assert.throws(() => parseCountReply({ code: 'x', count: 1 }));
-  assert.throws(() => parseCountReply({}));
 });

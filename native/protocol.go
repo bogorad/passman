@@ -14,7 +14,8 @@ import (
 )
 
 // Version 3 added native-filled. Version 4 added ask-jev and the field mappings.
-const Version = "passsman/4"
+// Version 5 carries the active tab URL for the explorer site hint.
+const Version = "passsman/5"
 const MaxMessageBytes = 64_000
 
 type DocumentIdentity struct {
