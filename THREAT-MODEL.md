@@ -132,12 +132,34 @@ to Chrome, and Passman fills no page field with it. Risks that remain:
 - The extension is trusted to report the fill result. A wrong report can only
   cause a code copy or no code copy for an approved item. It cannot select an
   item or a value.
-- The broker never receives or keeps the TOTP secret in the match index. The
-  index holds only a flag from the `rbw` cache (the `totp` field is null or
-  not; the value stays encrypted and unread).
+- The broker never keeps the TOTP secret in the match index. The index holds
+  only a flag from `rbw get --raw` (the `totp` field is null or not; the
+  decoder has no field for the value).
 - A failure to read or copy the code is not hidden. The broker writes one log
   line (no code, no item name, no ID) and Dux shows "One-time code not
   copied." There is no silent retry.
+
+## Vault reads
+
+The broker reads item data from `rbw` only with `rbw get --raw -- <UUID>` and
+`rbw list --raw`. It never runs `rbw get --field` or a plain `rbw get`, and it
+never reads the content of the `rbw` cache file. Only `rbw code -- <UUID>` is
+also allowed, for the one-time code.
+
+- Each reply of `rbw get --raw` holds the password, the TOTP secret, notes and
+  history. The broker decodes it into a structure with only the fields it
+  needs (username and password for a release and the explorer; flags and match
+  types for the index) and overwrites the reply buffer after the decode. The
+  decoded value that must be released is the only copy that stays, and the
+  caller clears it. It never logs a value.
+- The match index build runs `rbw get --raw` for every Login item with URIs.
+  Each password passes through broker memory once for each index build (about
+  1,470 items, at most 4 at once, in the background). The index keeps only
+  presence flags. Go strings cannot be cleared, so the decoded value of a
+  release stays in memory until the garbage collector frees it. The broker
+  process is trusted with this, as with the PIN-approved release itself.
+- An empty or null username or password is a clear result (`no-username`,
+  `no-password`), not a broker error. The code shows no value.
 
 Both sockets are mode `0600` in a `0700` directory under `%t/passman/`. The
 service runs with `NoNewPrivileges` and `ProtectSystem=strict`. This hardening

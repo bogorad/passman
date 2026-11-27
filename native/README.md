@@ -63,8 +63,8 @@ All paths must be clean and absolute. See [`HostConfig`](host.go).
 The broker reads `host.json` once, at start. Change a key and restart the
 service.
 
-The `rbwCache` file is also the source of the URI match types. See
-[Matching](#matching).
+The `rbwCache` file is not read. Only its size, modification time and identity
+are checked, to find a vault change. See [Matching](#matching).
 
 ## Native protocol
 
@@ -120,6 +120,8 @@ the pick-then-approve flow are:
 | --- | --- |
 | `vault-locked` | `rbw unlocked` fails. |
 | `item-not-found` | The picked ID does not match this frame URL now. |
+| `no-username`, `no-password` | The item has no username, or no password, that the fill needs. |
+| `index-building` | The match index is still being built. Try again. |
 | `dux-unavailable` | No Dux plugin is connected, or its connection ended. |
 | `dux-busy` | Dux already shows another prompt. |
 | `jev-unavailable` | Ask Jev failed: no key, network error, timeout (10 s), HTTP error, a bad answer, or another request is running. |
@@ -291,7 +293,8 @@ after it writes the reply.
 ```
 
 A failure gives `explorer-error`. The `code` is `vault-locked`, `unavailable`,
-`busy`, `item-not-found`, `field-not-found`, or `too-large`.
+`busy`, `item-not-found`, `field-not-found`, `too-large`, or (for `password`
+only) `no-password`, when the saved password is null or empty.
 
 ```json
 {"version":"passman-dux/3","type":"explorer-error","id":"<hex>","code":"vault-locked"}
@@ -472,29 +475,43 @@ the helper path and `vaultPinStore` to the store path.
 ## Matching
 
 The broker keeps a match index in memory. For each Login item it holds the ID,
-name, user name, folder, custom field names, a flag that tells if it has TOTP,
-and each saved URI with its
+name, user name, folder, custom field names, flags that tell if it has TOTP, a
+username and a password, and each saved URI with its
 Bitwarden match type. It never holds a password, notes, a TOTP secret, a
 passkey, or a custom field value.
 
-Source B is the normal source. The broker joins `rbw list --raw` with the
-`rbwCache` file. From that file it decodes only each item ID and the
-`match_type` of each Login URI (an integer 0 to 5, or null). The URIs and the
-secrets in that file are encrypted. The broker decrypts nothing. The join is by
-item ID and URI position. It must agree: the same item IDs that have URIs, and
-the same URI count for each. If it does not agree, or the file has an unknown
-format, the broker uses source A for the whole index.
+The index comes from two reads. `rbw list --raw` gives the item IDs, names,
+users, folders and URIs (one function, `listEntries`, so that it can be replaced
+later). Then the broker runs `rbw get --raw -- <id>` for each Login item that has
+URIs. It decodes only `data.uris[].match_type`, a presence flag for
+`data.totp`, `data.username` and `data.password` (set when the value is a
+non-empty string), and `fields[].name`. The reply holds the password, so the
+broker decodes it into a structure with no secret fields and then overwrites
+the reply buffer. It never logs a reply. Each password passes through broker
+memory one time for each index build.
 
-Source A runs `rbw get --raw -- <id>` for each Login item that has URIs. The
-reply holds the password, so the broker decodes it into a structure with no
-secret fields and then overwrites the reply buffer. It never logs a reply. This
-is slower. Each password passes through broker memory one time.
+The broker never reads the content of the `rbwCache` file. It calls `Lstat`
+on it only: the size, the modification time and the identity of the file are the
+change trigger for the index.
 
-The broker deletes the index when `rbw unlocked` fails and on suspend or
-hibernate (the sleep watcher calls `Revoke`). It builds the index again on the
-next lookup. It also builds it again when the size, the modification time, or
-the identity of the cache file changes. Source B leaves the custom field names
-empty. Only source A fills them.
+At most 4 `rbw get --raw` calls run at once. A measured call takes about 16 ms,
+so about 1,470 Login items take about 24 s. The build runs in the background.
+With `WarmIndex` (always on in the host) every `rbw unlocked` check that
+succeeds starts a build when there is no current index. A lookup that arrives
+during a build waits for it for up to 30 s, then fails with `index-building`
+(the build goes on, and the next lookup gets the result). A failed build is not
+tried again by the background check for 60 s; a lookup always tries again.
+
+The broker deletes the index, and cancels a build that runs, when `rbw
+unlocked` fails and on suspend or hibernate (the sleep watcher calls `Revoke`).
+It builds the index again when the size, the modification time, or the identity
+of the cache file changes.
+
+A login with no password (null or empty) cannot start a fill that has a
+saved-password assignment: `native-approve` fails with `no-password` before the
+approval prompt. A fill that has a username assignment fails with `no-username`
+for an item with no username. The same codes come from the release, when the
+vault value is empty at that time.
 
 A saved URI matches the frame URL by its type:
 
@@ -516,12 +533,10 @@ Bitwarden equivalent domains are not used.
 
 ## One-time code after a fill
 
-The index holds a "has TOTP" flag per item. Source B reads it from the cache
-file: `.entries[].data.Login.totp` is JSON null or an encrypted string. The
-broker records only "not null". It never keeps or decrypts the value, and a
-value that is neither null nor a string makes the cache format unknown (source
-A). Source A reads `.data.totp` of `rbw get --raw` the same way. The reply
-buffer is cleared as before.
+The index holds a "has TOTP" flag per item. It reads `.data.totp` of
+`rbw get --raw`: JSON null is false, a string is true. The broker records only
+that flag. It never keeps the value. The reply buffer is cleared after the
+decode.
 
 After the extension reports a fill (`native-filled`), the broker runs
 `rbw code -- <id>` when all of these hold: the item has TOTP, the status is
@@ -545,9 +560,11 @@ connected. The broker does not retry.
 
 [`RBWBackend`](rbw.go) needs a configured `rbw` account and its pinentry.
 It lists metadata with `rbw list --raw`. The label of an item is its `.name`.
-It requests each approved field with `rbw get --field=username` or
-`rbw get --field=password` and passes the exact item UUID after `--`. It
-matches the frame URL with the saved URIs through the match index (see
+It reads the username and the password of an approved item with one
+`rbw get --raw -- <UUID>`, decodes only `data.username` and `data.password`,
+and clears the reply. It never runs `rbw get --field` or a plain `rbw get`. A
+null or empty value gives `no-username` or `no-password`, a clear result and not
+a broker error. It matches the frame URL with the saved URIs through the match index (see
 [Matching](#matching)). The adapter checks the cache revision and `rbw unlocked`. The cache file must belong to the user. It
 may have group read, but no group write, no group execute, and no other bits. It filters the subprocess
 environment and preserves saved whitespace in returned fields.

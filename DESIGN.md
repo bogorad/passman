@@ -25,14 +25,16 @@ regular expression, Never). A URI with no match type uses the default, Base
 domain. Only `http` and `https` URIs can match. For Base domain and Host, the
 scheme must be the same, or the saved URI is `http` and the frame is `https`
 (upgrade). A saved `https` URI never matches an `http` frame. The broker keeps a match index
-in memory: ID, name, user name, folder, custom field names, a flag that tells if
-the item has TOTP, and each URI with
+in memory: ID, name, user name, folder, custom field names, flags that tell if
+the item has TOTP, a username and a password, and each URI with
 its match type. It never holds a password, notes, a TOTP secret, a passkey, or
-a custom field value. The index comes from `rbw list --raw` joined with the
-`match_type` values in the `rbw` cache file. If the two disagree, or the cache
-format is not known, the broker reads each item with `rbw get --raw` instead.
-It deletes the index when `rbw` locks and on suspend or hibernate, and builds
-it again when the cache file changes. With Base domain, every subdomain of the
+a custom field value. The index comes from `rbw list --raw` and one
+`rbw get --raw -- <id>` for each Login item with URIs (at most 4 at once, in the
+background). The broker never reads the content of the `rbw` cache file. It
+deletes the index when `rbw` locks and on suspend or hibernate, and builds it
+again when the cache file changes (size, modification time, identity).
+A release reads the username and password with one `rbw get --raw -- <id>`; an
+empty value gives `no-username` or `no-password`. With Base domain, every subdomain of the
 registrable domain sees the item name in the list. The Dux popup shows the
 exact host before a fill.
 

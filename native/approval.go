@@ -1,6 +1,9 @@
 package broker
 
-import "context"
+import (
+	"context"
+	"errors"
+)
 
 // matchedItems returns the items for the frame origin that pass metadata checks.
 func (b *Broker) matchedItems(ctx context.Context, origin, frameURL string) ([]Item, string) {
@@ -9,6 +12,9 @@ func (b *Broker) matchedItems(ctx context.Context, origin, frameURL string) ([]I
 	}
 	items, err := b.backend.Matches(ctx, origin, frameURL)
 	if err != nil {
+		if errors.Is(err, errIndexBuilding) {
+			return nil, "index-building"
+		}
 		return nil, "unavailable"
 	}
 	allowed := make([]Item, 0, len(items))
@@ -54,6 +60,9 @@ func (b *Broker) approveFill(ctx context.Context, c BrowserContext, plan FillPla
 	}
 	if selected == nil {
 		return nil, "item-not-found"
+	}
+	if code = missingValue(*selected, plan); code != "" {
+		return nil, code
 	}
 	if code = b.duxApprove(ctx, b.duxPromptFor(selected.Label, c, plan.Overwrite == "explicitly-approved", wantsTOTP(*selected, plan), jevRoles)); code != "" {
 		return nil, code
@@ -108,4 +117,18 @@ func (b *Broker) approveFlow(ctx context.Context, p Principal, c BrowserContext,
 		return Approval{}, nil, "denied"
 	}
 	return approval, allowed, ""
+}
+
+// missingValue says, before the approval prompt, that the plan needs a saved
+// value that the item does not have. The index flags come from `rbw get --raw`.
+func missingValue(item Item, p FillPlan) string {
+	for _, a := range p.Assignments {
+		switch {
+		case a.Source == "saved-password" && item.NoPassword:
+			return "no-password"
+		case a.Source == "username" && item.NoUsername:
+			return "no-username"
+		}
+	}
+	return ""
 }

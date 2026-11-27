@@ -12,29 +12,6 @@ import (
 
 // ---- index flag -----------------------------------------------------------
 
-// withCacheTOTP gives the listed items an encrypted totp string in the cache
-// file. The fake ciphertext must never reach the index.
-const fakeTOTPCipher = "2.TOTPCIPHERTEXT|iv|mac"
-
-func withCacheTOTP(t *testing.T, r *RBWBackend, ids ...string) {
-	t.Helper()
-	data, err := os.ReadFile(r.CachePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cache := string(data)
-	for _, id := range ids {
-		head := `{"id":"` + id + `","name":"2.enc","data":{"Login":{"username":"2.enc","password":"2.enc","totp":null`
-		if !strings.Contains(cache, head) {
-			t.Fatal("cache entry not found")
-		}
-		cache = strings.Replace(cache, head, strings.TrimSuffix(head, "null")+`"`+fakeTOTPCipher+`"`, 1)
-	}
-	if err := os.WriteFile(r.CachePath, []byte(cache), 0600); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func totpFlags(t *testing.T, r *RBWBackend, frame string) map[string]bool {
 	t.Helper()
 	origin := frame[:strings.Index(frame[8:]+"/", "/")+8]
@@ -47,46 +24,6 @@ func totpFlags(t *testing.T, r *RBWBackend, frame string) map[string]bool {
 		out[item.ID] = item.HasTOTP
 	}
 	return out
-}
-
-func TestIndexTOTPFlagFromCache(t *testing.T) {
-	r, command := indexRBW(t, []string{listEntry(1, "with", "https://paypal.com/"), listEntry(2, "without", "https://paypal.com/")}, nil)
-	withCacheTOTP(t, r, idN(1))
-	got := totpFlags(t, r, "https://paypal.com/")
-	if !reflect.DeepEqual(got, map[string]bool{idN(1): true, idN(2): false}) {
-		t.Fatal(got)
-	}
-	if countCalls(t, command, "get") != 0 {
-		t.Fatal("source B used rbw get")
-	}
-	r.imu.Lock()
-	dump := strings.Join([]string{}, "")
-	for _, item := range r.index.items {
-		encoded, _ := json.Marshal(item)
-		dump += string(encoded)
-	}
-	r.imu.Unlock()
-	if strings.Contains(dump, "TOTPCIPHERTEXT") || strings.Contains(dump, "iv|mac") {
-		t.Fatal("index holds the encrypted totp value:", dump)
-	}
-	if !strings.Contains(dump, `"hasTotp":true`) {
-		t.Fatal("flag missing:", dump)
-	}
-}
-
-func TestIndexTOTPOtherJSONTypeFallsBackToGet(t *testing.T) {
-	r, command := indexRBW(t, []string{listEntry(1, "a", "https://paypal.com/")}, nil)
-	data, _ := os.ReadFile(r.CachePath)
-	if err := os.WriteFile(r.CachePath, []byte(strings.Replace(string(data), `"totp":null`, `"totp":{"x":1}`, 1)), 0600); err != nil {
-		t.Fatal(err)
-	}
-	writeGet(t, command, idN(1), getDoc("f", [2]string{"https://paypal.com/", "0"}))
-	if got := totpFlags(t, r, "https://paypal.com/"); !reflect.DeepEqual(got, map[string]bool{idN(1): true}) {
-		t.Fatal(got)
-	}
-	if countCalls(t, command, "get") != 1 {
-		t.Fatal("no fallback to rbw get")
-	}
 }
 
 func TestIndexTOTPFlagFromGet(t *testing.T) {

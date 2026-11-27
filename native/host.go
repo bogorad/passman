@@ -150,7 +150,7 @@ func RunHost(ctx context.Context, cfg HostConfig, relay, duxListener *net.UnixLi
 		return err
 	}
 	env := NonSecretEnvironment(environment)
-	backend := &RBWBackend{Command: Command{Path: cfg.RBW, Environment: env}, CachePath: cfg.RBWCache}
+	backend := &RBWBackend{Command: Command{Path: cfg.RBW, Environment: env}, CachePath: cfg.RBWCache, WarmIndex: true}
 	defaultMatch, ok := ParseMatchTypeName(cfg.DefaultURIMatch)
 	if !ok {
 		return errInvalid

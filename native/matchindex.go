@@ -6,17 +6,24 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
-	"os"
 	"regexp"
+	"sync"
+	"time"
 )
 
 // The match index holds metadata only: the item ID, name, user name, folder,
-// a flag that tells if the item has TOTP,
+// flags that tell if the item has TOTP, a username and a password,
 // custom field names, and each saved URI with its match type. It never holds a
 // password, notes, a TOTP secret, a passkey or a custom field value. It lives
 // in memory. Revoke deletes it. It is valid for one cache revision.
+//
+// The index is built from `rbw list --raw` and one `rbw get --raw -- <id>` for
+// each Login item with URIs. The broker never reads the content of the rbw
+// cache file: cacheRevision only calls Lstat. Each reply of `get --raw` holds a
+// password. It is decoded into rbwGetDoc, which has no field for a secret, and
+// then cleared.
 
 type indexURI struct {
 	URI string    `json:"uri"`
@@ -32,23 +39,26 @@ type indexItem struct {
 	Folder     string   `json:"folder"`
 	FieldNames []string `json:"fieldNames"`
 	// HasTOTP is true when the item has a TOTP secret. Only this flag is kept.
-	HasTOTP bool       `json:"hasTotp"`
-	URIs    []indexURI `json:"uris"`
+	HasTOTP bool `json:"hasTotp"`
+	// NoUsername and NoPassword are true when the saved value is null or empty.
+	// Only these flags are kept.
+	NoUsername bool       `json:"noUsername"`
+	NoPassword bool       `json:"noPassword"`
+	URIs       []indexURI `json:"uris"`
 }
 
-// totpPresence is a bool that is true when the JSON value is not null. It
-// keeps no part of the value, which is a secret (encrypted in the rbw cache,
-// plain in `rbw get --raw`). Only a JSON string or null is accepted: any other
-// type is a format the broker does not know.
-type totpPresence bool
+// valuePresence is a bool that is true when the JSON value is a non-empty
+// string. It keeps no part of the value. Only a JSON string or null is
+// accepted: any other type is a format the broker does not know.
+type valuePresence bool
 
-func (p *totpPresence) UnmarshalJSON(data []byte) error {
+func (p *valuePresence) UnmarshalJSON(data []byte) error {
 	trimmed := bytes.TrimSpace(data)
 	switch {
 	case bytes.Equal(trimmed, []byte("null")):
 		*p = false
 	case len(trimmed) >= 2 && trimmed[0] == '"':
-		*p = true
+		*p = valuePresence(!bytes.Equal(trimmed, []byte(`""`)))
 	default:
 		return errInvalid
 	}
@@ -60,47 +70,128 @@ type matchIndex struct {
 	items    []indexItem
 }
 
-// dropIndex deletes the index and makes any build in flight discard its result.
+// errIndexBuilding says that a lookup waited for the index build and the build
+// did not finish in time. The caller may try again.
+var errIndexBuilding = errors.New("index-building")
+
+const (
+	// defaultIndexWait bounds how long a lookup waits for a build.
+	defaultIndexWait = 30 * time.Second
+	// indexParallel is the most `rbw get --raw` calls that run at once.
+	indexParallel = 4
+	// warmRetry is the pause after a failed background build.
+	warmRetry = 60 * time.Second
+)
+
+// indexBuild is one build, shared by every lookup that waits for it. idx and
+// err are set before done is closed.
+type indexBuild struct {
+	revision string
+	done     chan struct{}
+	cancel   context.CancelFunc
+	idx      *matchIndex
+	err      error
+}
+
+// dropIndex deletes the index and cancels any build in flight.
 func (r *RBWBackend) dropIndex() {
 	r.imu.Lock()
 	r.index = nil
 	r.indexGeneration++
+	if r.build != nil {
+		r.build.cancel()
+		r.build = nil
+	}
 	r.imu.Unlock()
 }
 
-func (r *RBWBackend) currentIndex(revision string) *matchIndex {
+// startBuildLocked starts a background build for this revision. The caller
+// holds imu. Revoke and dropIndex cancel the build.
+func (r *RBWBackend) startBuildLocked(revision string) *indexBuild {
+	buildCtx, cancel, _ := r.guarded(context.Background())
+	job := &indexBuild{revision: revision, done: make(chan struct{}), cancel: cancel}
+	r.build = job
+	generation := r.indexGeneration
+	go func() {
+		defer cancel()
+		idx, err := r.buildIndex(buildCtx, revision)
+		r.imu.Lock()
+		switch {
+		case r.indexGeneration != generation:
+			idx, err = nil, context.Canceled
+		case err == nil:
+			r.index = idx
+		default:
+			r.buildFailed, r.buildFailedAt = revision, time.Now()
+		}
+		if r.build == job {
+			r.build = nil
+		}
+		r.imu.Unlock()
+		job.idx, job.err = idx, err
+		close(job.done)
+	}()
+	return job
+}
+
+// indexFor returns the index for this cache revision. When there is none, or
+// the cache changed, it starts a background build (or joins the one that runs)
+// and waits for it up to IndexWait. After that it fails with errIndexBuilding;
+// the build goes on and a later lookup finds the result.
+func (r *RBWBackend) indexFor(ctx context.Context, revision string) (*matchIndex, error) {
+	r.imu.Lock()
+	if r.index != nil && r.index.revision == revision {
+		idx := r.index
+		r.imu.Unlock()
+		return idx, nil
+	}
+	job := r.build
+	if job == nil || job.revision != revision {
+		if job != nil {
+			job.cancel()
+		}
+		job = r.startBuildLocked(revision)
+	}
+	r.imu.Unlock()
+	wait := r.IndexWait
+	if wait <= 0 {
+		wait = defaultIndexWait
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-job.done:
+		return job.idx, job.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-timer.C:
+		return nil, errIndexBuilding
+	}
+}
+
+// warm starts a background build when the vault is unlocked and no current
+// index or build exists. It does nothing when WarmIndex is off, or soon after a
+// failed build. It never waits.
+func (r *RBWBackend) warm() {
+	if !r.WarmIndex || r.CachePath == "" {
+		return
+	}
+	revision, err := r.cacheRevision()
+	if err != nil {
+		return
+	}
 	r.imu.Lock()
 	defer r.imu.Unlock()
-	if r.index != nil && r.index.revision == revision {
-		return r.index
+	if (r.index != nil && r.index.revision == revision) || (r.build != nil && r.build.revision == revision) {
+		return
 	}
-	return nil
-}
-
-// indexFor returns the index for this cache revision. It builds the index when
-// there is none or when the cache changed. One build runs at a time.
-func (r *RBWBackend) indexFor(ctx context.Context, revision string) (*matchIndex, error) {
-	if idx := r.currentIndex(revision); idx != nil {
-		return idx, nil
+	if r.buildFailed == revision && time.Since(r.buildFailedAt) < warmRetry {
+		return
 	}
-	r.rebuild.Lock()
-	defer r.rebuild.Unlock()
-	if idx := r.currentIndex(revision); idx != nil {
-		return idx, nil
+	if r.build != nil {
+		r.build.cancel()
 	}
-	r.imu.Lock()
-	generation := r.indexGeneration
-	r.imu.Unlock()
-	idx, err := r.buildIndex(ctx, revision)
-	if err != nil {
-		return nil, err
-	}
-	r.imu.Lock()
-	if r.indexGeneration == generation {
-		r.index = idx
-	}
-	r.imu.Unlock()
-	return idx, nil
+	r.startBuildLocked(revision)
 }
 
 // matching returns the Login items that match the frame, and the cache
@@ -161,7 +252,7 @@ func (r *RBWBackend) Matches(ctx context.Context, origin, frameURL string) ([]It
 	for _, item := range found {
 		encoded, _ := json.Marshal(item)
 		digest := sha256.Sum256(append(encoded, []byte(revision)...))
-		items = append(items, Item{ID: item.ID, Label: item.Name, Origin: origin, Revision: hex.EncodeToString(digest[:]), HasTOTP: item.HasTOTP})
+		items = append(items, Item{ID: item.ID, Label: item.Name, Origin: origin, Revision: hex.EncodeToString(digest[:]), HasTOTP: item.HasTOTP, NoUsername: item.NoUsername, NoPassword: item.NoPassword})
 	}
 	return items, nil
 }
@@ -172,7 +263,8 @@ func (r *RBWBackend) Count(ctx context.Context, origin, frameURL string) (int, e
 	return len(found), err
 }
 
-func (r *RBWBackend) buildIndex(ctx context.Context, revision string) (*matchIndex, error) {
+// listEntries is the one place that reads `rbw list --raw` for the index.
+func (r *RBWBackend) listEntries(ctx context.Context) ([]rbwEntry, error) {
 	data, err := r.Command.Run(ctx, []string{"list", "--raw"}, nil, 8_000_000)
 	if err != nil {
 		return nil, err
@@ -184,8 +276,15 @@ func (r *RBWBackend) buildIndex(ctx context.Context, revision string) (*matchInd
 	if d.Decode(&entries) != nil || len(entries) > 10_000 {
 		return nil, errInvalid
 	}
+	return entries, nil
+}
+
+func (r *RBWBackend) buildIndex(ctx context.Context, revision string) (*matchIndex, error) {
+	entries, err := r.listEntries(ctx)
+	if err != nil {
+		return nil, err
+	}
 	idx := &matchIndex{revision: revision}
-	listed := map[string]int{} // Login items with URIs: ID to URI count
 	seen := map[string]bool{}
 	for _, entry := range entries {
 		if !rbwID.MatchString(entry.ID) || seen[entry.ID] {
@@ -194,9 +293,6 @@ func (r *RBWBackend) buildIndex(ctx context.Context, revision string) (*matchInd
 		seen[entry.ID] = true
 		if entry.Type == nil || *entry.Type != "Login" {
 			continue
-		}
-		if len(entry.URIs) > 0 {
-			listed[entry.ID] = len(entry.URIs)
 		}
 		if entry.Name == nil || !validText(itemName(entry), 512) {
 			continue
@@ -213,14 +309,7 @@ func (r *RBWBackend) buildIndex(ctx context.Context, revision string) (*matchInd
 		}
 		idx.items = append(idx.items, item)
 	}
-	if types, totp, ok := r.cacheEntries(listed); ok {
-		for i := range idx.items {
-			idx.items[i].HasTOTP = totp[idx.items[i].ID]
-			for j := range idx.items[i].URIs {
-				idx.items[i].URIs[j].setType(types[idx.items[i].ID][j], r.DefaultMatch)
-			}
-		}
-	} else if err := r.fillFromGet(ctx, idx); err != nil {
+	if err := r.fillFromGet(ctx, idx); err != nil {
 		return nil, err
 	}
 	if current, err := r.cacheRevision(); err != nil || current != revision {
@@ -241,151 +330,107 @@ func (u *indexURI) setType(t uriMatchType, def MatchType) {
 	}
 }
 
-// rbwCacheDoc is all that the broker reads from the rbw cache file: the item
-// IDs and the match type of each Login URI. The URIs and every secret in that
-// file are encrypted. The broker never decrypts anything.
-type rbwCacheDoc struct {
-	Entries *[]struct {
-		ID   string    `json:"id"`
-		Data cacheData `json:"data"`
-	} `json:"entries"`
-}
-
-// cacheData is the `data` of a cache entry. Login, Card and Identity entries have
-// an object, for example {"Login":{...}}. A secure note has a plain string,
-// "SecureNote". Anything that is not an object has no Login URIs.
-type cacheData struct {
-	Login *struct {
-		URIs []struct {
-			MatchType *int `json:"match_type"`
-		} `json:"uris"`
-		TOTP totpPresence `json:"totp"`
-	}
-}
-
-func (d *cacheData) UnmarshalJSON(data []byte) error {
-	*d = cacheData{}
-	if trimmed := bytes.TrimSpace(data); len(trimmed) == 0 || trimmed[0] != '{' {
-		return nil
-	}
-	var object struct {
-		Login *struct {
-			URIs []struct {
-				MatchType *int `json:"match_type"`
-			} `json:"uris"`
-			TOTP totpPresence `json:"totp"`
-		} `json:"Login"`
-	}
-	if err := json.Unmarshal(data, &object); err != nil {
-		return err
-	}
-	d.Login = object.Login
-	return nil
-}
-
-const maxCacheBytes = 128 << 20
-
-// cacheEntries returns the match type of each URI of each item, joined by
-// item ID and URI position. It reports false when the file cannot be read,
-// the format is not known, or it does not agree with `rbw list --raw`: the
-// same item IDs with URIs, and the same URI count for each. The caller then
-// reads each item with `rbw get --raw`. It also returns, for each item, whether
-// the encrypted totp field is not null. The value is never kept or decrypted.
-func (r *RBWBackend) cacheEntries(listed map[string]int) (map[string][]uriMatchType, map[string]bool, bool) {
-	file, err := os.Open(r.CachePath)
-	if err != nil {
-		return nil, nil, false
-	}
-	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, maxCacheBytes+1))
-	defer clear(data)
-	if err != nil || len(data) > maxCacheBytes {
-		return nil, nil, false
-	}
-	var doc rbwCacheDoc
-	if json.Unmarshal(data, &doc) != nil || doc.Entries == nil {
-		return nil, nil, false
-	}
-	types := map[string][]uriMatchType{}
-	totp := map[string]bool{} // item ID to "has TOTP"; the secret itself is never read
-	for _, entry := range *doc.Entries {
-		if entry.Data.Login == nil || len(entry.Data.Login.URIs) == 0 {
-			continue
-		}
-		totp[entry.ID] = bool(entry.Data.Login.TOTP)
-		if _, dup := types[entry.ID]; dup {
-			return nil, nil, false
-		}
-		for _, u := range entry.Data.Login.URIs {
-			// The cache has the type as an integer 0 to 5, or null. Nothing else.
-			switch {
-			case u.MatchType == nil:
-				types[entry.ID] = append(types[entry.ID], uriMatchType{})
-			case *u.MatchType >= 0 && *u.MatchType <= 5:
-				types[entry.ID] = append(types[entry.ID], uriMatchType{set: true, t: MatchType(*u.MatchType)})
-			default:
-				return nil, nil, false
-			}
-		}
-	}
-	if len(types) != len(listed) {
-		return nil, nil, false
-	}
-	for id, n := range listed {
-		if len(types[id]) != n {
-			return nil, nil, false
-		}
-	}
-	return types, totp, true
-}
-
-// rbwGetDoc is all that the fallback decodes from `rbw get --raw`. It has no
-// field for the password, the notes, the history or a field value. For the TOTP
-// it has only a presence flag: the secret is never kept.
+// rbwGetDoc is all that the index decodes from `rbw get --raw`. It has no
+// field for the password, the notes, the history or a field value. For the
+// TOTP, the username and the password it has only a presence flag: the value is
+// never kept.
 type rbwGetDoc struct {
 	Data struct {
 		URIs []struct {
 			URI       string       `json:"uri"`
 			MatchType uriMatchType `json:"match_type"`
 		} `json:"uris"`
-		TOTP totpPresence `json:"totp"`
+		TOTP     totpPresence  `json:"totp"`
+		Username valuePresence `json:"username"`
+		Password valuePresence `json:"password"`
 	} `json:"data"`
 	Fields []struct {
 		Name *string `json:"name"`
 	} `json:"fields"`
 }
 
-// fillFromGet is source A. It reads each item that has URIs with
-// `rbw get --raw`. The reply holds the password, so each reply is decoded into
-// rbwGetDoc and then cleared. It is never logged.
-func (r *RBWBackend) fillFromGet(ctx context.Context, idx *matchIndex) error {
+// readItem reads one item with `rbw get --raw` and fills its match types and
+// flags. The reply holds the password, so it is decoded into rbwGetDoc and then
+// cleared. It is never logged.
+func (r *RBWBackend) readItem(ctx context.Context, item *indexItem) error {
+	data, err := r.Command.Run(ctx, []string{"get", "--raw", "--", item.ID}, nil, explorerMaxRawGet)
+	if err != nil {
+		return err
+	}
+	var doc rbwGetDoc
+	err = json.Unmarshal(data, &doc)
+	clear(data)
+	if err != nil {
+		return errInvalid
+	}
+	item.HasTOTP = bool(doc.Data.TOTP)
+	item.NoUsername = !bool(doc.Data.Username)
+	item.NoPassword = !bool(doc.Data.Password)
+	item.URIs = item.URIs[:0]
+	for _, u := range doc.Data.URIs {
+		uri := indexURI{URI: u.URI}
+		uri.setType(u.MatchType, r.DefaultMatch)
+		item.URIs = append(item.URIs, uri)
+	}
+	for _, f := range doc.Fields {
+		if f.Name != nil && len(*f.Name) <= explorerMaxFieldName {
+			item.FieldNames = append(item.FieldNames, *f.Name)
+		}
+	}
+	return nil
+}
+
+// fillFromGet reads each Login item that has URIs, with at most indexParallel
+// calls at once. The first failure cancels the rest.
+func (r *RBWBackend) fillFromGet(parent context.Context, idx *matchIndex) error {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	sem := make(chan struct{}, indexParallel)
+	var wg sync.WaitGroup
+	var once sync.Once
+	var first error
+loop:
 	for i := range idx.items {
 		item := &idx.items[i]
 		if len(item.URIs) == 0 {
 			continue
 		}
-		data, err := r.Command.Run(ctx, []string{"get", "--raw", "--", item.ID}, nil, explorerMaxRawGet)
-		if err != nil {
-			return err
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			break loop
 		}
-		var doc rbwGetDoc
-		err = json.Unmarshal(data, &doc)
-		clear(data)
-		if err != nil {
-			return errInvalid
-		}
-		item.HasTOTP = bool(doc.Data.TOTP)
-		item.URIs = item.URIs[:0]
-		for _, u := range doc.Data.URIs {
-			uri := indexURI{URI: u.URI}
-			uri.setType(u.MatchType, r.DefaultMatch)
-			item.URIs = append(item.URIs, uri)
-		}
-		for _, f := range doc.Fields {
-			if f.Name != nil && len(*f.Name) <= explorerMaxFieldName {
-				item.FieldNames = append(item.FieldNames, *f.Name)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			if err := r.readItem(ctx, item); err != nil {
+				once.Do(func() { first = err; cancel() })
 			}
-		}
+		}()
+	}
+	wg.Wait()
+	if first != nil {
+		return first
+	}
+	return parent.Err()
+}
+
+// totpPresence is a bool that is true when the JSON value is not null. It
+// keeps no part of the value, which is a secret (plain in `rbw get --raw`).
+// Only a JSON string or null is accepted: any other type is a format the
+// broker does not know.
+type totpPresence bool
+
+func (p *totpPresence) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	switch {
+	case bytes.Equal(trimmed, []byte("null")):
+		*p = false
+	case len(trimmed) >= 2 && trimmed[0] == '"':
+		*p = true
+	default:
+		return errInvalid
 	}
 	return nil
 }

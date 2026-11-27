@@ -168,3 +168,12 @@ test('explain appends the code to the fallback text', () => {
   assert.equal(explain('changed-group'), 'No fields were filled (changed-group). Refresh the form or select it again.');
   assert.equal(explain('partial'), 'Only part of the form was filled. Check it before continuing.');
 });
+
+test('empty vault values and the index build have exact texts', () => {
+  assert.equal(explain('no-username'), 'This login has no username in the vault.');
+  assert.equal(explain('no-password'), 'This login has no password in the vault.');
+  assert.equal(explain('index-building'), 'The vault index is still building. Try again in a minute.');
+  assert.equal(matchesLine({ code: 'index-building' }), 'The vault index is still building. Try again in a minute.');
+  // The fill path shows a native error code as the reason of an abstained fill.
+  assert.equal(explain('partial', 'no-password'), 'Only part of the form was filled (no-password). Check it before continuing.');
+});

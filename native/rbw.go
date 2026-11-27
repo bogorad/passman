@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 	"unicode/utf8"
 )
 
@@ -30,10 +31,18 @@ type RBWBackend struct {
 	DefaultMatch MatchType
 
 	// Match index for native-match and native-count; see matchindex.go.
-	rebuild         sync.Mutex
 	imu             sync.Mutex
 	index           *matchIndex
+	build           *indexBuild
 	indexGeneration uint64
+	buildFailed     string
+	buildFailedAt   time.Time
+
+	// IndexWait bounds how long a lookup waits for the index build. Zero
+	// means 30 s.
+	IndexWait time.Duration
+	// WarmIndex makes Ready start the index build in the background.
+	WarmIndex bool
 }
 
 var rbwID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -87,6 +96,8 @@ func (r *RBWBackend) Ready(ctx context.Context) bool {
 	_, err = r.Command.Run(guard, []string{"unlocked"}, nil, 4096)
 	if err != nil {
 		r.dropIndex()
+	} else {
+		r.warm()
 	}
 	return err == nil
 }
@@ -111,41 +122,29 @@ func (r *RBWBackend) Extract(ctx context.Context, id string, sources []string) (
 			return nil, fmt.Errorf("unsupported-source")
 		}
 	}
-	guard, cancel, err := r.guarded(ctx)
+	data, err := r.getRaw(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	defer cancel()
+	var doc rbwLoginDoc
+	err = json.Unmarshal(data, &doc)
+	clear(data)
+	defer doc.clear()
+	if err != nil {
+		return nil, errInvalid
+	}
 	values := map[string]string{}
 	for _, source := range sources {
-		if _, err = r.Command.Run(guard, []string{"unlocked"}, nil, 4096); err != nil {
-			clear(values)
-			return nil, err
+		raw, empty := doc.username, errNoUsername
+		if source == "saved-password" {
+			raw, empty = doc.password, errNoPassword
 		}
-		data, err := r.Command.Run(guard, []string{"get", "--field=" + fields[source], "--", id}, nil, 4097)
+		v, err := loginValue(raw, empty)
 		if err != nil {
 			clear(values)
 			return nil, err
 		}
-		// rbw prints exactly one terminal LF. Remove only that protocol byte;
-		// whitespace that belongs to the saved value is never trimmed.
-		if len(data) == 0 || data[len(data)-1] != '\n' {
-			clear(data)
-			clear(values)
-			return nil, errInvalid
-		}
-		data = data[:len(data)-1]
-		if len(data) == 0 || len(data) > 4096 || bytes.ContainsRune(data, 0) {
-			clear(data)
-			clear(values)
-			return nil, errInvalid
-		}
-		values[source] = string(data)
-		clear(data)
-	}
-	if guard.Err() != nil {
-		clear(values)
-		return nil, guard.Err()
+		values[source] = v
 	}
 	return values, nil
 }
@@ -215,43 +214,85 @@ func (r *RBWBackend) List(ctx context.Context) ([]ExplorerItem, error) {
 }
 
 // Password returns only the password field of one item, as a buffer the caller
-// clears. It checks rbw is unlocked first and never trims the value.
+// clears. It reads `rbw get --raw` and never trims the value. A null or empty
+// password gives errNoPassword.
 func (r *RBWBackend) Password(ctx context.Context, id string) ([]byte, error) {
-	if !rbwID.MatchString(id) {
-		return nil, errInvalid
-	}
-	guard, cancel, err := r.guarded(ctx)
+	data, err := r.getRaw(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	defer cancel()
-	if _, err = r.Command.Run(guard, []string{"unlocked"}, nil, 4096); err != nil {
-		return nil, err
+	var doc rbwLoginDoc
+	err = json.Unmarshal(data, &doc)
+	clear(data)
+	defer doc.clear()
+	if err != nil {
+		return nil, errInvalid
 	}
-	data, err := r.Command.Run(guard, []string{"get", "--field=password", "--", id}, nil, 4097)
+	v, err := loginValue(doc.password, errNoPassword)
 	if err != nil {
 		return nil, err
 	}
-	if len(data) == 0 || data[len(data)-1] != '\n' {
-		clear(data)
-		return nil, errInvalid
-	}
-	data = data[:len(data)-1]
-	if len(data) == 0 || len(data) > 4096 || bytes.ContainsRune(data, 0) || !utf8.Valid(data) {
-		clear(data)
-		return nil, errInvalid
-	}
-	if guard.Err() != nil {
-		clear(data)
-		return nil, guard.Err()
-	}
-	return data, nil
+	return []byte(v), nil
 }
 
 var (
 	errTooLarge      = errors.New("too-large")
 	errFieldNotFound = errors.New("field-not-found")
+	// errNoUsername and errNoPassword say that the item has an empty or null
+	// value. They are clear results, not failures of the broker.
+	errNoUsername = errors.New("no-username")
+	errNoPassword = errors.New("no-password")
 )
+
+// rbwLoginDoc is all that Extract and Password decode from `rbw get --raw`: the
+// username and the password of a Login item. The values stay raw bytes so that
+// the caller can clear them. A missing or null data gives empty values.
+type rbwLoginDoc struct {
+	username, password json.RawMessage
+}
+
+// UnmarshalJSON decodes the document and fills username and password.
+func (d *rbwLoginDoc) UnmarshalJSON(b []byte) error {
+	var wire struct {
+		Data *struct {
+			Username json.RawMessage `json:"username"`
+			Password json.RawMessage `json:"password"`
+		} `json:"data"`
+	}
+	err := json.Unmarshal(b, &wire)
+	if wire.Data != nil {
+		d.username, d.password = wire.Data.Username, wire.Data.Password
+	}
+	return err
+}
+
+// clear zeroes the raw value bytes.
+func (d *rbwLoginDoc) clear() {
+	clear(d.username)
+	clear(d.password)
+}
+
+// loginValue decodes one raw JSON value into a string and clears raw. A
+// missing, null or empty value gives empty. A value over 4096 bytes, with a
+// NUL, or not UTF-8 gives errInvalid.
+func loginValue(raw json.RawMessage, empty error) (string, error) {
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		return "", empty
+	}
+	var s string
+	err := json.Unmarshal(raw, &s)
+	clear(raw)
+	if err != nil {
+		return "", errInvalid
+	}
+	if s == "" {
+		return "", empty
+	}
+	if len(s) > 4096 || strings.ContainsRune(s, 0) || !utf8.ValidString(s) {
+		return "", errInvalid
+	}
+	return s, nil
+}
 
 const (
 	explorerMaxNotes      = 24 * 1024

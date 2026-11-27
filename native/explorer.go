@@ -98,6 +98,9 @@ func (a explorerAdapter) Password(ctx context.Context, itemID string) ([]byte, s
 	}
 	pw, err := be.Password(ctx, itemID)
 	if err != nil {
+		if errors.Is(err, errNoPassword) {
+			return nil, "no-password"
+		}
 		return nil, a.failCode(ctx)
 	}
 	return pw, ""

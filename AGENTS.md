@@ -2,6 +2,22 @@
 
 Rules for work in this repository. Start at the [knowledge catalog](knowledge.md).
 
+## Reading the vault
+
+- Read item data from `rbw` only with `rbw get --raw -- <UUID>`. Parse the
+  JSON (Go decoder in the broker, `jq` in shell). Operator order,
+  2026-11-27.
+- Never use `rbw get --field=...`, plain `rbw get`, or a direct read of the
+  `rbw` cache file content. `rbw list --raw` is used only to list the item
+  IDs (operator decision pending).
+- Exception: `rbw code -- <UUID>` computes the one-time code. The broker
+  never computes TOTP itself.
+- `rbw unlocked` and `rbw unlock` read no item data. They stay.
+- Decode only the fields that the task needs. Clear the reply buffer after
+  the decode. Never print or log a value.
+- An empty or missing field is a clear result (for example `no-password`),
+  not an error of the broker.
+
 ## Version numbers
 
 The product version is `X.Y.Z` in

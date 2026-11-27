@@ -12,7 +12,10 @@ without the fragment; the broker keeps a metadata index in memory. The
 earlier reason for exact-origin matching was wrong: the `rbw` cache gives
 the match types without a password read. Revised 2026-11-27: after a login
 fill of an item with TOTP, the broker copies the current one-time code to
-the clipboard through Dux.
+the clipboard through Dux. Revised 2026-11-27 (operator order): the broker
+reads item data only with `rbw get --raw`; no `--field`, no cache file
+content. Exception: `rbw code` computes the one-time code. Earlier text that
+said otherwise is replaced.
 
 ## Decision
 
@@ -34,29 +37,27 @@ Passman fills logins in Google Chrome on the desktop. It has three parts:
 ### Matching
 
 The broker keeps a match index in memory. For each item it holds the ID,
-name, username, folder, custom field names, a flag that tells if the item
-has TOTP, and each saved URI with its Bitwarden match type. The index never
-holds a password, notes, a TOTP secret, a passkey or a custom field value.
+name, username, folder, custom field names, flags that tell if the item
+has a username, a password and TOTP, and each saved URI with its Bitwarden
+match type. The index never holds a password, notes, a TOTP secret, a
+passkey or a custom field value.
 
-The broker builds the index from two sources:
+**Vault reads (operator order, 2026-11-27).** The broker reads item data
+from `rbw` only with `rbw get --raw -- <UUID>`. It never uses
+`rbw get --field` or the content of the `rbw` cache file. It uses
+`rbw list --raw` only to list the items (decision pending). Exception: the
+one-time code comes from `rbw code -- <UUID>`; the broker never computes
+TOTP itself.
 
-- `rbw list --raw` gives the IDs, names, usernames, folders and URIs. It has
-  no password.
-- The `rbw` cache file (`$XDG_CACHE_HOME/rbw/*.json`) gives the
-  `match_type` of each URI as plain data. In that file the URIs and all
-  secrets stay encrypted. The broker reads only the item IDs, the
-  `match_type` values, and whether the encrypted `totp` field is null. It
-  decrypts nothing.
-
-The broker joins the two sources by item ID and URI position. It checks
-that they agree: the same item IDs and the same URI count for each item.
-If they do not agree, or the cache format is not known, the broker builds
-the index from `rbw get --raw` for each item. It decodes each reply into a
-structure that has no secret fields, and it clears the reply buffer after
-the decode.
+The broker builds the index with `rbw get --raw` for each Login item that
+has URIs, at most 4 calls at a time. It decodes each reply into a structure
+that has no secret fields, and it clears the reply buffer after the decode.
+A full build takes about 24 s for 1500 items. A lookup during a build waits
+for a bounded time and then fails with a clear reason.
 
 The broker deletes the index when `rbw` locks and on suspend or hibernate.
-It builds the index again on unlock and when the `rbw` cache file changes.
+It builds the index again on unlock and when the size or change time of the
+`rbw` cache file changes. It never reads that file's content.
 
 In a lookup, the extension sends the URL of the recipient frame without the
 fragment. The broker uses that URL for this one lookup only. It never logs
@@ -99,7 +100,7 @@ Only `http` and `https` URIs can match. Other URIs, for example
 5. After approval the broker reads the values with `rbw` and sends them to the
    extension. The extension fills the form one time. It does not submit it.
 6. When the item has TOTP and the extension reports that the password field
-   was filled, the broker runs `rbw code <id>`. It sends only the current
+   was filled, the broker runs `rbw code -- <id>`. It sends only the current
    code to the Dux plugin. Dux copies it to the clipboard and clears the
    clipboard after the `clipboardClear` time of the plugin. Chrome never
    gets the code. The fill does not fill a one-time code field.
@@ -137,8 +138,9 @@ Version 1 is fill only in Chrome, plus the read-only explorer in Dux.
 - Fill values go only to the one approved document. Dux holds a password only
   when the user asks to see or copy it in the explorer.
 - The user already set a match type on each URI in Bitwarden. Passman uses
-  that scope, so it fills where Bitwarden fills. The `rbw` cache gives the
-  match types without a password read.
+  that scope, so it fills where Bitwarden fills.
+- `rbw get --raw` is the only vault read the operator allows. One read path
+  is simple to audit.
 - A full URL can hold a token in its path or query. So the broker uses it
   for one lookup only, and the approval and fill stay bound to the origin.
 
@@ -164,9 +166,9 @@ installed relay executable.
 - An item that Bitwarden marks "never match" does not match.
 - With Base domain, every subdomain of the registrable domain sees the item
   name in the list. The Dux popup shows the exact host before a fill.
-- The index depends on an internal `rbw` cache format. If the format
-  changes, the broker uses `rbw get --raw` for each item. That is slower,
-  and each password passes through broker memory one time.
+- Each index build reads every Login item with `rbw get --raw`, so each
+  password passes through broker memory one time per build. The broker
+  clears each reply after the decode.
 - Custom field values are not in the index.
 - With `diagnostics` on in the host config, the extension sends fixed codes
   about detection, fill results and cancel causes to the broker. The broker

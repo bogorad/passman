@@ -18,6 +18,8 @@ type Item struct {
 	ID, Label, Origin, Revision string
 	// HasTOTP is true when the item has a TOTP secret. Metadata only.
 	HasTOTP bool
+	// NoUsername and NoPassword are true when the saved value is null or empty.
+	NoUsername, NoPassword bool
 }
 
 // Backend reads the vault. rbw and its agent own the lock: the broker never
@@ -741,7 +743,7 @@ func (s *Session) release(ctx context.Context, c BrowserContext, id OperationIde
 	}
 	values, err := b.backend.Extract(ctx, op.item.ID, sources)
 	if err != nil {
-		return fail("unavailable")
+		return fail(extractCode(err))
 	}
 	items, err = b.backend.Matches(ctx, c.FrameOrigin, frameURL)
 	current = false
@@ -804,4 +806,16 @@ func (s *Session) release(ctx context.Context, c BrowserContext, id OperationIde
 	// it after the fill. It cannot make this native operation reusable.
 	grant.State = "reserved"
 	return &grant, result, ""
+}
+
+// extractCode maps an Extract failure to a fixed native error code. An empty
+// username or password is a clear result: no-username or no-password.
+func extractCode(err error) string {
+	switch {
+	case errors.Is(err, errNoUsername):
+		return "no-username"
+	case errors.Is(err, errNoPassword):
+		return "no-password"
+	}
+	return "unavailable"
 }

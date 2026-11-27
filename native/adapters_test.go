@@ -96,42 +96,55 @@ func commandFixture() int {
 		fmt.Fprintf(os.Stdout, `[{"id":%q,"name":"Synthetic account","user":"synthetic-user","folder":null,"uris":[%q],"type":"Login"}]`, syntheticItemID, fixtureOrigin+"/login")
 		return 0
 	case "get":
-		if len(args) == 4 && args[1] == "--raw" && args[2] == "--" {
-			if _, err := os.Stat(state); err != nil {
-				return 1
-			}
-			if custom := os.Getenv("PASSSMAN_COMMAND_GET"); custom != "" {
-				fmt.Fprint(os.Stdout, custom)
-				return 0
-			}
-			if gets := os.Getenv("PASSSMAN_COMMAND_GET_DIR"); gets != "" {
-				doc, err := os.ReadFile(filepath.Join(gets, "get-"+args[3]))
-				if err != nil {
-					return 98
-				}
-				os.Stdout.Write(doc)
-				return 0
-			}
-			return 98
-		}
-		if len(args) != 4 || args[2] != "--" || args[3] != syntheticItemID {
+		// The broker may read item data only with `rbw get --raw -- <id>`. Any
+		// other form (`--field=...`, plain `get`) fails the test: the cleanup in
+		// fixtureCommand reports the violation file.
+		if len(args) != 4 || args[1] != "--raw" || args[2] != "--" || !rbwID.MatchString(args[3]) {
+			_ = os.WriteFile(filepath.Join(dir, "violation"), []byte(strings.Join(args, " ")), 0600)
 			return 95
 		}
 		if _, err := os.Stat(state); err != nil {
 			return 1
 		}
-		switch args[1] {
-		case "--field=username":
-			fmt.Fprintln(os.Stdout, " synthetic-user ")
-		case "--field=password":
-			fmt.Fprintln(os.Stdout, "  synthetic\npassword  ")
-		default:
-			return 96
+		if slow := os.Getenv("PASSSMAN_COMMAND_GET_SLOW"); slow != "" {
+			// Record how many slow gets run at the same time.
+			pause, _ := time.ParseDuration(slow)
+			mark := filepath.Join(dir, fmt.Sprintf("active-%d", os.Getpid()))
+			_ = os.WriteFile(mark, nil, 0600)
+			active, _ := filepath.Glob(filepath.Join(dir, "active-*"))
+			if f, err := os.OpenFile(filepath.Join(dir, "conc"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600); err == nil {
+				fmt.Fprintln(f, len(active))
+				_ = f.Close()
+			}
+			time.Sleep(pause)
+			_ = os.Remove(mark)
 		}
+		if custom := os.Getenv("PASSSMAN_COMMAND_GET"); custom != "" {
+			fmt.Fprint(os.Stdout, custom)
+			return 0
+		}
+		if gets := os.Getenv("PASSSMAN_COMMAND_GET_DIR"); gets != "" {
+			doc, err := os.ReadFile(filepath.Join(gets, "get-"+args[3]))
+			if err != nil {
+				return 98
+			}
+			os.Stdout.Write(doc)
+			return 0
+		}
+		list := syntheticList()
+		if custom := os.Getenv("PASSSMAN_COMMAND_LIST"); custom != "" {
+			list = custom
+		}
+		doc, ok := derivedGetDoc(list, args[3])
+		if !ok {
+			return 98
+		}
+		fmt.Fprint(os.Stdout, doc)
 		return 0
 	case "code":
 		// The broker must run `rbw code -- <id>` and nothing else.
-		if len(args) != 3 || args[1] != "--" {
+		if len(args) != 3 || args[1] != "--" || !rbwID.MatchString(args[2]) {
+			_ = os.WriteFile(filepath.Join(dir, "violation"), []byte(strings.Join(args, " ")), 0600)
 			return 99
 		}
 		if _, err := os.Stat(state); err != nil {
@@ -158,6 +171,11 @@ func commandFixture() int {
 func fixtureCommand(t *testing.T) Command {
 	t.Helper()
 	dir := t.TempDir()
+	t.Cleanup(func() {
+		if data, err := os.ReadFile(filepath.Join(dir, "violation")); err == nil {
+			t.Errorf("rbw was called in a forbidden form: %q", data)
+		}
+	})
 	return Command{Path: os.Args[0], Environment: []string{"PASSSMAN_COMMAND_FIXTURE=1", "PASSSMAN_COMMAND_DIR=" + dir}, Timeout: 5 * time.Second}
 }
 func TestCommandBoundsAndRedactsFailures(t *testing.T) {
@@ -212,4 +230,31 @@ func TestSeparateVaultPINUsesConfiguredVerifierAndRejectsDesktopAuthority(t *tes
 	if strings.Contains(string(data), "123456") || strings.Contains(string(data), "654321") {
 		t.Fatal("vault PIN in arguments")
 	}
+}
+
+// derivedGetDoc builds the fake `rbw get --raw` reply for one Login item of the
+// list: the saved URIs with no match type, and a username and password. The
+// synthetic item keeps blanks around its values. It has no TOTP.
+func derivedGetDoc(list, id string) (string, bool) {
+	var entries []rbwEntry
+	if json.Unmarshal([]byte(list), &entries) != nil {
+		return "", false
+	}
+	for _, e := range entries {
+		if e.ID != id || e.Type == nil || *e.Type != "Login" {
+			continue
+		}
+		user, password := "u", "pw"
+		if id == syntheticItemID {
+			user, password = " synthetic-user ", "  synthetic\npassword  "
+		}
+		uris := []string{}
+		for _, u := range e.URIs {
+			uris = append(uris, fmt.Sprintf(`{"uri":%q,"match_type":null}`, u))
+		}
+		u, _ := json.Marshal(user)
+		p, _ := json.Marshal(password)
+		return fmt.Sprintf(`{"id":%q,"name":"n","folder":null,"data":{"username":%s,"password":%s,"totp":null,"uris":[%s]},"fields":[],"notes":null,"history":[]}`, id, u, p, strings.Join(uris, ",")), true
+	}
+	return "", false
 }

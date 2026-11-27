@@ -426,7 +426,8 @@ type ItemDetails struct {
 
 // DuxExplorer is the broker side of the explorer. The code is empty on
 // success, else vault-locked, unavailable, item-not-found, field-not-found or
-// too-large (Password: only the first three). The caller clears the password
+// too-large. Password gives only vault-locked, unavailable, item-not-found or
+// no-password. The caller clears the password
 // and field value buffers.
 type DuxExplorer interface {
 	Open(ctx context.Context) (items []ExplorerItem, hint *string, code string)

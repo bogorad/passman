@@ -296,7 +296,7 @@ func (s *Session) handleFlow(ctx context.Context, request Request) Response {
 		if len(sources) > 0 {
 			values, err = b.backend.Extract(callCtx, op.binding.ItemID, sources)
 			if err != nil {
-				return fail("unavailable")
+				return fail(extractCode(err))
 			}
 		}
 		defer clear(values)

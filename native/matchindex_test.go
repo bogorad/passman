@@ -21,8 +21,9 @@ func listEntry(n int, name string, uris ...string) string {
 	return fmt.Sprintf(`{"id":%q,"name":%q,"user":"user%d","folder":"Folder","uris":%s,"type":"Login"}`, idN(n), name, n, u)
 }
 
-// indexRBW makes a backend whose fake rbw prints the list and whose cache file
-// agrees with it. types gives the raw match_type JSON per item and URI.
+// indexRBW makes a backend whose fake rbw prints the list and answers
+// `rbw get --raw` for each Login item. types gives the raw match_type JSON per
+// item and URI. The cache file exists only so that its revision can change.
 func indexRBW(t *testing.T, entries []string, types map[string][]string) (*RBWBackend, Command) {
 	t.Helper()
 	r, _ := rbwBackend(t)
@@ -30,6 +31,24 @@ func indexRBW(t *testing.T, entries []string, types map[string][]string) (*RBWBa
 	r.Command.Environment = append(r.Command.Environment, "PASSSMAN_COMMAND_LIST="+list, "PASSSMAN_COMMAND_GET_DIR="+commandDir(r.Command))
 	if err := os.WriteFile(r.CachePath, syntheticCache(t, list, types), 0600); err != nil {
 		t.Fatal(err)
+	}
+	var parsed []rbwEntry
+	if err := json.Unmarshal([]byte(list), &parsed); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range parsed {
+		if e.Type == nil || *e.Type != "Login" {
+			continue
+		}
+		uris := []string{}
+		for j, u := range e.URIs {
+			mt := "null"
+			if j < len(types[e.ID]) {
+				mt = types[e.ID][j]
+			}
+			uris = append(uris, fmt.Sprintf(`{"uri":%q,"match_type":%s}`, u, mt))
+		}
+		writeGet(t, r.Command, e.ID, fmt.Sprintf(`{"id":%q,"name":"n","folder":null,"data":{"username":"u","password":"pw","totp":null,"uris":[%s]},"fields":[]}`, e.ID, strings.Join(uris, ",")))
 	}
 	setRBWUnlocked(t, r.Command, true)
 	return r, r.Command
@@ -75,7 +94,7 @@ func countCalls(t *testing.T, c Command, name string) int {
 	return n
 }
 
-func TestIndexUsesCacheMatchTypesWithoutGet(t *testing.T) {
+func TestIndexReadsMatchTypesFromGet(t *testing.T) {
 	entries := []string{
 		listEntry(1, "base", "https://paypal.com/"),
 		listEntry(2, "host", "https://paypal.com/"),
@@ -97,8 +116,9 @@ func TestIndexUsesCacheMatchTypesWithoutGet(t *testing.T) {
 	if n, err := r.Count(context.Background(), "https://www.paypal.com", frame); err != nil || n != len(want) {
 		t.Fatal(n, err)
 	}
-	if countCalls(t, command, "get") != 0 {
-		t.Fatal("source B used rbw get")
+	// One `get --raw` for each Login item that has URIs: 8 of 9.
+	if got := countCalls(t, command, "get"); got != 8 {
+		t.Fatal("get calls", got)
 	}
 	if got := countCalls(t, command, "list"); got != 1 {
 		t.Fatal("list calls", got)
@@ -140,68 +160,6 @@ func TestIndexDefaultMatchTypeFromConfiguration(t *testing.T) {
 	}
 }
 
-func TestIndexFallsBackToGetWhenSourcesDisagree(t *testing.T) {
-	entries := func() []string {
-		return []string{listEntry(1, "a", "https://paypal.com/", "https://paypal.org/"), listEntry(2, "b", "https://other.test/"), listEntry(3, "c")}
-	}
-	cases := map[string]func(t *testing.T, r *RBWBackend){
-		"uri count differs": func(t *testing.T, r *RBWBackend) {
-			list := "[" + strings.Join([]string{listEntry(1, "a", "https://paypal.com/"), listEntry(2, "b", "https://other.test/"), listEntry(3, "c")}, ",") + "]"
-			os.WriteFile(r.CachePath, syntheticCache(t, list, nil), 0600)
-		},
-		"item missing from cache": func(t *testing.T, r *RBWBackend) {
-			list := "[" + listEntry(1, "a", "https://paypal.com/", "https://paypal.org/") + "]"
-			os.WriteFile(r.CachePath, syntheticCache(t, list, nil), 0600)
-		},
-		"extra item in cache": func(t *testing.T, r *RBWBackend) {
-			list := "[" + strings.Join(append(entries(), listEntry(4, "d", "https://x.test/")), ",") + "]"
-			os.WriteFile(r.CachePath, syntheticCache(t, list, nil), 0600)
-		},
-		"not json":              func(t *testing.T, r *RBWBackend) { os.WriteFile(r.CachePath, []byte("synthetic ciphertext"), 0600) },
-		"no entries":            func(t *testing.T, r *RBWBackend) { os.WriteFile(r.CachePath, []byte(`{"version":2}`), 0600) },
-		"entries is not a list": func(t *testing.T, r *RBWBackend) { os.WriteFile(r.CachePath, []byte(`{"entries":{"a":1}}`), 0600) },
-		"type is a string": func(t *testing.T, r *RBWBackend) {
-			list := "[" + strings.Join(entries(), ",") + "]"
-			os.WriteFile(r.CachePath, syntheticCache(t, list, map[string][]string{idN(1): {`"domain"`, "null"}}), 0600)
-		},
-		"type out of range": func(t *testing.T, r *RBWBackend) {
-			list := "[" + strings.Join(entries(), ",") + "]"
-			os.WriteFile(r.CachePath, syntheticCache(t, list, map[string][]string{idN(1): {"9", "null"}}), 0600)
-		},
-		"cache missing": func(t *testing.T, r *RBWBackend) { os.Remove(r.CachePath); os.WriteFile(r.CachePath, nil, 0600) },
-		"duplicate id": func(t *testing.T, r *RBWBackend) {
-			list := "[" + strings.Join(append(entries(), listEntry(1, "a", "https://paypal.com/", "https://paypal.org/")), ",") + "]"
-			// The cache lists item 1 twice. The list from rbw does not.
-			os.WriteFile(r.CachePath, syntheticCache(t, list, nil), 0600)
-		},
-	}
-	for name, corrupt := range cases {
-		t.Run(name, func(t *testing.T) {
-			r, command := indexRBW(t, entries(), nil)
-			corrupt(t, r)
-			// Source A says: item 1 has a Host rule for paypal.com and Never for paypal.org.
-			writeGet(t, command, idN(1), getDoc("F", [2]string{"https://paypal.com/", "1"}, [2]string{"https://paypal.org/", "5"}))
-			writeGet(t, command, idN(2), getDoc("G", [2]string{"https://other.test/", "null"}))
-			if got := matchIDs(t, r, "https://paypal.com/"); !reflect.DeepEqual(got, []string{idN(1)}) {
-				t.Fatal("paypal.com", got)
-			}
-			if got := matchIDs(t, r, "https://www.paypal.com/"); len(got) != 0 {
-				t.Fatal("source A host rule ignored", got)
-			}
-			if got := matchIDs(t, r, "https://paypal.org/"); len(got) != 0 {
-				t.Fatal("source A never rule ignored", got)
-			}
-			if got := matchIDs(t, r, "https://www.other.test/"); !reflect.DeepEqual(got, []string{idN(2)}) {
-				t.Fatal("other.test", got)
-			}
-			// Items with no URIs are not read.
-			if n := countCalls(t, command, "get"); n != 2 {
-				t.Fatal("get calls", n)
-			}
-		})
-	}
-}
-
 func TestSourceADecodesNoSecrets(t *testing.T) {
 	banned := []string{"password", "notes", "totp", "value", "history", "passkey", "fido", "secret", "key", "card", "ssn"}
 	var walk func(reflect.Type, string)
@@ -218,7 +176,7 @@ func TestSourceADecodesNoSecrets(t *testing.T) {
 			for _, b := range banned {
 				// A TOTP field is allowed only as a bool: a presence flag that
 				// keeps no part of the secret.
-				if b == "totp" && f.Type.Kind() == reflect.Bool {
+				if (b == "totp" || b == "password") && f.Type.Kind() == reflect.Bool {
 					continue
 				}
 				if strings.Contains(name, b) {
@@ -229,7 +187,6 @@ func TestSourceADecodesNoSecrets(t *testing.T) {
 		}
 	}
 	walk(reflect.TypeOf(rbwGetDoc{}), "rbwGetDoc")
-	walk(reflect.TypeOf(rbwCacheDoc{}), "rbwCacheDoc")
 	walk(reflect.TypeOf(indexItem{}), "indexItem")
 
 	r, command := indexRBW(t, []string{listEntry(1, "a", "https://paypal.com/")}, nil)
@@ -360,9 +317,10 @@ func TestCacheChangeRebuildsIndex(t *testing.T) {
 	}
 	// Same size, new mtime: the match type changes from 0 to 1.
 	list := "[" + strings.Join(entries, ",") + "]"
-	if err := os.WriteFile(r.CachePath, syntheticCache(t, list, map[string][]string{idN(1): {"1"}}), 0600); err != nil {
+	if err := os.WriteFile(r.CachePath, syntheticCache(t, list, nil), 0600); err != nil {
 		t.Fatal(err)
 	}
+	writeGet(t, command, idN(1), getDoc("F", [2]string{"https://paypal.com/", "1"}))
 	later := time.Now().Add(time.Hour)
 	if err := os.Chtimes(r.CachePath, later, later); err != nil {
 		t.Fatal(err)
@@ -374,6 +332,7 @@ func TestCacheChangeRebuildsIndex(t *testing.T) {
 		t.Fatal("no rebuild after mtime change")
 	}
 	// New size.
+	writeGet(t, command, idN(1), getDoc("F", [2]string{"https://paypal.com/", "0"}))
 	if err := os.WriteFile(r.CachePath, append(syntheticCache(t, list, map[string][]string{idN(1): {"0"}}), ' '), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -508,35 +467,5 @@ func TestApproveOnlyAcceptsIDThatMatchesTheURL(t *testing.T) {
 	}
 	if d.calls.Load() != 2 {
 		t.Fatal("prompts", d.calls.Load())
-	}
-}
-
-// The real cache has `data` as an object for Login, Card and Identity, and as a
-// plain string for a secure note. That must not send the broker to source A.
-func TestCacheWithNoteCardAndIdentityEntriesUsesSourceB(t *testing.T) {
-	note := `{"id":"` + idN(90) + `","name":"2.enc","data":"SecureNote","notes":"2.enc"}`
-	card := `{"id":"` + idN(91) + `","name":"2.enc","data":{"Card":{"cardholder_name":"2.enc","number":"2.enc"}}}`
-	identity := `{"id":"` + idN(92) + `","name":"2.enc","data":{"Identity":{"title":"2.enc","email":"2.enc"}}}`
-	entries := []string{listEntry(1, "a", "https://paypal.com/"), listEntry(2, "b", "https://paypal.com/")}
-	r, command := indexRBW(t, entries, map[string][]string{idN(2): {"1"}})
-	cache := string(syntheticCache(t, "["+strings.Join(entries, ",")+"]", map[string][]string{idN(2): {"1"}}))
-	cache = strings.Replace(cache, `{"entries":[`, `{"entries":[`+note+","+card+","+identity+",", 1)
-	if err := os.WriteFile(r.CachePath, []byte(cache), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if got := matchIDs(t, r, "https://www.paypal.com/"); !reflect.DeepEqual(got, []string{idN(1)}) {
-		t.Fatal(got)
-	}
-	if n := countCalls(t, command, "get"); n != 0 {
-		t.Fatal("fell back to rbw get:", n)
-	}
-	// A note entry with a Login-shaped object that is broken still fails closed to source A.
-	bad := strings.Replace(cache, note, `{"id":"`+idN(90)+`","data":{"Login":{"uris":"x"}}}`, 1)
-	if err := os.WriteFile(r.CachePath, []byte(bad), 0600); err != nil {
-		t.Fatal(err)
-	}
-	r.dropIndex()
-	if _, _, ok := r.cacheEntries(map[string]int{idN(1): 1, idN(2): 1}); ok {
-		t.Fatal("malformed Login accepted")
 	}
 }
