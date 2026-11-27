@@ -29,11 +29,14 @@ Editing is not in version 1.
 - The user filters by name or username. The filter ignores case and matches
   any part of the text.
 - **Site hint.** When the explorer opens, the broker asks the connected
-  Chrome extension for the origin of the active tab in the last-focused
-  normal window. The extension never answers for a private window. The
-  explorer starts with that origin as a filter, shows it, and lets the user
-  clear it. The hint uses the exact-origin rule of
-  [host-owns-the-vault](host-owns-the-vault.md). If Chrome is not connected,
+  Chrome extension for the URL of the active tab in the last-focused
+  normal window, without the fragment. The extension never answers for a
+  private window. The explorer starts with the items that match that URL by
+  the Bitwarden match-type rule of
+  [host-owns-the-vault](host-owns-the-vault.md), so it shows the same items
+  as the Chrome list. It shows the site origin as the filter label and lets
+  the user clear the filter. The broker uses the URL for this one hint
+  only and never logs or keeps it. (Revised 2026-11-27.) If Chrome is not connected,
   the explorer starts with no filter. The hint is only a filter. It grants
   nothing.
 

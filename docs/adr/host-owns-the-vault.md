@@ -21,9 +21,12 @@ said otherwise is replaced.
 
 Passman fills logins in Google Chrome on the desktop. It has three parts:
 
-- **Chrome extension.** It finds login forms and shows a button in the field
-  and on the toolbar. Both buttons show a list of the identities that match
-  the site. Each row shows the item name exactly as `rbw` returns it: the
+- **Chrome extension.** It finds login forms. The toolbar button shows a
+  list of the identities that match the site. (Revised 2026-11-27: the
+  button in the input field is removed for now; a later version may bring
+  it back.) The list hides items that have neither a username nor a
+  password (for example passkey-only items; passkey support is for a later
+  version). Each row shows the item name exactly as `rbw` returns it: the
   `.name` field of `rbw list --raw`. Passman does not add, hide or remove
   anything in the name. The list never shows a password.
 - **Host broker (Go).** It owns everything secret: `rbw`, matching, the vault
