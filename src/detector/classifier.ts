@@ -119,7 +119,15 @@ export function classifyField(features: FieldFeatures, group: GroupFeatures = { 
     if (semanticRole === 'new-password') add('new-password', 35, 'new-secret-context');
   } else {
     const candidates = (['username', 'email-identifier'] as const).map((role) => ({ role, score: scores[role] ?? 0 })).sort((a, b) => b.score - a.score);
-    if (candidates[0]!.score >= 25 && candidates[0]!.score - candidates[1]!.score >= 10) semanticRole = candidates[0]!.role;
+    const [top, next] = [candidates[0]!, candidates[1]!];
+    if (top.score >= 25 && top.score - next.score >= 10) semanticRole = top.role;
+    else if (top.score >= 25 && next.score >= 25) {
+      // Username and email tie: both fill from the vault username, so the role
+      // choice cannot write a wrong secret. Abstain if any other role is close.
+      const rival = (['current-password', 'new-password', 'confirm-new-password', 'otp', 'pin', 'recovery-code', 'other'] as const)
+        .some((role) => (scores[role] ?? 0) >= top.score - 10);
+      if (!rival) { semanticRole = 'username'; codes.push('identifier-tie'); }
+    }
   }
   if (semanticRole === 'otp' && features.maxLength === 1) {
     semanticRole = 'otp-slot';

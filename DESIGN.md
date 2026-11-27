@@ -173,6 +173,22 @@ evidence with the same weight as other `id` and `name` evidence (25), one vote
 per source. Match the end of the joined name, not single words. Word matching
 made `user_phone`, `member_since`, and `remember_login` usernames.
 
+Identifier tie: a field can score the same for `username` and `email-identifier`
+(for example `id=login` and `name` with text "Эл. почта"). Both fill from the
+one vault username. So when both scores are 25 or more and the gap is under 10,
+give the field the `username` role (code `identifier-tie`). Do not do this when
+another role is close or a stronger role rule already applied (search, OTP,
+PIN, recovery, new password, masked control). Hint-only evidence (weight 10)
+cannot reach the threshold. In those cases, abstain as before.
+
+One-control wrappers: when an ownerless field sits inside a `fieldset`,
+`section`, or `[role=group]` that holds no other visible control or button, skip
+that wrapper and climb. The 6-level limit stays. Frameworks such as React Native
+Web wrap each input in its own `fieldset`. A wrapper with a second control or a
+button is still a group. Group context also reads the text of `[role=button]`
+elements (128 characters), like a submit button, so a `div` "ENTRAR" counts as
+a login word.
+
 Word boundaries: JavaScript `\b` is ASCII only. It never matches next to
 Cyrillic or accented letters. Match whole words with the Unicode lookarounds
 `(?<![\p{L}\p{N}])` and `(?![\p{L}\p{N}])` and the `u` flag. Do not use `\b`

@@ -103,9 +103,28 @@ export function fixturePage(id: ScenarioId, variant: string): FixturePage {
     case 'F14': body = variant === 'sectioned' ? login(control('user', '', 'autocomplete="section-login username"') + control('password', '', 'type="password" autocomplete="section-login current-password"')) : login(control('user', 'Username', `autocomplete="${variant === 'webauthn-last' ? 'username webauthn' : 'webauthn username'}"`)); break;
     case 'F15':
       if (['russian-table', 'russian-registration', 'captcha-row', 'search-row'].includes(variant)) ({ body, setup } = russianTable(variant));
-      else body = variant === 'negative-near-match' ? `<form><h2>Buscar contacto</h2>${control('search', 'Nombre de producto', 'type="search"')}</form>` : login(control('user', 'Nombre de usuario') + control('password', variant === 'spanish' ? 'Contraseña' : 'Password', 'type="password"'));
+      else if (variant === 'russian-tab-login' || variant === 'russian-tab-tie') {
+        // esia-like: the visible label is a div, name holds text, id is "login".
+        const aria = variant === 'russian-tab-login' ? 'Введите телефон, электронную почту или СНИЛС' : 'Введите телефон или СНИЛС';
+        body = `<form id="esia-form"><div>Логин или эл. почта</div><input id="login" data-fixture-field="login" name="Эл. почта" aria-label="${aria}"><div>Пароль</div><input id="password" data-fixture-field="password" type="password" aria-label="Пароль"><button id="submit" type="submit">Войти</button></form>`;
+      } else if (variant === 'tie-registration') {
+        body = `<form id="signup"><h2>Create account</h2><input id="login" data-fixture-field="user" name="email" aria-label="Account">${newPassword()}${confirm()}<button type="submit">Create account</button></form>`;
+      } else body = variant === 'negative-near-match' ? `<form><h2>Buscar contacto</h2>${control('search', 'Nombre de producto', 'type="search"')}</form>` : login(control('user', 'Nombre de usuario') + control('password', variant === 'spanish' ? 'Contraseña' : 'Password', 'type="password"'));
       break;
-    case 'F16': body = login(control('user', 'Username', `class="${variant === 'utility-class' ? 'duration-300 transition-opacity' : 'layout-alpha'}"`) + password()); break;
+    case 'F16':
+      if (variant === 'fieldset-per-input' || variant === 'search-fieldset') {
+        const wrap = (inner: string) => `<div><div><div><fieldset>${inner}</fieldset></div></div></div>`;
+        const email = wrap('<input id="email" data-fixture-field="email" aria-label="Correo electrónico">');
+        const secret = wrap('<input id="password" data-fixture-field="password" type="password" aria-label="Contraseña">');
+        const search = variant === 'search-fieldset' ? '<div><fieldset><input id="search" data-fixture-field="search" type="search" aria-label="Search"></fieldset></div>' : '';
+        body = `<div id="app"><div><div>${search}${email}${secret}<div role="button" tabindex="0">ENTRAR</div></div></div></div>`;
+      } else if (variant === 'newsletter-fieldset') {
+        body = '<div><fieldset><legend>Newsletter</legend><input id="newsletter" data-fixture-field="newsletter" type="email" aria-label="Email"><button type="button">Subscribe</button></fieldset>'
+          + `<fieldset><legend>Sign in</legend>${control('email', 'Email', 'type="email"')}${password()}<button type="button">Sign in</button></fieldset></div>`;
+      } else if (variant === 'role-button-context') {
+        body = '<div><div><fieldset><input id="email" data-fixture-field="email" aria-label="Correo electrónico"></fieldset><div role="button" tabindex="0">ENTRAR</div></div></div>';
+      } else body = login(control('user', 'Username', `class="${variant === 'utility-class' ? 'duration-300 transition-opacity' : 'layout-alpha'}"`) + password());
+      break;
     case 'G01': body = `<div role="dialog" aria-label="Sign in"><h2>Sign in</h2>${user()}${password()}<button>Sign in</button></div><input type="search" aria-label="Outside search">`; break;
     case 'G02': body = login() + `<form id="second"><h2>Other account sign in</h2>${control('user2', 'Username', 'autocomplete="username"')}${control('password2', 'Password', 'type="password" autocomplete="current-password"')}<button>Sign in</button></form>`; steps.push(`Select ${variant === 'select-first' ? 'login' : variant === 'select-second' ? 'second' : 'neither'} group through extension-owned UI.`); break;
     case 'G03': body = login() + `<form id="signup"><h2>Create account</h2>${control('signup-email', 'Email', 'autocomplete="email"')}${newPassword()}<button>Create account</button></form>`; break;

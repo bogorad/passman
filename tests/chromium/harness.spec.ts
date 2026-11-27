@@ -404,6 +404,110 @@ test('behavior: F15/russian-registration', async () => {
   } finally { await page.close(); }
 });
 
+const rolesOf = (group: { fields: { fixtureId: string | null; semanticRole: string | null }[] }) =>
+  Object.fromEntries(group.fields.filter((field) => field.fixtureId).map((field) => [field.fixtureId, field.semanticRole]));
+
+for (const [key, identifierRole, code] of [
+  ['F15/russian-tab-login', 'email-identifier', 'localized:ru.email-full-acc'],
+  ['F15/russian-tab-tie', 'username', 'identifier-tie'],
+] as const) {
+  test(`behavior: ${key}`, async () => {
+    const page = await context.newPage();
+    const [id, variant] = key.split('/');
+    const url = `${server.origin}/?id=${id}&variant=${variant}`;
+    try {
+      await page.goto(url);
+      const result = await settled(url);
+      expect(result.groups).toHaveLength(1);
+      const group = result.groups[0]!;
+      expect(group.selectedFlow).toBe('login');
+      expect(rolesOf(group)).toEqual({ login: identifierRole, password: 'current-password' });
+      expect(group.fields.find((field) => field.fixtureId === 'login')!.featureIds).toContain(code);
+      expect((await command(url, { type: 'engine:prepare' })).status).toBe('prepared');
+      expect((await command(url, { type: 'engine:commit' })).status).toBe('filled');
+      await expect(page.locator('#login')).toHaveValue('fixture-person@example.invalid');
+      await expect(page.locator('#password')).toHaveValue('Fixture-Current-Secret-42');
+      expect(await submitCountOf(page)).toBe(0);
+    } finally { await page.close(); }
+  });
+}
+
+test('behavior: F15/tie-registration', async () => {
+  const page = await context.newPage();
+  const url = `${server.origin}/?id=F15&variant=tie-registration`;
+  try {
+    await page.goto(url);
+    const group = (await settled(url)).groups[0]!;
+    expect(group.selectedFlow).toBe('registration');
+    expect(rolesOf(group).login).toBe('username');
+    expect((await command(url, { type: 'engine:prepare' })).status).toBe('abstained');
+    for (const id of ['login', 'new', 'confirm']) await expect(page.locator(`#${id}`)).toHaveValue('');
+    expect(await submitCountOf(page)).toBe(0);
+  } finally { await page.close(); }
+});
+
+test('behavior: F16/fieldset-per-input', async () => {
+  const page = await context.newPage();
+  const url = `${server.origin}/?id=F16&variant=fieldset-per-input`;
+  try {
+    await page.goto(url);
+    const result = await settled(url);
+    expect(result.groups).toHaveLength(1);
+    const group = result.groups[0]!;
+    expect(group.selectedFlow).toBe('login');
+    expect(rolesOf(group)).toEqual({ email: 'email-identifier', password: 'current-password' });
+    expect((await command(url, { type: 'engine:prepare' })).status).toBe('prepared');
+    expect((await command(url, { type: 'engine:commit' })).status).toBe('filled');
+    await expect(page.locator('#email')).toHaveValue('fixture-person@example.invalid');
+    await expect(page.locator('#password')).toHaveValue('Fixture-Current-Secret-42');
+    expect(await submitCountOf(page)).toBe(0);
+  } finally { await page.close(); }
+});
+
+test('behavior: F16/role-button-context reads a role=button label', async () => {
+  const page = await context.newPage();
+  const url = `${server.origin}/?id=F16&variant=role-button-context`;
+  try {
+    await page.goto(url);
+    const group = (await settled(url)).groups[0]!;
+    expect(group.selectedFlow).toBe('identifier-first');
+    expect(rolesOf(group)).toEqual({ email: 'email-identifier' });
+  } finally { await page.close(); }
+});
+
+test('behavior: F16/newsletter-fieldset is never filled by a login in another fieldset', async () => {
+  const page = await context.newPage();
+  const url = `${server.origin}/?id=F16&variant=newsletter-fieldset`;
+  try {
+    await page.goto(url);
+    const result = await settled(url);
+    const login = result.groups.find((group) => group.fields.some((field) => field.fixtureId === 'password'))!;
+    expect(login.fields.map((field) => field.fixtureId)).not.toContain('newsletter');
+    expect(login.selectedFlow).toBe('login');
+    expect((await command(url, { type: 'engine:prepare' })).status).toBe('prepared');
+    expect((await command(url, { type: 'engine:commit' })).status).toBe('filled');
+    await expect(page.locator('#newsletter')).toHaveValue('');
+    await expect(page.locator('#email')).toHaveValue('fixture-person@example.invalid');
+    await expect(page.locator('#password')).toHaveValue('Fixture-Current-Secret-42');
+  } finally { await page.close(); }
+});
+
+test('behavior: F16/search-fieldset search never receives the identifier', async () => {
+  const page = await context.newPage();
+  const url = `${server.origin}/?id=F16&variant=search-fieldset`;
+  try {
+    await page.goto(url);
+    const group = (await settled(url)).groups.find((candidate) => candidate.fields.some((field) => field.fixtureId === 'password'))!;
+    expect(rolesOf(group).search).toBe('other');
+    expect(group.selectedFlow).toBe('login');
+    expect((await command(url, { type: 'engine:prepare' })).status).toBe('prepared');
+    expect((await command(url, { type: 'engine:commit' })).status).toBe('filled');
+    await expect(page.locator('#search')).toHaveValue('');
+    await expect(page.locator('#email')).toHaveValue('fixture-person@example.invalid');
+    await expect(page.locator('#password')).toHaveValue('Fixture-Current-Secret-42');
+  } finally { await page.close(); }
+});
+
 for (const [variant, decoy, decoyId] of [['captcha-row', 'captcha_login', 'c1'], ['search-row', 'searchuser', 's1']] as const) {
   test(`behavior: F15/${variant}`, async () => {
     const page = await context.newPage();

@@ -192,3 +192,40 @@ test('new Russian and Spanish vocabulary maps to the identifier roles', () => {
   // Bare first-name words are not usernames.
   for (const label of ['Имя', 'Ваше имя', 'Введите Ваше имя']) assert.equal(classifyField(features(label)).semanticRole, null, label);
 });
+
+const tieFeatures = (overrides: { inputType?: string; labels?: readonly string[]; identifiers?: readonly string[]; hints?: readonly string[] } = {}) =>
+  ({ ...features(''), labels: [], identifiers: ['login', 'email'], ...overrides });
+
+test('username and email tie gives the username identifier role', () => {
+  const tie = classifyField(tieFeatures());
+  assert.equal(tie.semanticRole, 'username');
+  assert.ok(tie.featureIds.includes('identifier-tie'));
+  // The tie role fills from the vault username, like any identifier.
+  const assessment = classifyGroup([field('u', 'username'), field('p', 'current-password')], { text: [] });
+  assert.deepEqual(assignFields(assessment, 'login').assignments.map((entry) => entry.source), ['username', 'saved-password']);
+  // A clear winner keeps its role; a weak hint-only score is not enough.
+  assert.equal(classifyField(tieFeatures({ labels: ['E-mail'] })).semanticRole, 'email-identifier');
+  assert.equal(classifyField(tieFeatures({ identifiers: [], hints: ['username', 'email'] })).semanticRole, null);
+});
+
+test('username and email tie abstains when another role is close', () => {
+  for (const [name, overrides] of [
+    ['search control', { inputType: 'search' }], ['masked control', { inputType: 'password' }],
+    ['one-time label', { labels: ['One-time code'] }], ['new password label', { labels: ['New password'] }],
+  ] as const) {
+    const role = classifyField(tieFeatures(overrides)).semanticRole;
+    assert.ok(role !== 'username' && role !== 'email-identifier', name);
+  }
+});
+
+test('localized Russian accusative email phrases give email evidence', () => {
+  assert.equal(classifyField(features('Введите электронную почту')).semanticRole, 'email-identifier');
+  assert.equal(classifyField(features('Введите почту')).semanticRole, 'email-identifier');
+  assert.equal(classifyField(features('Электронную подпись')).semanticRole, null);
+});
+
+test('login words in group context select identifier-first', () => {
+  // The collector adds visible [role=button] text to this context list.
+  assert.equal(classifyGroup([field('e', 'email-identifier')], { text: ['ENTRAR'] }).selectedFlow, 'identifier-first');
+  assert.equal(classifyGroup([field('e', 'email-identifier')], { text: [] }).selectedFlow, 'non-authentication');
+});

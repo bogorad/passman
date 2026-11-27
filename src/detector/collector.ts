@@ -143,11 +143,11 @@ function groupFeatures(container: Element | Document | ShadowRoot): GroupFeature
     text.push(...naming(container as Element));
     if ((container as Element).tagName === 'BUTTON') text.push(shortText(container as Element));
   }
-  for (const element of Array.from(container.querySelectorAll('h1,h2,h3,h4,legend,button,input[type="submit"]')).slice(0, 16)) {
+  for (const element of Array.from(container.querySelectorAll('h1,h2,h3,h4,legend,button,[role="button"],input[type="submit"]')).slice(0, 16)) {
     if (element.tagName === 'BUTTON' && (element as HTMLButtonElement).type !== 'submit') continue;
     // No unrelated native form may supply a subgroup's context.
     if (container.nodeType === 1 && (container as Element).tagName !== 'FORM' && element.closest('form') && !(container as Element).closest('form')) continue;
-    text.push(element.tagName === 'INPUT' ? (element as HTMLInputElement).value.slice(0, 128) : shortText(element));
+    text.push(element.tagName === 'INPUT' ? (element as HTMLInputElement).value.slice(0, 128) : element.getAttribute('role') === 'button' ? shortText(element).slice(0, 128) : shortText(element));
   }
   if (container.nodeType === 1 && (container as Element).tagName === 'FORM') {
     // form.elements includes externally associated submitters. Read their
@@ -164,18 +164,29 @@ function groupFeatures(container: Element | Document | ShadowRoot): GroupFeature
   return { text };
 }
 
+/** True when `node` holds a visible form control or button besides `element`. */
+function hasOtherControl(node: Element, element: Element): boolean {
+  const selector = 'input:not([type="hidden"]),textarea,select,button,[contenteditable="true"],[role="textbox"],[role="button"],canvas[aria-label]';
+  return Array.from(node.querySelectorAll(selector)).some((candidate) => candidate !== element);
+}
+
 function ownerlessContainer(element: Element, all: readonly Element[]): Element | Document | ShadowRoot {
   const visited = new Set<Element>();
   let fallback: Element | null = null;
+  let lonely: Element | null = null;
   for (let node = composedParent(element), depth = 0; node && depth < 6; node = composedParent(node), depth++) {
     if (visited.has(node) || ['BODY', 'HTML', 'FORM'].includes(node.tagName)) break;
     visited.add(node);
+    // A fieldset, section or group that holds only this control is a styling wrapper
+    // (React Native Web wraps every input). Climb past it within the level limit.
+    if (node.matches('fieldset,section,[role="group"]') && !hasOtherControl(node, element)) { lonely ??= node; continue; }
     if (node.matches(semanticContainer)) return node;
     const members = all.filter((candidate) => node!.contains(candidate) && !(isControl(candidate) && candidate.form));
     if (members.length >= 2 && members.length <= 16) { fallback = node; break; }
     fallback ??= node;
   }
   if (fallback) return fallback;
+  if (lonely) return lonely;
   const root = scopeFor(element);
   return root.nodeType === 11 ? root as ShadowRoot : element;
 }

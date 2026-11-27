@@ -45,6 +45,8 @@ export const LOCALIZED_PATTERNS: readonly LocalizedPattern[] = [
   { id: "ru.email", language: "ru", role: "email-identifier", phrase: "почта", positive: "Ваша почта", negative: "Почтальон" },
   { id: "ru.email-short", language: "ru", role: "email-identifier", phrase: "эл почта", positive: "Эл. почта", negative: "Эл почтальон" },
   { id: "ru.email-full", language: "ru", role: "email-identifier", phrase: "электронная почта", positive: "Электронная почта", negative: "Электронная подпись" },
+  { id: "ru.email-acc", language: "ru", role: "email-identifier", phrase: "почту", positive: "Введите почту", negative: "Почтуальон" },
+  { id: "ru.email-full-acc", language: "ru", role: "email-identifier", phrase: "электронную почту", positive: "Введите электронную почту", negative: "Электронную подпись" },
   { id: "ru.repeat", language: "ru", role: "confirm-new-password", phrase: "повторите пароль", positive: "Повторите пароль", negative: "Повторите адрес" },
   { id: "es.email", language: "es", role: "email-identifier", phrase: "correo", positive: "Correo", negative: "Correos enviados" },
   { id: "es.email-full", language: "es", role: "email-identifier", phrase: "correo electrónico", positive: "Correo electrónico", negative: "Correo electrónicos" },
