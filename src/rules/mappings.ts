@@ -12,7 +12,17 @@ export interface MappingStorage {
   write(mappings: readonly StoredMapping[]): Promise<void>;
 }
 
-function parseMappings(value: unknown): StoredMapping[] {
+/** What the worker needs from a mapping store. Chrome storage (private
+ * contexts) and the broker (normal profiles) both provide it. `origin` limits
+ * the list to the rules of one site origin. */
+export interface MappingStore {
+  inspect(privateContext: boolean, origin?: string): Promise<StoredMapping[]>;
+  save(definition: RuleDefinition, privateContext: boolean): Promise<void>;
+  remove(id: string, privateContext: boolean): Promise<void>;
+  disable(id: string, privateContext: boolean): Promise<void>;
+}
+
+export function parseMappings(value: unknown): StoredMapping[] {
   if (value === undefined) return [];
   if (!Array.isArray(value) || value.length > 100) throw new TypeError("invalid mapping collection");
   const ids = new Set<string>();
@@ -30,13 +40,14 @@ function parseMappings(value: unknown): StoredMapping[] {
 /** Stores only strict selector/fingerprint data, never values or page markup.
  * One repository instance per worker serializes updates to avoid lost deletes.
  * Saving is called after confirmation on a browser-owned UI surface. */
-export class MappingRepository {
+export class MappingRepository implements MappingStore {
   #queue: Promise<unknown> = Promise.resolve();
   constructor(private readonly storage: MappingStorage) {}
 
-  async inspect(privateContext: boolean): Promise<StoredMapping[]> {
+  async inspect(privateContext: boolean, origin?: string): Promise<StoredMapping[]> {
     await this.#queue;
-    return parseMappings(await this.storage.read()).filter((entry) => entry.privateContext === privateContext);
+    return parseMappings(await this.storage.read()).filter((entry) => entry.privateContext === privateContext
+      && (origin === undefined || entry.definition.rule.exactOrigin === origin));
   }
 
   #update(transform: (mappings: StoredMapping[]) => StoredMapping[]): Promise<void> {

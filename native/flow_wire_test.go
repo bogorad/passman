@@ -336,7 +336,7 @@ func TestFlowWireStrictDecoderRejectsExtrasMissingFieldsAndRoleSwap(t *testing.T
 			t.Fatal("invalid flow envelope accepted")
 		}
 	}
-	duplicate := []byte(`{"version":"passsman/3","type":"native-flow","requestId":"one","flow":{"action":"capture","action":"generate"}}`)
+	duplicate := []byte(`{"version":"passsman/4","type":"native-flow","requestId":"one","flow":{"action":"capture","action":"generate"}}`)
 	if _, err = decodeRequest(duplicate, true); err == nil {
 		t.Fatal("duplicate flow action accepted")
 	}

@@ -338,3 +338,58 @@ test('native shim: the always-approve host fills after the pick despite disabled
     expect(await approvalCounts(session)).toEqual({ pinPrompts: 1, approvals: 1 });
   } finally { await session.close(); }
 });
+
+// Ask Jev. The synthetic host answers with roles that it picks by input type only. It never
+// calls the real service. The page below has a form that the rules cannot read as a login.
+const opaqueForm = '<form id="gate"><h2>Zona</h2><label>Alfa<input id="fa" name="f1" type="text"></label>'
+  + '<label>Beta<input id="fb" name="f2" type="password" autocomplete="off"></label><button type="submit">Entrar</button></form>';
+
+test('native: Ask Jev marks the fields, the pick fills with those roles, and the mapping is saved with no question', async () => {
+  const session = await launch({ unlock: true, approve: true });
+  try {
+    const page = await openPage(session);
+    await page.evaluate((markup) => { document.body.innerHTML = markup; history.replaceState(null, '', '/login'); }, opaqueForm);
+    const popup = await openPopup(session, page);
+    const ask = popup.getByRole('button', { name: 'Ask Jev', exact: true });
+    await expect(ask).toBeVisible();
+    await expect(page.locator('#fa')).toHaveValue('');
+    await expect(page.locator('#fb')).toHaveValue('');
+    await ask.click();
+    await expect(popup.locator('#jev-note')).toContainText('Jev: field 1 = username, field 2 = password');
+    // The fields are a sign-in form now: the button is gone and the saved logins are listed.
+    await expect(popup.getByRole('button', { name: 'Ask Jev', exact: true })).toHaveCount(0);
+    await expect(names(popup).getByRole('option', { name: primary, exact: true })).toBeVisible();
+    await expect(page.locator('#fa')).toHaveValue('');
+    await expect(page.locator('#fb')).toHaveValue('');
+    await names(popup).getByRole('option', { name: primary, exact: true }).click();
+    await expect(popup.locator('#status')).toHaveText(filled);
+    await expect(page.locator('#fa')).toHaveValue('synthetic-user');
+    await expect(page.locator('#fb')).toHaveValue('synthetic-password-no-account');
+    expect(await submitCount(page)).toBe(0);
+    expect(await approvalCounts(session)).toEqual({ pinPrompts: 1, approvals: 1 });
+    // The fill used Jev roles, so the broker saved them as mappings. The list reads them from the broker.
+    await popup.getByText('Local field mappings').click();
+    await popup.getByRole('button', { name: 'Refresh mappings', exact: true }).click();
+    await expect(popup.locator('#mappings summary', { hasText: 'jev-' })).toHaveCount(2);
+    await expect(popup.locator('#mappings summary').first()).toContainText('jev-');
+  } finally { await session.close(); }
+});
+
+test('native: Ask Jev is not offered for a login form that already has a username', async () => {
+  const session = await launch({ unlock: true, approve: true });
+  try {
+    const { popup } = await login(session);
+    await expect(popup.getByRole('button', { name: 'Ask Jev', exact: true })).toHaveCount(0);
+  } finally { await session.close(); }
+});
+
+test('native: with the host missing, Ask Jev is not offered', async () => {
+  const session = await launch({ absent: true });
+  try {
+    const page = await openPage(session);
+    await page.evaluate((markup) => { document.body.innerHTML = markup; }, opaqueForm);
+    const popup = await openPopup(session, page);
+    await expect(popup.locator('#status')).toHaveText(unavailable);
+    await expect(popup.getByRole('button', { name: 'Ask Jev', exact: true })).toHaveCount(0);
+  } finally { await session.close(); }
+});

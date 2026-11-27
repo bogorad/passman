@@ -18,12 +18,12 @@ import (
 	"unicode/utf8"
 )
 
-// Dux socket: broker side of the passman-dux/2 protocol. Dux is UI only. It
+// Dux socket: broker side of the passman-dux/3 protocol. Dux is UI only. It
 // shows approval prompts and returns the vault PIN. For a fill it receives no
 // login value. After a fill of an item with TOTP it receives the current
 // one-time code, to copy it. It never receives the TOTP secret.
 
-const duxVersion = "passman-dux/2"
+const duxVersion = "passman-dux/3"
 const duxMaxLine = 4096
 const duxWriteTimeout = 5 * time.Second
 
@@ -35,6 +35,8 @@ type DuxPrompt struct {
 	PINRequired, Overwrite bool
 	// TOTP is true when the one-time code goes to the clipboard after the fill.
 	TOTP bool
+	// Jev is true when the fill uses field roles that Jev chose.
+	Jev bool
 }
 
 // DuxAnswer carries the approval decision. The caller clears PIN after use.
@@ -124,6 +126,7 @@ type duxPromptMsg struct {
 	PINRequired bool   `json:"pinRequired"`
 	Overwrite   bool   `json:"overwrite"`
 	TOTP        bool   `json:"totp"`
+	Jev         bool   `json:"jev"`
 }
 type duxCancelMsg struct {
 	Version string `json:"version"`
@@ -368,7 +371,7 @@ func (d *DuxServer) Prompt(ctx context.Context, p DuxPrompt) (DuxAnswer, error) 
 	d.pending = pp
 	c.wmu.Lock()
 	d.mu.Unlock()
-	err := c.write(duxPromptMsg{duxVersion, "prompt", id, p.Item, p.Site, p.EmbeddedIn, p.PINRequired, p.Overwrite, p.TOTP})
+	err := c.write(duxPromptMsg{duxVersion, "prompt", id, p.Item, p.Site, p.EmbeddedIn, p.PINRequired, p.Overwrite, p.TOTP, p.Jev})
 	c.wmu.Unlock()
 	if err != nil {
 		d.clearPending(pp)

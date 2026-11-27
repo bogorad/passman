@@ -234,3 +234,44 @@ func TestSyntheticConfirmationDelayIsCancellableAndMarked(t *testing.T) {
 		t.Fatal("confirmation marker")
 	}
 }
+
+func TestFixtureHostAnswersAskJevAndKeepsMappings(t *testing.T) {
+	send := framedHost(t, Configured, environment(t))
+	if send(broker.Request{Type: "native-associate"}).Type != "native-status" {
+		t.Fatal("associate")
+	}
+	c := target()
+	form := broker.JevForm{Title: "Sign in", Submit: "Go", Inputs: []broker.JevInput{
+		{Index: 1, Tag: "input", Type: "search", Name: "q", Flags: []string{"search"}},
+		{Index: 2, Tag: "input", Type: "text", Name: "cc", Label: "Customer code", InContainer: true, Flags: []string{}},
+		{Index: 3, Tag: "input", Type: "password", Name: "kk", Label: "Key", InContainer: true, Flags: []string{}},
+	}}
+	out := send(broker.Request{Type: "native-ask-jev", Context: &c, Form: &form})
+	if out.Type != "native-jev" || out.Jev == nil || out.Jev.Username == nil || *out.Jev.Username != 2 || out.Jev.Password == nil || *out.Jev.Password != 3 {
+		t.Fatalf("%+v", out)
+	}
+	// A form with no usable input gives the fixed code.
+	empty := broker.JevForm{Inputs: []broker.JevInput{{Index: 1, Tag: "input", Type: "search", Flags: []string{"search"}}}}
+	if out := send(broker.Request{Type: "native-ask-jev", Context: &c, Form: &empty}); out.Code != "jev-no-fields" {
+		t.Fatalf("%+v", out)
+	}
+	exp := int64(2_000_000_000_000)
+	path := "/login"
+	mapping := broker.MappingDefinition{ID: "jev-username-1", Rule: broker.MappingRule{Version: 1, ExactOrigin: testOrigin, PathPrefix: &path, FieldFingerprint: "f", ExpectedRole: "username", UniqueMatch: true, Explanation: "e", ExpiresAt: &exp},
+		Selector: "#u", Fixtures: broker.MappingFixtures{Positive: "p", Negative: "n"}, ReviewedAt: 1, Enabled: true}
+	if out := send(broker.Request{Type: "native-mapping-put", Mapping: &mapping}); out.Type != "native-mapping-saved" {
+		t.Fatalf("%+v", out)
+	}
+	list := send(broker.Request{Type: "native-mappings-list", Origin: testOrigin})
+	// The Response type does not decode the items. The broker tests read them.
+	if list.Type != "native-mappings" {
+		t.Fatalf("%+v", list)
+	}
+	if out := send(broker.Request{Type: "native-mapping-delete", MappingID: "jev-username-1"}); out.Type != "native-mapping-deleted" {
+		t.Fatalf("%+v", out)
+	}
+	// The synthetic host has diagnostics off.
+	if out := send(broker.Request{Type: "native-status"}); out.Diagnostics {
+		t.Fatal("diagnostics should be off")
+	}
+}

@@ -173,7 +173,7 @@ func TestRBWCodeFailureAndLocked(t *testing.T) {
 // ---- wire -----------------------------------------------------------------
 
 func filledJSON(extra string) []byte {
-	return []byte(`{"version":"passsman/3","type":"native-filled","requestId":"r","grantId":"g"` + extra + `}`)
+	return []byte(`{"version":"passsman/4","type":"native-filled","requestId":"r","grantId":"g"` + extra + `}`)
 }
 
 func TestNativeFilledWireDecode(t *testing.T) {
@@ -210,7 +210,7 @@ func TestNativeFilledWireDecode(t *testing.T) {
 		}
 	}
 	// The fields belong to native-filled only.
-	if _, err := decodeRequest([]byte(`{"version":"passsman/3","type":"native-cancel","requestId":"r","grantId":"g","status":"filled"}`), true); err == nil {
+	if _, err := decodeRequest([]byte(`{"version":"passsman/4","type":"native-cancel","requestId":"r","grantId":"g","status":"filled"}`), true); err == nil {
 		t.Fatal("status on native-cancel")
 	}
 	// The old version is refused.
@@ -540,13 +540,13 @@ func TestDuxSendsClipboardTOTPAndFailureNotice(t *testing.T) {
 	if err := h.d.SendTOTP(code); err != nil {
 		t.Fatal(err)
 	}
-	if m := c.read(); !reflect.DeepEqual(m, map[string]any{"version": "passman-dux/2", "type": "clipboard-totp", "code": "0123456789"}) {
+	if m := c.read(); !reflect.DeepEqual(m, map[string]any{"version": "passman-dux/3", "type": "clipboard-totp", "code": "0123456789"}) {
 		t.Fatalf("got %v", m)
 	}
 	if err := h.d.NotifyTOTPFailed(); err != nil {
 		t.Fatal(err)
 	}
-	if m := c.read(); !reflect.DeepEqual(m, map[string]any{"version": "passman-dux/2", "type": "totp-failed"}) {
+	if m := c.read(); !reflect.DeepEqual(m, map[string]any{"version": "passman-dux/3", "type": "totp-failed"}) {
 		t.Fatalf("got %v", m)
 	}
 	for _, bad := range []string{"", "12345", "12345678901", "12a456", "123456\n"} {

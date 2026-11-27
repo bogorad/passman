@@ -1,13 +1,18 @@
 import { ChromeFrameRegistry, canonicalWebOrigin, frameUrlWithoutFragment, sameContext } from '../chrome/index.js';
 import { parseBrowserContext, parseFieldObservation, type BrowserContext, type FillGrant, type FillOutcome, type FillPlan } from '../contracts/index.js';
-import { ManualSelectionSession, MappingRepository, parseRuleDefinition } from '../rules/index.js';
+import { DiagLimiter, diagCode, parseJevForm } from '../contracts/broker.js';
+import { ManualSelectionSession, MappingRepository, parseRuleDefinition, type MappingStore, type RuleDefinition } from '../rules/index.js';
+import { isJevRule, persistable } from '../jev/roles.js';
+import { BrokerMappings } from './broker-mappings.js';
+import { workerEvent } from './diag.js';
+import { migrateMappings } from './mapping-migration.js';
 import { FocusTracker, answerActiveOrigin } from './active-origin.js';
 import { BADGE_COLOR, BadgeScheduler, badgeText } from './badge.js';
 import { NativeClient, token } from './native.js';
 import { Reconnector, startKeepAlive } from './reconnect.js';
 import {
-  EXTENSION_VERSION, UNAVAILABLE, assertFillable, assertListed, parseContentActivate, parseContentCount, parseContentMatches, parseOutcome, parseManualConfirm, parseManualPreview, parsePopupActivate, parsePopupMatches, planReply, record, reportFill, text,
-  type CountReply, type FrameSummary,type GroupSummary, type MatchesReply, type PopupSnapshot, type Status,
+  EXTENSION_VERSION, UNAVAILABLE, assertFillable, assertListed, parseContentActivate, parseContentCount, parseContentMatches, parseOutcome, parseManualConfirm, parseManualPreview, parsePopupActivate, parsePopupAskJev, parsePopupMatches, planReply, record, reportFill, text,
+  type CountReply, type FrameSummary,type GroupSummary, type JevReply, type MatchesReply, type PopupSnapshot, type Status,
 } from './protocol.js';
 
 let status: Status = UNAVAILABLE;
@@ -19,11 +24,39 @@ const active = new Map<string, ActiveOperation>();
 const manual = new ManualSelectionSession();
 const selections = new Map<string, BrowserContext>();
 const key = (context: BrowserContext): string => `${context.tabId}:${context.frameId}`;
-const mappingStorage = chrome.extension.inIncognitoContext ? chrome.storage.session : chrome.storage.local;
-const mappings = new MappingRepository({
-  read: async () => (await mappingStorage.get('passsman-mappings'))['passsman-mappings'],
-  write: async (items) => mappingStorage.set({ 'passsman-mappings': items }),
+const MAPPING_KEY = 'passsman-mappings';
+// A private context keeps its mappings in session storage and never persists them.
+// A normal profile keeps them in the broker. The old mapping storage key is moved
+// there once, on the first connect (see onConnected).
+const sessionMappings = new MappingRepository({
+  read: async () => (await chrome.storage.session.get(MAPPING_KEY))[MAPPING_KEY],
+  write: async (items) => chrome.storage.session.set({ [MAPPING_KEY]: items }),
 });
+const brokerMappings = new BrokerMappings((body) => native.request(body));
+const mappings: MappingStore = chrome.extension.inIncognitoContext ? sessionMappings : brokerMappings;
+/** The rules of one site for one document. A store failure gives no rules. The
+ * page then has the heuristics only, never a guess from old data. */
+async function rulesFor(context: BrowserContext): Promise<readonly unknown[]> {
+  try { return (await mappings.inspect(context.privateContext, context.topOrigin)).map((item) => item.definition); } catch { return []; }
+}
+let connecting: Promise<void> | null = null;
+/** After the host connects: move the old mappings, then send the rules to all documents. */
+function onConnected(): Promise<void> {
+  connecting ??= connect().finally(() => { connecting = null; });
+  return connecting;
+}
+async function connect(): Promise<void> {
+  if (!chrome.extension.inIncognitoContext) {
+    try {
+      await migrateMappings({
+        read: async () => (await chrome.storage.local.get(MAPPING_KEY))[MAPPING_KEY],
+        clear: () => chrome.storage.local.remove(MAPPING_KEY),
+        put: (definition) => brokerMappings.save(definition, false),
+      });
+    } catch { /* The old key stays. The next connect tries again. */ }
+  }
+  await updateRules();
+}
 
 // Site hint for the host explorer. Only a window ID and a time are kept.
 const focus = new FocusTracker({
@@ -54,6 +87,8 @@ const registry = new ChromeFrameRegistry(chrome, (context, reason) => {
   contexts.delete(key(context));
   if (context.frameId === 0) badges.schedule(context.tabId);
   const operation = active.get(key(context));
+  // The browser ended this document while a fill was pending: say why, if diagnostics are on.
+  if (operation) reportDiag(context, { kind: 'invalidate', why: diagCode(String(reason)), pending: true, mutation: null });
   if (operation?.grantId) void cancelOperation(operation);
   active.delete(key(context));
   for (const [id, selected] of selections) if (sameContext(context, selected)) { manual.cancel(id); selections.delete(id); }
@@ -112,13 +147,15 @@ async function refreshStatus(): Promise<Status> {
       const result = await native.request({ type: associated ? 'native-status' : 'native-associate' });
       if (result.type !== 'native-status') throw new Error('native-unavailable');
       associated = true;
+      const wasAvailable = status.available;
       reconnector.success();
       const locked = result.lock.locked || (result.lock.expiresAt !== null && result.lock.expiresAt <= Date.now());
       const becameLocked = !status.locked && locked;
-      status = { available: true, locked, expiresAt: result.lock.expiresAt, code: locked ? 'vault-locked' : 'unlocked' };
+      status = { available: true, locked, expiresAt: result.lock.expiresAt, code: locked ? 'vault-locked' : 'unlocked', ...(result.diagnostics ? { diagnostics: true } : {}) };
       if (status.locked) {
         for (const [id, operation] of active) if (becameLocked || operation.approved) active.delete(id);
       }
+      if (!wasAvailable) void onConnected();
     } catch { status = UNAVAILABLE; associated = false; }
     await broadcastStatus();
     return status;
@@ -215,56 +252,137 @@ async function activate(context: BrowserContext, groupHandle: string, itemId: st
   const fresh = (): void => {
     if (active.get(key(context)) !== operation || !registry.matches(context)) throw new Error('stale-document');
   };
+  let phase = 'status';
+  let used: FillPlan | null = null;
+  let result: FillOutcome | null = null;
   try {
     const state = await refreshStatus();
     if (!state.available) throw new Error('native-unavailable');
     fresh();
+    phase = 'list';
     const listed = await matches(context);
     assertListed(listed, itemId);
     fresh();
+    phase = 'plan';
     const selected = manualPlan ? null : planReply(await send(context, { type: 'plan', groupHandle, operationId: operation.operationId }));
     let plan = manualPlan ?? selected!.plan;
+    // True when an assigned field got its role from Jev. Dux then says so.
+    const jev = selected?.jev ?? { used: false, save: [] };
     if (plan.operationId !== operation.operationId || plan.groupHandle !== groupHandle || !sameContext(context, { ...plan.document, tabId: context.tabId, frameId: context.frameId })) throw new Error('stale-document');
     // Version 1 fills saved logins and manual single fields. Password creation and change are not offered.
     assertFillable(plan.operation);
     plan = { ...plan, planDigest: await digest(plan) };
+    used = plan;
     fresh();
+    phase = 'prepare';
     const prepared = record(await send(context, { type: 'prepare', plan }), ['status', 'reason']);
     if (prepared.status !== 'prepared') throw new Error(typeof prepared.reason === 'string' ? prepared.reason : 'changed-target');
     fresh();
     // The host asks Dux Shell outside Chrome. Nothing is filled before it answers.
-    const approval = await native.request({ type: 'native-approve', context, plan, itemId, frameUrl: await frameUrl(context) });
+    phase = 'approve';
+    const approval = await native.request({ type: 'native-approve', context, plan, itemId, frameUrl: await frameUrl(context), ...(jev.used ? { jevRoles: true as const } : {}) });
     if (approval.type !== 'native-approved') throw new Error(approval.type === 'native-error' ? approval.code : 'approval-declined');
     operation.grantId = approval.grantId;
     await approvalState();
     operation.approved = true;
     fresh();
     if (!grantMatches(approval.grant, context, plan)) throw new Error('stale-document');
+    phase = 'ready';
     const ready = record(await send(context, { type: 'ready', operationId: plan.operationId }), ['status', 'reason']);
     if (ready.status !== 'prepared') throw new Error(typeof ready.reason === 'string' ? ready.reason : 'changed-target');
     fresh();
+    phase = 'release';
     const released = await native.request({ type: 'native-release', context, frameUrl: await frameUrl(context),
       operation: { operationId: plan.operationId, planDigest: plan.planDigest }, grantId: approval.grantId });
     fresh();
     if (released.type !== 'native-released') throw new Error(released.type === 'native-error' ? released.code : 'approval-declined');
     if (!grantMatches(released.grant, context, plan) || released.grant.state !== 'reserved') throw new Error('stale-document');
     // The only secret-bearing browser message has one exact document target.
+    phase = 'commit';
     const outcome = parseOutcome(await send(context, { type: 'commit', grant: released.grant, values: released.values }));
+    result = outcome;
+    phase = 'report';
     // Tell the host what was written. It copies the one-time code only after a
     // written password. The report is sent before the grant is cancelled below.
     await reportFill((body) => native.request(body), approval.grantId, outcome);
+    // Roles from Jev are saved after a complete fill, with no extra confirmation.
+    if (jev.used && outcome.status === 'filled') await saveJevRules(context, jev.save);
     return outcome;
   } catch (error) {
-    return { status: 'abstained', reason: error instanceof Error && SAFE_CODE.test(error.message) ? error.message : 'native-unavailable' };
+    result = { status: 'abstained', reason: error instanceof Error && SAFE_CODE.test(error.message) ? error.message : 'native-unavailable' };
+    return result;
   } finally {
+    // One event for every fill: how it ended and where it stopped. Roles, not handles.
+    if (result) diagFill(context, used, result, phase === 'report' ? 'commit' : phase);
     if (active.get(key(context)) === operation) active.delete(key(context));
     if (operation.grantId) void cancelOperation(operation);
     void send(context, { type: 'cancel', operationId: operation.operationId }).catch(() => {});
   }
 }
+/** Save the rules that Jev made, as field mappings. Each rule must belong to this exact
+ * page and frame. A failure is ignored: the fill is done, and the next visit asks Jev again. */
+async function saveJevRules(context: BrowserContext, definitions: readonly RuleDefinition[]): Promise<void> {
+  try {
+    for (const definition of definitions) {
+      if (!isJevRule(definition) || !persistable(definition) || definition.rule.exactOrigin !== context.topOrigin
+        || (definition.rule.frameOrigin ?? definition.rule.exactOrigin) !== context.frameOrigin) continue;
+      await mappings.save(definition, context.privateContext);
+    }
+    await updateRules();
+  } catch { /* No mapping is saved. */ }
+}
+const diagLimiter = new DiagLimiter();
+/** Send one diagnostic event, if the host asked for them. A private window sends none: its
+ * origins stay out of the host journal. A bad or late event is dropped. */
+function reportDiag(context: BrowserContext, body: unknown): void {
+  const event = workerEvent({ state: status, incognitoContext: chrome.extension.inIncognitoContext, context, body, limiter: diagLimiter, now: Date.now() });
+  if (event) void native.request({ type: 'native-diag', diag: event }).catch(() => {});
+}
+function diagFill(context: BrowserContext, plan: FillPlan | null, outcome: FillOutcome, phase: string): void {
+  const written = outcome.status === 'filled' || outcome.status === 'partial' ? new Set(outcome.completedHandles) : new Set<string>();
+  reportDiag(context, { kind: 'fill', status: outcome.status, reason: outcome.status === 'filled' ? null : diagCode(outcome.reason),
+    phase, roles: (plan?.assignments ?? []).filter((assignment) => written.has(assignment.handle)).map((assignment) => assignment.role), targets: plan?.assignments.length ?? 0 });
+}
+const asking = new Set<string>();
+/** Ask Jev about the inputs of one frame. This runs only after a click in the toolbar popup.
+ * The page text goes to the broker, which holds the key. Chrome never sees the key. The reply
+ * has input numbers only. The fields are marked in the page and used for the next fill. */
+async function askJev(context: BrowserContext): Promise<JevReply> {
+  const id = key(context);
+  if (asking.has(id) || active.has(id)) return { code: 'jev-unavailable' };
+  asking.add(id);
+  try {
+    const state = await refreshStatus();
+    if (!state.available) return { code: 'jev-unavailable' };
+    if (!registry.matches(context)) return { code: 'stale-document' };
+    const payload = record(await send(context, { type: 'jev-payload' }), ['form', 'payloadId', 'status', 'reason']);
+    if (payload.status === 'abstained') return { code: payload.reason === 'jev-no-fields' ? 'jev-no-fields' : 'jev-unavailable' };
+    const form = parseJevForm(payload.form);
+    const payloadId = text(payload.payloadId, 128);
+    const response = await native.request({ type: 'native-ask-jev', context, form });
+    if (!registry.matches(context)) return { code: 'stale-document' };
+    if (response.type === 'native-error') return { code: response.code === 'jev-no-fields' ? 'jev-no-fields' : 'jev-unavailable' };
+    if (response.type !== 'native-jev') return { code: 'jev-unavailable' };
+    const sent = new Set(form.inputs.map((input) => input.index));
+    const { username, password, signIn } = response.jev;
+    if ((username !== null && !sent.has(username)) || (password !== null && !sent.has(password))) return { code: 'jev-no-fields' };
+    const applied = record(await send(context, { type: 'jev-apply', payloadId, username, password }), ['marked', 'status', 'reason']);
+    if (applied.status === 'abstained' || !Array.isArray(applied.marked)) return { code: 'jev-no-fields' };
+    // Report what the page accepted, not what the broker sent.
+    let user: number | null = null, pass: number | null = null;
+    for (const entry of applied.marked) {
+      const mark = record(entry, ['index', 'role']);
+      if (!Number.isSafeInteger(mark.index) || !sent.has(mark.index as number)) throw new Error('invalid-mark');
+      if (mark.role === 'current-password') pass = mark.index as number; else user = mark.index as number;
+    }
+    if (user === null && pass === null) return { code: 'jev-no-fields' };
+    return { username: user, password: pass, signIn };
+  } catch { return { code: 'jev-unavailable' }; }
+  finally { asking.delete(id); }
+}
 async function sendRules(context: BrowserContext): Promise<void> {
-  const items = await mappings.inspect(context.privateContext);
-  if (registry.matches(context)) await send(context, { type: 'rules', rules: items.map((item) => item.definition) });
+  const rules = await rulesFor(context);
+  if (registry.matches(context)) await send(context, { type: 'rules', rules });
 }
 async function updateRules(): Promise<void> {
   await Promise.allSettled([...contexts.values()].map(sendRules));
@@ -279,15 +397,16 @@ async function snapshot(): Promise<PopupSnapshot> {
   for (const context of contexts.values()) {
     if (context.tabId !== tab.id || context.privateContext !== tab.incognito) continue;
     try {
-      const data = record(await send(context, { type: 'collect' }), ['groups']);
-      if (!Array.isArray(data.groups) || data.groups.length > 32) continue;
+      const data = record(await send(context, { type: 'collect' }), ['groups', 'inputs']);
+      if (!Array.isArray(data.groups) || data.groups.length > 32 || !Number.isSafeInteger(data.inputs) || (data.inputs as number) < 0 || (data.inputs as number) > 32) continue;
       const groups: GroupSummary[] = data.groups.map((input) => {
-        const group = record(input, ['groupHandle', 'flow', 'fieldCount']);
+        const group = record(input, ['groupHandle', 'flow', 'fieldCount', 'identifier']);
+        if (typeof group.identifier !== 'boolean') throw new Error('invalid-summary');
         const flow = text(group.flow, 64);
         if (!['login', 'identifier-first', 'reauthentication', 'registration', 'password-change', 'password-reset', 'otp-challenge', 'recovery-challenge', 'non-authentication', 'ambiguous'].includes(flow) || !Number.isSafeInteger(group.fieldCount)) throw new Error('invalid-summary');
-        return { groupHandle: text(group.groupHandle), flow: flow as GroupSummary['flow'], fieldCount: group.fieldCount as number };
+        return { groupHandle: text(group.groupHandle), flow: flow as GroupSummary['flow'], fieldCount: group.fieldCount as number, identifier: group.identifier };
       });
-      result.push({ context, groups });
+      result.push({ context, groups, inputs: data.inputs as number });
     } catch { /* A disappearing frame is omitted; it cannot receive a fill. */ }
   }
   return { status, frames: result };
@@ -296,11 +415,12 @@ async function snapshot(): Promise<PopupSnapshot> {
 chrome.runtime.onMessage.addListener((raw: unknown, sender, respond) => {
   if (sender.id !== chrome.runtime.id) return false;
   void (async () => {
-    const v = record(raw, ['version', 'type', 'nonce', 'groupHandle', 'context', 'definition', 'id', 'itemId', 'role', 'selectionId', 'overwrite']);
+    const v = record(raw, ['version', 'type', 'nonce', 'groupHandle', 'context', 'definition', 'id', 'itemId', 'role', 'selectionId', 'overwrite', 'event']);
     if (v.version !== EXTENSION_VERSION) throw new Error('invalid-version');
     if (isPopup(sender)) {
       if (v.type === 'snapshot') return snapshot();
       if (v.type === 'matches') return matches(await selectedContext(parsePopupMatches(raw)));
+      if (v.type === 'ask-jev') return askJev(await selectedContext(parsePopupAskJev(raw)));
       if (v.type === 'activate') {
         const picked = parsePopupActivate(raw);
         return activate(await selectedContext(picked.context), picked.groupHandle, picked.itemId);
@@ -358,12 +478,12 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, respond) => {
     if (v.type === 'register') {
       record(raw, ['version', 'type', 'nonce']);
       const previous = sender.tab?.id === undefined || sender.frameId === undefined ? null : registry.get(sender.tab.id, sender.frameId);
-      if (previous && previous.documentId === sender.documentId && previous.registeredNonce === v.nonce && previous.privateContext === sender.tab?.incognito) return { context: previous, status, rules: (await mappings.inspect(previous.privateContext)).map((item) => item.definition) };
+      if (previous && previous.documentId === sender.documentId && previous.registeredNonce === v.nonce && previous.privateContext === sender.tab?.incognito) return { context: previous, status, rules: await rulesFor(previous) };
       const context = await registry.registerSender(sender, text(v.nonce, 128));
       contexts.set(key(context), context);
       if (context.frameId === 0) badges.schedule(context.tabId);
       void refreshStatus();
-      return { context, status, rules: (await mappings.inspect(context.privateContext)).map((item) => item.definition) };
+      return { context, status, rules: await rulesFor(context) };
     }
     const context = registered(sender);
     // A content script never supplies a context. The worker uses the one it
@@ -374,6 +494,7 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, respond) => {
       const picked = parseContentActivate(raw);
       return activate(context, picked.groupHandle, picked.itemId);
     }
+    if (v.type === 'diag') { record(raw, ['version', 'type', 'event']); reportDiag(context, v.event); return { ok: true }; }
     record(raw, ['version', 'type']);
     if (v.type === 'unregister') { registry.unregister(context); return { ok: true }; }
     if (v.type === 'status') return refreshStatus();

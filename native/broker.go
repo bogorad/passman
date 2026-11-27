@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -75,6 +76,12 @@ type Config struct {
 	// Logf writes one broker log line. Nil prints to stderr. A line never holds
 	// a secret, a one-time code or an item name.
 	Logf func(format string, args ...any)
+	// Diagnostics turns on the native-diag events. The host config sets it.
+	Diagnostics bool
+	// Jev answers native-ask-jev. Nil refuses the request.
+	Jev JevAsker
+	// Mappings stores the field mappings. Nil refuses the mapping requests.
+	Mappings Mappings
 	// Nil disables generation/capture/save wire operations. A configured flow
 	// service requires protected storage and explicit host approval adapters.
 	Flows *FlowConfig
@@ -99,6 +106,8 @@ type Broker struct {
 	notifyMu sync.Mutex
 	// totpWG counts the one-time code deliveries that run after a fill report.
 	totpWG sync.WaitGroup
+	// jevBusy is set while one Ask Jev request runs. A second one is refused.
+	jevBusy atomic.Bool
 }
 type Session struct {
 	broker     *Broker
@@ -109,6 +118,8 @@ type Session struct {
 	operations     map[string]*operation
 	grants         map[string]*operation
 	flowOperations map[string]*flowOperation
+	// diagTimes holds the times of the recent diagnostic events. Guarded by broker.mu.
+	diagTimes []time.Time
 }
 type operation struct {
 	context BrowserContext
@@ -199,6 +210,7 @@ func (s *Session) Handle(ctx context.Context, r Request) Response {
 		b.refresh(ctx)
 		result.Type = "native-status"
 		result.Lock = b.state(ctx)
+		result.Diagnostics = b.config.Diagnostics
 		return result
 	}
 	associated := s.associated
@@ -214,10 +226,12 @@ func (s *Session) Handle(ctx context.Context, r Request) Response {
 		b.refresh(ctx)
 		result.Type = "native-status"
 		result.Lock = b.state(ctx)
+		result.Diagnostics = b.config.Diagnostics
 	case "native-status":
 		b.refresh(ctx)
 		result.Type = "native-status"
 		result.Lock = b.state(ctx)
+		result.Diagnostics = b.config.Diagnostics
 	case "native-unlock":
 		return reject("unsupported-operation")
 	case "native-match":
@@ -234,8 +248,47 @@ func (s *Session) Handle(ctx context.Context, r Request) Response {
 		}
 		result.Type = "native-count"
 		result.Count = n
+	case "native-diag":
+		if code := s.handleDiag(*r.Diag); code != "" {
+			return reject(code)
+		}
+		result.Type = "native-diagnosed"
+	case "native-ask-jev":
+		jev, code := s.askJev(ctx, r.Context.FrameOrigin, *r.Form)
+		if code != "" {
+			return reject(code)
+		}
+		result.Type = "native-jev"
+		result.Jev = jev
+	case "native-mappings-list":
+		if b.config.Mappings == nil {
+			return reject("unsupported-operation")
+		}
+		items, next, err := b.config.Mappings.List(r.Origin, r.After)
+		if err != nil {
+			return reject(mappingCode(err))
+		}
+		result.Type = "native-mappings"
+		result.Mappings = items
+		result.Next = next
+	case "native-mapping-put":
+		if b.config.Mappings == nil {
+			return reject("unsupported-operation")
+		}
+		if err := b.config.Mappings.Put(*r.Mapping); err != nil {
+			return reject(mappingCode(err))
+		}
+		result.Type = "native-mapping-saved"
+	case "native-mapping-delete":
+		if b.config.Mappings == nil {
+			return reject("unsupported-operation")
+		}
+		if err := b.config.Mappings.Delete(r.MappingID); err != nil {
+			return reject(mappingCode(err))
+		}
+		result.Type = "native-mapping-deleted"
 	case "native-approve":
-		grantID, grant, code := s.approve(ctx, *r.Context, *r.Plan, r.ItemID, r.FrameURL)
+		grantID, grant, code := s.approve(ctx, *r.Context, *r.Plan, r.ItemID, r.FrameURL, r.JevRoles)
 		if code != "" {
 			return reject(code)
 		}
@@ -528,7 +581,7 @@ func (s *Session) match(ctx context.Context, c BrowserContext, frameURL string) 
 	return out, ""
 }
 
-func (s *Session) approve(ctx context.Context, c BrowserContext, p FillPlan, itemID, frameURL string) (string, *FillGrant, string) {
+func (s *Session) approve(ctx context.Context, c BrowserContext, p FillPlan, itemID, frameURL string, jevRoles bool) (string, *FillGrant, string) {
 	b := s.broker
 	b.refresh(ctx)
 	// Generated values require the encrypted pending-generation adapter from .6.
@@ -577,7 +630,7 @@ func (s *Session) approve(ctx context.Context, c BrowserContext, p FillPlan, ite
 		b.mu.Unlock()
 		return "", nil, code
 	}
-	selected, code := b.approveFill(callCtx, c, p, itemID, frameURL)
+	selected, code := b.approveFill(callCtx, c, p, itemID, frameURL, jevRoles)
 	if code != "" {
 		return fail(code)
 	}

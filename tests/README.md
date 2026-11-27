@@ -28,6 +28,10 @@ profile. It closes the browser and server before cleaning up. Two fixture
 servers can model distinct origins or ports. Use `example.invalid` for fake
 hostnames and keep the fixtures off external services.
 
+The Ask Jev payload builder, and the rules that Jev roles become, have their own browser suite ([`jev.spec.ts`](chromium/jev.spec.ts)). It uses the production code on made-up forms and never calls Jev or the host. The native suite has three Ask Jev tests that use the synthetic host. The host answers with roles that it picks by input type only.
+
+The Ask Jev payload builder and the rules that Jev roles become have their own browser suite ([`jev.spec.ts`](chromium/jev.spec.ts)). It uses the production code on made-up forms and never calls Jev or the host. The native suite has three Ask Jev tests that use the synthetic host. The host answers with roles chosen by input type only.
+
 ## Run the tests
 
 Install dependencies with `npm ci` and run `npm run test:unit` from the

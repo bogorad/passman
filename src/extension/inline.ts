@@ -46,9 +46,10 @@ export class InlineControl {
     if (this.button.hidden) this.closeList();
     this.position();
   }
-  result(code: string): void {
+  /** `detail` is the reason code of a partial fill. */
+  result(code: string, detail?: string): void {
     this.closeList();
-    this.message.textContent = explain(code);
+    this.message.textContent = explain(code, detail);
     this.message.hidden = false;
   }
   /** Show names, or one status line. Names go in with textContent only and

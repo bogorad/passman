@@ -168,6 +168,11 @@ installed relay executable.
   changes, the broker uses `rbw get --raw` for each item. That is slower,
   and each password passes through broker memory one time.
 - Custom field values are not in the index.
+- With `diagnostics` on in the host config, the extension sends fixed codes
+  about detection, fill results and cancel causes to the broker. The broker
+  writes them to its journal with the site origin. It never logs a field
+  value, a URL path or query, a label, an item name or a key. (Approved
+  2026-11-27.)
 - PIN authorization ends on suspend, hibernate or a restart of the broker
   service. Closing Chrome does not end it.
 - The Zenity dialogs are not part of the target design. The room-specific

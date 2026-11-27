@@ -464,6 +464,40 @@ test('behavior: F16/fieldset-per-input', async () => {
   } finally { await page.close(); }
 });
 
+// A controlled-input framework rewrites attributes of the input on every input event, in one batch.
+// The page ends with the values it began with, so the prepared fill must stay valid.
+for (const variant of ['react-controlled-name', 'react-placeholder-flip']) {
+  test(`behavior: F16/${variant} keeps the fill when a framework rewrites an attribute and restores it`, async () => {
+    const page = await context.newPage();
+    const url = `${server.origin}/?id=F16&variant=${variant}`;
+    try {
+      await page.goto(url);
+      const group = (await settled(url)).groups[0]!;
+      expect(group.selectedFlow).toBe('login');
+      expect(rolesOf(group)).toEqual({ email: 'email-identifier', password: 'current-password' });
+      expect((await command(url, { type: 'engine:prepare', overwrite: true })).status).toBe('prepared');
+      expect(await command(url, { type: 'engine:commit' })).toEqual(expect.objectContaining({ status: 'filled' }));
+      await expect(page.locator('#email')).toHaveValue('fixture-person@example.invalid');
+      await expect(page.locator('#password')).toHaveValue('Fixture-Current-Secret-42');
+      expect(await submitCountOf(page)).toBe(0);
+    } finally { await page.close(); }
+  });
+}
+
+test('behavior: F16/name-change a real name change between prepare and write still cancels', async () => {
+  const page = await context.newPage();
+  const url = `${server.origin}/?id=F16&variant=name-change`;
+  try {
+    await page.goto(url); await settled(url);
+    expect((await command(url, { type: 'engine:prepare', overwrite: true })).status).toBe('prepared');
+    await page.evaluate(() => (window as unknown as { fixtureActions: { rename(): void } }).fixtureActions.rename());
+    const result = await command(url, { type: 'engine:commit' });
+    expect(['cancelled', 'partial', 'abstained']).toContain(result.status);
+    await expect(page.locator('#email')).toHaveValue('');
+    await expect(page.locator('#password')).toHaveValue('');
+  } finally { await page.close(); }
+});
+
 test('behavior: F16/role-button-context reads a role=button label', async () => {
   const page = await context.newPage();
   const url = `${server.origin}/?id=F16&variant=role-button-context`;

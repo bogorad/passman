@@ -13,8 +13,8 @@ import (
 	"unicode/utf8"
 )
 
-// Version 3 added native-filled.
-const Version = "passsman/3"
+// Version 3 added native-filled. Version 4 added ask-jev and the field mappings.
+const Version = "passsman/4"
 const MaxMessageBytes = 64_000
 
 type DocumentIdentity struct {
@@ -77,6 +77,19 @@ type Request struct {
 	// Status and CompletedHandles are the fill result. Only native-filled has them.
 	Status           string   `json:"status,omitempty"`
 	CompletedHandles []string `json:"completedHandles,omitempty"`
+	// Form is the Ask Jev payload. Only native-ask-jev has it. It has no value.
+	Form *JevForm `json:"form,omitempty"`
+	// JevRoles is true when the fill uses field roles that Jev chose. Only
+	// native-approve has it. Dux shows it to the user.
+	JevRoles bool `json:"jevRoles,omitempty"`
+	// Origin and After select a page of field mappings. Only native-mappings-list has them.
+	Origin string `json:"origin,omitempty"`
+	After  string `json:"after,omitempty"`
+	// Diag is one diagnostic event. Only native-diag has it. It holds origins and fixed codes.
+	Diag *DiagEvent `json:"diag,omitempty"`
+	// Mapping is one field mapping to store. MappingID names one to delete.
+	Mapping   *MappingDefinition `json:"mapping,omitempty"`
+	MappingID string             `json:"mappingId,omitempty"`
 }
 
 // MatchItem is the only item metadata a native-match reply discloses.
@@ -110,10 +123,17 @@ type Response struct {
 	Values    map[string]string `json:"values,omitempty"`
 	Lock      *LockState        `json:"lock,omitempty"`
 	Flow      *FlowReply        `json:"flow,omitempty"`
+	// Jev is the accepted answer of native-jev.
+	Jev *JevWire `json:"jev,omitempty"`
 	// Items is sent only for native-matches (as [] when empty).
 	Items []MatchItem `json:"-"`
 	// Count is sent only for native-count (also when 0).
 	Count int `json:"-"`
+	// Diagnostics is sent with native-status: true when the host logs diagnostic events.
+	Diagnostics bool `json:"-"`
+	// Mappings and Next are sent only for native-mappings. Next is null at the end.
+	Mappings []MappingDefinition `json:"-"`
+	Next     string              `json:"-"`
 }
 
 // MarshalJSON adds "items" only for native-matches, even when it is empty,
@@ -135,6 +155,25 @@ func (r Response) MarshalJSON() ([]byte, error) {
 			plain
 			Count int `json:"count"`
 		}{plain(r), r.Count})
+	case "native-status":
+		return json.Marshal(struct {
+			plain
+			Diagnostics bool `json:"diagnostics"`
+		}{plain(r), r.Diagnostics})
+	case "native-mappings":
+		items := r.Mappings
+		if items == nil {
+			items = []MappingDefinition{}
+		}
+		var next *string
+		if r.Next != "" {
+			next = &r.Next
+		}
+		return json.Marshal(struct {
+			plain
+			Items []MappingDefinition `json:"items"`
+			Next  *string             `json:"next"`
+		}{plain(r), items, next})
 	}
 	return json.Marshal(plain(r))
 }
@@ -199,6 +238,9 @@ func validateRequest(r Request, fixtureIDs bool) error {
 	if (r.Status != "" || r.CompletedHandles != nil) && r.Type != "native-filled" {
 		return errInvalid
 	}
+	if (r.Form != nil && r.Type != "native-ask-jev") || (r.JevRoles && r.Type != "native-approve") || ((r.Origin != "" || r.After != "") && r.Type != "native-mappings-list") || (r.Mapping != nil && r.Type != "native-mapping-put") || (r.MappingID != "" && r.Type != "native-mapping-delete") || (r.Diag != nil && r.Type != "native-diag") {
+		return errInvalid
+	}
 	// The four lookup and fill requests carry the frame URL. No other request may.
 	switch r.Type {
 	case "native-match", "native-count", "native-approve", "native-release":
@@ -231,6 +273,26 @@ func validateRequest(r Request, fixtureIDs bool) error {
 				return errInvalid
 			}
 		} else if r.Plan != nil || r.Operation == nil || !validText(r.GrantID, 512) || !validText(r.Operation.OperationID, 512) || !validText(r.Operation.PlanDigest, 128) {
+			return errInvalid
+		}
+	case "native-ask-jev":
+		if r.Context == nil || !validDocument(r.Context.DocumentIdentity) || r.Context.TabID < 0 || r.Context.FrameID < 0 || r.Form == nil || !r.Form.Valid() || r.Operation != nil || r.Plan != nil || r.GrantID != "" {
+			return errInvalid
+		}
+	case "native-diag":
+		if r.Context != nil || r.Operation != nil || r.Plan != nil || r.GrantID != "" || r.Diag == nil {
+			return errInvalid
+		}
+	case "native-mappings-list":
+		if r.Context != nil || r.Operation != nil || r.Plan != nil || r.GrantID != "" || (r.Origin != "" && !ValidOrigin(r.Origin)) || (r.After != "" && !noControl(r.After, 96)) {
+			return errInvalid
+		}
+	case "native-mapping-put":
+		if r.Context != nil || r.Operation != nil || r.Plan != nil || r.GrantID != "" || r.Mapping == nil || !r.Mapping.Valid() {
+			return errInvalid
+		}
+	case "native-mapping-delete":
+		if r.Context != nil || r.Operation != nil || r.Plan != nil || r.GrantID != "" || !noControl(r.MappingID, 96) {
 			return errInvalid
 		}
 	case "native-cancel":
@@ -429,12 +491,25 @@ func decodeRequest(data []byte, fixtureIDs bool) (Request, error) {
 		allowed["context"] = true
 		allowed["plan"] = true
 		allowed["itemId"] = true
+		allowed["jevRoles"] = true
 		allowed["frameUrl"] = true
 	case "native-release":
 		allowed["context"] = true
 		allowed["operation"] = true
 		allowed["grantId"] = true
 		allowed["frameUrl"] = true
+	case "native-ask-jev":
+		allowed["context"] = true
+		allowed["form"] = true
+	case "native-diag":
+		allowed["diag"] = true
+	case "native-mappings-list":
+		allowed["origin"] = true
+		allowed["after"] = true
+	case "native-mapping-put":
+		allowed["mapping"] = true
+	case "native-mapping-delete":
+		allowed["mappingId"] = true
 	case "native-cancel":
 		allowed["grantId"] = true
 	case "native-filled":
@@ -452,6 +527,26 @@ func decodeRequest(data []byte, fixtureIDs bool) (Request, error) {
 	}
 	if raw, ok := fields["context"]; ok {
 		if requireObject(raw, "tabId", "frameId", "registeredNonce", "navigationEpoch", "topOrigin", "frameOrigin", "privateContext") != nil || requireNullable(raw, "documentId") != nil {
+			return r, errInvalid
+		}
+	}
+	if raw, ok := fields["form"]; ok {
+		if requireObject(raw, "title", "submit", "inputs") != nil {
+			return r, errInvalid
+		}
+		var f map[string]json.RawMessage
+		var inputs []json.RawMessage
+		if json.Unmarshal(raw, &f) != nil || json.Unmarshal(f["inputs"], &inputs) != nil {
+			return r, errInvalid
+		}
+		for _, in := range inputs {
+			if requireObject(in, "index", "tag", "type", "name", "id", "autocomplete", "placeholder", "ariaLabel", "label", "inContainer", "flags") != nil {
+				return r, errInvalid
+			}
+		}
+	}
+	if raw, ok := fields["mapping"]; ok {
+		if _, err := DecodeMappingDefinition(raw); err != nil {
 			return r, errInvalid
 		}
 	}
@@ -551,4 +646,12 @@ func checkJSON(d *json.Decoder, depth int) error {
 	}
 	_, err = d.Token()
 	return err
+}
+
+// JevWire is the native-jev answer. It holds input numbers only. Null means
+// that Jev chose no input, or that the choice failed a check.
+type JevWire struct {
+	Username *int    `json:"username"`
+	Password *int    `json:"password"`
+	SignIn   float64 `json:"signIn"`
 }

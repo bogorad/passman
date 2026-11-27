@@ -18,7 +18,7 @@ covers both components.
 ## Design and work
 
 - [ADRs](docs/adr/README.md) own the decisions about vault access, approval,
-  PIN state, the Dux vault explorer, and deferred generation.
+  PIN state, the Dux vault explorer, deferred generation, and Ask Jev.
 - [Design](DESIGN.md) covers form detection, document identity, filling,
   and broker integration.
 - [Threat model](THREAT-MODEL.md) describes permissions and trust.
@@ -31,7 +31,7 @@ covers both components.
 - [Extension manifest](packaging/manifest.json) owns browser permissions.
   [Packaging](packaging/README.md) explains how to build and load it.
 - [Native README](native/README.md) describes the broker service, the relay,
-  the native protocol, the `passman-dux/2` Dux socket wire format, adapters,
+  the native protocol, the `passman-dux/3` Dux socket wire format, adapters,
   and synthetic hosts.
 - [Test README](tests/README.md) explains how to run the unit and browser
   suites. The [corpus](tests/corpus.ts) owns variant coverage.

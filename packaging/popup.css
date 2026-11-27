@@ -16,3 +16,4 @@ select, textarea { font: inherit; padding: 5px; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 [role=listbox] { display: flex; flex-direction: column; }
 [role=option] { display: block; width: 100%; margin: 2px 0; text-align: left; overflow-wrap: anywhere; }
+#jev-note { white-space: pre-line; }

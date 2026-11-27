@@ -51,6 +51,18 @@ what the code supports today.
    page field is filled with it. If the code cannot be read or copied, the
    broker writes one line to its log and Dux shows "One-time code not copied."
 
+## Ask Jev
+
+When the rules find no sign-in form, or find one with no username field, the toolbar
+popup shows **Ask Jev** for that frame. A click sends the names and labels of the
+input fields of that frame (at most 32) to the broker, which asks Jev (TypeSafe) over
+HTTPS. No field value, no address and no site name is sent. The popup shows "Jev:
+field N = username, field M = password", and the page marks both fields. Then pick a
+login as usual. The Dux popup says "Field roles from Jev." After a complete fill the
+roles are saved as a field mapping in the broker state directory, and Jev is not asked
+again for that page. Errors show "Jev not available" or "Jev found no login fields".
+See the [ADR](docs/adr/ask-jev.md) and the [threat model](THREAT-MODEL.md).
+
 ## Vault icon
 
 | Color | State | Click |

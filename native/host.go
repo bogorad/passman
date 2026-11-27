@@ -27,6 +27,21 @@ type HostConfig struct {
 	// DefaultURIMatch is optional: base-domain (default), host, starts-with,
 	// exact, regex or never. It applies to a saved URI with no match type.
 	DefaultURIMatch string `json:"defaultUriMatch"`
+	// JevKeyFile is optional. It is the absolute path of the file that holds the
+	// Jev (TypeSafe) API key. Default: DefaultJevKeyFile. The broker reads it for
+	// each Ask Jev request and never logs it.
+	JevKeyFile string `json:"jevKeyFile"`
+	// JevModel is optional. Default: DefaultJevModel.
+	JevModel string `json:"jevModel"`
+	// JevMinConfidence is optional, above 0 and at most 1. Default: 0.8.
+	JevMinConfidence float64 `json:"jevMinConfidence"`
+	// Diagnostics is optional. When true the extension reports detection, fill
+	// and page-change events, and the broker writes one "diag:" journal line for
+	// each. The lines hold origins and fixed codes only.
+	Diagnostics bool `json:"diagnostics"`
+	// MappingsPath is optional. It is the absolute path of the field mappings
+	// file. Default: mappings.json next to AttemptsPath.
+	MappingsPath string `json:"mappingsPath"`
 }
 
 // LoadHostConfig reads only a root-owned, non-writable deployment configuration.
@@ -62,6 +77,12 @@ func LoadHostConfig(path string) (HostConfig, error) {
 	if err != nil {
 		return cfg, err
 	}
+	return ParseHostConfig(data)
+}
+
+// ParseHostConfig decodes and checks the configuration text.
+func ParseHostConfig(data []byte) (HostConfig, error) {
+	var cfg HostConfig
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
 	if d.Decode(&cfg) != nil || d.Decode(new(any)) != io.EOF {
@@ -76,6 +97,26 @@ func LoadHostConfig(path string) (HostConfig, error) {
 		}
 	}
 	if _, ok := ParseMatchTypeName(cfg.DefaultURIMatch); !ok {
+		return cfg, errInvalid
+	}
+	if cfg.JevKeyFile == "" {
+		cfg.JevKeyFile = DefaultJevKeyFile
+	}
+	if cfg.JevModel == "" {
+		cfg.JevModel = DefaultJevModel
+	}
+	if cfg.MappingsPath == "" {
+		cfg.MappingsPath = filepath.Join(filepath.Dir(cfg.AttemptsPath), "mappings.json")
+	}
+	if cfg.JevMinConfidence == 0 {
+		cfg.JevMinConfidence = DefaultJevMinConfidence
+	}
+	for _, value := range []string{cfg.JevKeyFile, cfg.MappingsPath} {
+		if !filepath.IsAbs(value) || filepath.Clean(value) != value {
+			return cfg, errInvalid
+		}
+	}
+	if !validText(cfg.JevModel, 64) || cfg.JevMinConfidence < 0.5 || cfg.JevMinConfidence > 1 {
 		return cfg, errInvalid
 	}
 	if !(VaultPIN{Command: Command{Path: cfg.VaultPINHelper}, StorePath: cfg.VaultPINStore}).valid() {
@@ -117,7 +158,15 @@ func RunHost(ctx context.Context, cfg HostConfig, relay, duxListener *net.UnixLi
 	backend.DefaultMatch = defaultMatch
 	pin := VaultPIN{Command: Command{Path: cfg.VaultPINHelper, Environment: env}, Account: cfg.Account, StorePath: cfg.VaultPINStore}
 	dux := NewDuxServer()
-	b, err := New(Config{AllowedExtensions: map[string]bool{cfg.ExtensionOrigin: true}, Attempts: attempts, RequireSleepWatch: true}, backend, pin, dux)
+	logf := func(format string, args ...any) { fmt.Fprintf(os.Stderr, "passsman-host: "+format+"\n", args...) }
+	mappings := &MappingStore{Path: cfg.MappingsPath, Logf: logf}
+	// A corrupt mappings file is logged now and never replaced. Fills still work.
+	_ = mappings.Check()
+	jev := &JevClient{KeyFile: cfg.JevKeyFile, Model: cfg.JevModel, MinConfidence: cfg.JevMinConfidence, Logf: logf}
+	if cfg.Diagnostics {
+		jev.Diag = logf
+	}
+	b, err := New(Config{AllowedExtensions: map[string]bool{cfg.ExtensionOrigin: true}, Attempts: attempts, RequireSleepWatch: true, Logf: logf, Jev: jev, Mappings: mappings, Diagnostics: cfg.Diagnostics}, backend, pin, dux)
 	if err != nil {
 		return err
 	}

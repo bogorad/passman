@@ -53,7 +53,7 @@ export function installMappingUI(container: HTMLElement, request: (body: Record<
 
   async function load(): Promise<void> {
     const response = await request({ type: 'mappings-inspect' });
-    if (typeof response !== 'object' || response === null || !('mappings' in response) || !Array.isArray(response.mappings) || response.mappings.length > 100) throw new Error('invalid mapping list');
+    if (typeof response !== 'object' || response === null || !('mappings' in response) || !Array.isArray(response.mappings) || response.mappings.length > 500) throw new Error('invalid mapping list');
     const mappings = response.mappings.map((entry: StoredMapping) => parseRuleDefinition(entry.definition));
     list.replaceChildren();
     if (!mappings.length) { const empty = document.createElement('p'); empty.textContent = 'No saved mappings in this browser context.'; list.append(empty); }

@@ -66,6 +66,50 @@ extension message.
 The field button uses a closed shadow root and object identity for UI isolation.
 The page can cover or imitate it. The Dux popup is the trusted approval surface.
 
+### Ask Jev
+
+Some pages use markup that no general rule reads safely. The toolbar popup then
+shows an **Ask Jev** button for a frame that has at least one editable input
+and no fillable group, or a fillable group with no username field. Only the
+toolbar popup has it. A click is the only trigger. See the
+[ADR](docs/adr/ask-jev.md).
+
+1. The content script builds a payload of the visible, editable inputs of that
+   frame (at most 32). It takes them from the lowest ancestor of the password that
+   holds a submit control with text, or from the whole frame. For each input it
+   sends the index, tag, `type`, `name`, `id`, `autocomplete`, placeholder, ARIA
+   label, the label text, whether it is in the password container, and flags for
+   search and captcha inputs. It also sends the container title and the text of
+   the submit control. The submit text comes from a `type=submit` control, else a
+   `<button>` with no type, else an element with `role=button`. An icon-only
+   control has no text and is skipped. Label text never comes from inside a link,
+   a button or a heading. The payload has no value, no URL and no site name. The
+   element handles stay in the content script.
+2. The worker sends it to the broker (`native-ask-jev`). The broker holds the key
+   and asks Jev. Chrome never gets the key.
+3. The answer is a username input number and a password input number, or none.
+   The broker accepts a choice only with a confidence of 0.8 or more and an index
+   that it sent. A password choice must be `type=password`. A search, captcha,
+   hidden or disabled input never gets a role. A "sign-in form" probability is
+   shown, never used as a check.
+4. The popup shows "Jev: field N = username, field M = password". The page shows
+   a visible mark on each chosen field.
+5. The content script turns the roles into rules of the same format as a manual
+   mapping. A rule is kept only when its selector finds exactly the chosen
+   element. The rules apply to this document, so the form is a sign-in form to
+   fill. The user picks a login, Dux asks for approval ("Field roles from Jev."),
+   and the fill goes the normal way.
+6. After a complete fill that used these rules, the worker saves them through the
+   broker as field mappings. It asks no question. A rule has the page path as its
+   scope and its ID depends on origin, frame, path and role, so a new answer
+   replaces the old rule. A rule for the root path `/` is not saved: it would
+   apply to every page of the site. Next time the detector uses the mapping, and
+   Jev is not asked again.
+
+A network error, a timeout (10 s), a low confidence or a failed check gives
+"Jev not available" or "Jev found no login fields". Nothing is sent again on
+its own.
+
 ## Vault state
 
 The [vault-state ADR](docs/adr/vault-states-and-pin.md) defines icon colors and
@@ -237,6 +281,15 @@ node, root, ancestry, owner, or removal/reinsertion changes. Watch relevant
 attributes, labels, ARIA/group text, visibility ancestors, slots, and controls.
 Drain mutations before using a target or revision.
 
+An attribute change counts only when it is a net change of the whole batch of
+mutation records. A framework can write an attribute and write it back inside one
+batch (a React input sets `name=""` and then removes `name` on each input event).
+The lifecycle compares the current value with the value from before the batch, not
+with the old value of each record. For the text attributes `placeholder`, `title`
+and `aria-label`, an empty value and a missing attribute are equal. State
+attributes (`disabled`, `hidden`, `inert`, `readonly`, `required`, `type`, `name`,
+`autocomplete`, `form`) are compared exactly. A real change still cancels the fill.
+
 Use bounded discovery slices, hydration revisits, and focus repair. Clean up
 detached roots, listeners, timers, and targets. Closed-root access needs the
 Chrome capability adapter. Inspection failure produces unavailable or abstained.
@@ -275,7 +328,7 @@ A class or style change does not cancel a fill. Page scripts change classes
 on focus (floating labels, show and hide toggles). The filler checks exposure,
 identity, owner, and value live before each focus and write. A target that a
 class or style change hides stops the next write. A write of an attribute
-value that is already set is ignored. A change of `hidden`, `inert`, or any
+value that is already set, or a change that the same batch undoes, is ignored. A change of `hidden`, `inert`, or any
 other watched attribute still cancels the fill.
 
 Overwrite needs explicit approval and a stable baseline. The Dux approval of a
@@ -298,8 +351,13 @@ Dux approval. Manual mode cannot override contradictory roles, blocked rules,
 unsupported controls, or invalid origins. Only username and saved-password
 sources are enabled in version 1.
 
-Persist only selector, scope, fingerprint, and review metadata. Separate
-profiles/private contexts. Support inspect, delete, and disable. Resolve again
+Persist only selector, scope, fingerprint, and review metadata. The broker
+keeps the mappings of the normal profile in one JSON file in its state directory
+(see the [native README](native/README.md#field-mappings)). The file stays when the
+extension is removed or loaded again. A private context keeps its mappings in
+session storage and never persists them. On the first connect, the extension moves
+old mappings from Chrome storage to the broker, then clears them from Chrome.
+Support inspect, delete, and disable. Resolve again
 after revisions. Selectors find candidates. Live handles bind approved targets.
 Mappings grant no authority. Package rules and localized data locally.
 Remote executable rules and DOM inference are excluded.
@@ -308,7 +366,7 @@ Remote executable rules and DOM inference are excluded.
 
 Native messaging uses UTF-8 JSON with a four-byte little-endian length prefix
 on Linux. The [TypeScript contract](src/contracts/broker.ts) and
-[Go protocol](native/protocol.go) use literal version `passsman/3` and a
+[Go protocol](native/protocol.go) use literal version `passsman/4` and a
 64,000-byte limit. Validate fields, types, enums, origins, duplicate keys, and
 unknown keys before host operations. Malformed transport ends the connection.
 Reserve stdout for frames.
@@ -325,6 +383,9 @@ lists the message types and error codes.
 | Approve (`native-approve`) | Context, frame URL without fragment, selected `itemId`, operation, and plan without values. The broker approves only an ID that matches the URL. | `native-approved` with an origin-bound one-use grant, or an error such as `item-not-found`, `dux-unavailable`, or `denied`. |
 | Release (`native-release`) | Exact context, frame URL without fragment, operation ID, plan digest, and grant ID. | Approved handle/value pairs once, or a fixed error code. |
 | Filled (`native-filled`) | Grant ID, the fill status (`filled`, `partial`, `cancelled`, `abstained`), and the handles that were written. No value. Sent after the page reports the result. | An empty acknowledgement, or a fixed error code. The broker runs `rbw code` only when the item has TOTP and the password handle was written. The reply never holds the code. |
+| Ask Jev (`native-ask-jev`) | Context and the payload of one frame: labels, names, types, flags. No value, URL or site name. | `native-jev`: input numbers for username and password (or `null`) and the sign-in probability, or `jev-unavailable` or `jev-no-fields`. |
+| Mappings (`native-mappings-list`, `native-mapping-put`, `native-mapping-delete`) | An optional origin and cursor; one mapping definition; or a mapping ID. | `native-mappings` (a page of definitions and `next`), `native-mapping-saved`, `native-mapping-deleted`, or `mappings-unavailable`, `mappings-full`. |
+| Diagnostics (`native-diag`) | One event of a fixed kind: origins and fixed codes only. Sent only when the status says `diagnostics: true`. | `native-diagnosed`, `diagnostics-off`, or `rate-limited`. |
 | Cancel (`native-cancel`) | Grant identity. | Cancellation result. |
 | Active origin | Broker to extension: `native-active-origin-query`. | Extension to broker: `native-active-origin` with the origin and focus time, or `null`. Used for the explorer filter hint. |
 

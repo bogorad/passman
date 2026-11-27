@@ -14,6 +14,122 @@ export const MAX_MATCH_COUNT = 10_000;
 export const MATCH_ERROR_CODES = ['vault-locked', 'item-not-found', 'dux-unavailable'] as const;
 export type MatchErrorCode = typeof MATCH_ERROR_CODES[number];
 
+/** One visible, editable input of the Ask Jev payload. It has no value. */
+export interface JevInput {
+  readonly index: number;
+  readonly tag: 'input';
+  readonly type: string;
+  readonly name: string;
+  readonly id: string;
+  readonly autocomplete: string;
+  readonly placeholder: string;
+  readonly ariaLabel: string;
+  readonly label: string;
+  readonly inContainer: boolean;
+  readonly flags: readonly ('search' | 'captcha' | 'hidden' | 'disabled')[];
+}
+/** The Ask Jev payload. At most 32 inputs. No value, URL or site name. */
+export interface JevForm { readonly title: string; readonly submit: string; readonly inputs: readonly JevInput[] }
+/** The accepted Jev answer: input numbers, or null. `signIn` is shown only. */
+export interface JevAnswer { readonly username: number | null; readonly password: number | null; readonly signIn: number }
+export const MAX_JEV_INPUTS = 32;
+const JEV_TYPES = ['text', 'email', 'password', 'search', 'tel', 'url', 'number'];
+const JEV_FLAGS = ['search', 'captcha', 'hidden', 'disabled'];
+/** Field mapping definitions are the rule definitions of the extension. The
+ * broker stores them. This layer checks the envelope only; the rules layer
+ * checks the content. */
+export const MAX_MAPPING_BYTES = 12_000;
+export const MAX_MAPPING_PAGES = 64;
+export type MappingObject = Readonly<Record<string, unknown>>;
+
+/** Diagnostic events. The host writes one journal line for each, only when its
+ * config turns diagnostics on. An event has origins and fixed codes. It never has a
+ * label, a name, an id, a value, a URL path, an item name or a key. */
+export const MAX_DIAG_FIELDS = 32;
+export const DIAG_PER_MINUTE = 20;
+const DIAG_CODE = /^[a-z0-9][a-z0-9:_.-]{0,47}$/;
+const DIAG_TAG = /^[a-z][a-z0-9-]{0,31}$/;
+const DIAG_ATTRIBUTE = /^[a-z][a-z0-9:_-]{0,47}$/;
+const DIAG_FLOWS = ['none', 'login', 'identifier-first', 'reauthentication', 'registration', 'password-change', 'password-reset', 'otp-challenge', 'recovery-challenge', 'non-authentication', 'ambiguous'];
+const DIAG_ROLES = ['username', 'email-identifier', 'current-password', 'new-password', 'confirm-new-password', 'otp', 'otp-slot', 'pin', 'recovery-code', 'other'];
+const DIAG_STATUSES = ['filled', 'partial', 'cancelled', 'abstained'];
+const DIAG_MUTATIONS = ['attributes', 'childList', 'characterData'];
+export interface DiagField { readonly index: number; readonly type: string; readonly role: string | null; readonly features: readonly string[] }
+export interface DiagMutation { readonly type: string; readonly tag: string; readonly attribute: string | null; readonly added: number; readonly removed: number; readonly relevant: boolean }
+/** The part of an event that a document or the worker supplies. Origins are added by the worker. */
+export type DiagBody =
+  | { readonly kind: 'detect'; readonly flow: string; readonly groups: number; readonly fields: readonly DiagField[] }
+  | { readonly kind: 'fill'; readonly status: FillReportStatus; readonly reason: string | null; readonly phase: string; readonly roles: readonly string[]; readonly targets: number }
+  | { readonly kind: 'invalidate'; readonly why: string; readonly pending: boolean; readonly mutation: DiagMutation | null };
+export type DiagEvent = DiagBody & { readonly origin: string; readonly top: string };
+
+/** Make a code from any text: the text becomes a safe code, or the fallback. */
+export function diagCode(value: unknown, fallback = 'other'): string {
+  return typeof value === 'string' && DIAG_CODE.test(value) ? value : fallback;
+}
+function code(value: unknown): string {
+  if (typeof value !== 'string' || !DIAG_CODE.test(value)) throw new TypeError('invalid diag code');
+  return value;
+}
+function count(value: unknown, max: number): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > max) throw new TypeError('invalid diag count');
+  return value;
+}
+export function parseDiagBody(value: unknown): DiagBody {
+  const base = record(value, ['kind', 'flow', 'groups', 'fields', 'status', 'reason', 'phase', 'roles', 'targets', 'why', 'pending', 'mutation', 'origin', 'top']);
+  const only = (...keys: string[]): void => { record(value, ['kind', 'origin', 'top', ...keys]); };
+  if (base.kind === 'detect') {
+    only('flow', 'groups', 'fields');
+    if (typeof base.flow !== 'string' || !DIAG_FLOWS.includes(base.flow) || !Array.isArray(base.fields) || base.fields.length > MAX_DIAG_FIELDS) throw new TypeError('invalid diag detect');
+    const seen = new Set<number>();
+    const fields = base.fields.map((entry): DiagField => {
+      const field = record(entry, ['index', 'type', 'role', 'features']);
+      const index = count(field.index, MAX_DIAG_FIELDS);
+      if (index < 1 || seen.has(index) || !Array.isArray(field.features) || field.features.length > 16) throw new TypeError('invalid diag field');
+      seen.add(index);
+      if (field.role !== null && (typeof field.role !== 'string' || !(DIAG_ROLES.includes(field.role) || field.role === 'unknown'))) throw new TypeError('invalid diag role');
+      return { index, type: code(field.type), role: field.role as string | null, features: field.features.map(code) };
+    });
+    return { kind: 'detect', flow: base.flow, groups: count(base.groups, 64), fields };
+  }
+  if (base.kind === 'fill') {
+    only('status', 'reason', 'phase', 'roles', 'targets');
+    if (typeof base.status !== 'string' || !DIAG_STATUSES.includes(base.status) || !Array.isArray(base.roles) || base.roles.length > 32 || base.roles.some((role) => typeof role !== 'string' || !DIAG_ROLES.includes(role))) throw new TypeError('invalid diag fill');
+    return { kind: 'fill', status: base.status as FillReportStatus, reason: base.reason === null ? null : code(base.reason), phase: code(base.phase), roles: base.roles as string[], targets: count(base.targets, 32) };
+  }
+  if (base.kind === 'invalidate') {
+    only('why', 'pending', 'mutation');
+    if (typeof base.pending !== 'boolean') throw new TypeError('invalid diag invalidate');
+    let mutation: DiagMutation | null = null;
+    if (base.mutation !== null) {
+      const m = record(base.mutation, ['type', 'tag', 'attribute', 'added', 'removed', 'relevant']);
+      if (typeof m.type !== 'string' || !DIAG_MUTATIONS.includes(m.type) || typeof m.tag !== 'string' || !DIAG_TAG.test(m.tag) || typeof m.relevant !== 'boolean'
+        || !(m.attribute === null || (typeof m.attribute === 'string' && DIAG_ATTRIBUTE.test(m.attribute)))) throw new TypeError('invalid diag mutation');
+      mutation = { type: m.type, tag: m.tag, attribute: m.attribute as string | null, added: count(m.added, 100_000), removed: count(m.removed, 100_000), relevant: m.relevant };
+    }
+    return { kind: 'invalidate', why: code(base.why), pending: base.pending, mutation };
+  }
+  throw new TypeError('invalid diag kind');
+}
+/** A full event: the body and the two origins. Both are exact web origins. */
+export function parseDiagEvent(value: unknown): DiagEvent {
+  const v = record(value, ['kind', 'flow', 'groups', 'fields', 'status', 'reason', 'phase', 'roles', 'targets', 'why', 'pending', 'mutation', 'origin', 'top']);
+  const origin = text(v.origin, 512), top = text(v.top, 512);
+  if (canonicalWebOrigin(origin) !== origin || canonicalWebOrigin(top) !== top) throw new TypeError('invalid diag origin');
+  return { ...parseDiagBody(value), origin, top };
+}
+/** At most DIAG_PER_MINUTE events in any minute. The host enforces the same limit. */
+export class DiagLimiter {
+  private times: number[] = [];
+  constructor(private readonly limit = DIAG_PER_MINUTE - 2, private readonly windowMs = 60_000) {}
+  allow(now: number): boolean {
+    this.times = this.times.filter((time) => now - time < this.windowMs);
+    if (this.times.length >= this.limit) return false;
+    this.times.push(now);
+    return true;
+  }
+}
+
 /** This is the native transport, not a page-facing authority interface.
  * Unlock and approval invoke host UI; the browser cannot submit a PIN. */
 export type BrokerRequest = {
@@ -22,7 +138,14 @@ export type BrokerRequest = {
 } & (
   | { readonly type: 'native-associate' | 'native-status' | 'native-lock' | 'native-unlock' }
   | { readonly type: 'native-match' | 'native-count'; readonly context: BrowserContext; readonly frameUrl: string }
-  | { readonly type: 'native-approve'; readonly context: BrowserContext; readonly plan: FillPlan; readonly itemId: string; readonly frameUrl: string }
+  | { readonly type: 'native-approve'; readonly context: BrowserContext; readonly plan: FillPlan; readonly itemId: string; readonly frameUrl: string; readonly jevRoles?: true }
+  /** Ask Jev for the roles of the inputs of one frame. Sent only after a click in the toolbar popup. */
+  /** One diagnostic event. Sent only when the host said that diagnostics are on. */
+  | { readonly type: 'native-diag'; readonly diag: DiagEvent }
+  | { readonly type: 'native-ask-jev'; readonly context: BrowserContext; readonly form: JevForm }
+  | { readonly type: 'native-mappings-list'; readonly origin?: string; readonly after?: string }
+  | { readonly type: 'native-mapping-put'; readonly mapping: MappingObject }
+  | { readonly type: 'native-mapping-delete'; readonly mappingId: string }
   | { readonly type: 'native-release'; readonly context: BrowserContext; readonly operation: OperationIdentity; readonly grantId: string; readonly frameUrl: string }
   | { readonly type: 'native-cancel'; readonly grantId: string }
   /** The final fill result. The host copies the one-time code only when the password was written. */
@@ -36,8 +159,12 @@ export type BrokerResponse = {
   | { readonly type: 'native-matches'; readonly items: readonly MatchItem[] }
   | { readonly type: 'native-count'; readonly count: number }
   | { readonly type: 'native-approved'; readonly grantId: string; readonly grant: FillGrant }
+  | { readonly type: 'native-jev'; readonly jev: JevAnswer }
+  | { readonly type: 'native-mappings'; readonly items: readonly MappingObject[]; readonly next: string | null }
+  | { readonly type: 'native-mapping-saved' | 'native-mapping-deleted' }
   | { readonly type: 'native-released'; readonly grant: FillGrant; readonly values: Readonly<Record<string, string>> }
-  | { readonly type: 'native-status'; readonly lock: LockStateMessage }
+  | { readonly type: 'native-status'; readonly lock: LockStateMessage; readonly diagnostics: boolean }
+  | { readonly type: 'native-diagnosed' }
   | { readonly type: 'native-cancelled' }
   | { readonly type: 'native-filled' }
   | { readonly type: 'native-error'; readonly code: string }
@@ -95,8 +222,45 @@ export function parseFillReport(status: unknown, handles: unknown): { readonly s
   return { status, completedHandles };
 }
 
+/** Mirrors the Go JevForm.Valid rule. */
+export function parseJevForm(value: unknown): JevForm {
+  const form = record(value, ['title', 'submit', 'inputs']);
+  const bytes = (v: unknown, max: number): string => {
+    if (typeof v !== 'string' || /[\u0000\r\n]/.test(v)) throw new TypeError('invalid jev text');
+    try { encodeURIComponent(v); } catch { throw new TypeError('invalid jev text'); }
+    if (new TextEncoder().encode(v).length > max) throw new TypeError('invalid jev text');
+    return v;
+  };
+  if (!Array.isArray(form.inputs) || form.inputs.length === 0 || form.inputs.length > MAX_JEV_INPUTS) throw new TypeError('invalid jev inputs');
+  const seen = new Set<number>();
+  const inputs = form.inputs.map((entry): JevInput => {
+    const input = record(entry, ['index', 'tag', 'type', 'name', 'id', 'autocomplete', 'placeholder', 'ariaLabel', 'label', 'inContainer', 'flags']);
+    if (typeof input.index !== 'number' || !Number.isInteger(input.index) || input.index < 1 || input.index > MAX_JEV_INPUTS || seen.has(input.index)) throw new TypeError('invalid jev index');
+    seen.add(input.index);
+    if (input.tag !== 'input' || typeof input.type !== 'string' || !JEV_TYPES.includes(input.type) || typeof input.inContainer !== 'boolean') throw new TypeError('invalid jev input');
+    if (!Array.isArray(input.flags) || input.flags.length > JEV_FLAGS.length || new Set(input.flags).size !== input.flags.length || input.flags.some((flag) => typeof flag !== 'string' || !JEV_FLAGS.includes(flag))) throw new TypeError('invalid jev flags');
+    return { index: input.index, tag: 'input', type: input.type, name: bytes(input.name, 128), id: bytes(input.id, 128), autocomplete: bytes(input.autocomplete, 128),
+      placeholder: bytes(input.placeholder, 160), ariaLabel: bytes(input.ariaLabel, 160), label: bytes(input.label, 200), inContainer: input.inContainer,
+      flags: input.flags as JevInput['flags'] };
+  });
+  return { title: bytes(form.title, 200), submit: bytes(form.submit, 100), inputs };
+}
+function mappingObject(value: unknown): MappingObject {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new TypeError('invalid mapping');
+  if (new TextEncoder().encode(JSON.stringify(value)).length > MAX_MAPPING_BYTES) throw new RangeError('mapping too large');
+  return value as MappingObject;
+}
+function jevNumber(value: unknown): number | null {
+  if (value === null) return null;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > MAX_JEV_INPUTS) throw new TypeError('invalid jev number');
+  return value;
+}
+function jevCode(value: unknown, max = 96): string {
+  return text(value, max);
+}
+
 export function parseBrokerRequest(value: unknown): BrokerRequest {
-  const header = record(value, ['version', 'requestId', 'type', 'context', 'operation', 'plan', 'grantId', 'itemId', 'frameUrl', 'status', 'completedHandles']);
+  const header = record(value, ['version', 'requestId', 'type', 'context', 'operation', 'plan', 'grantId', 'itemId', 'frameUrl', 'status', 'completedHandles', 'jevRoles', 'form', 'origin', 'after', 'mapping', 'mappingId', 'diag']);
   if (header.version !== CONTRACT_VERSION) throw new TypeError('invalid native version');
   const base = { version: CONTRACT_VERSION, requestId: text(header.requestId) };
   const simple = ['native-associate', 'native-status', 'native-lock', 'native-unlock'] as const;
@@ -109,8 +273,27 @@ export function parseBrokerRequest(value: unknown): BrokerRequest {
       record(value, ['version', 'requestId', 'type', 'context', 'frameUrl']);
       { const context = parseBrowserContext(header.context); return { ...base, type: header.type, context, frameUrl: frameUrl(context, header.frameUrl) }; }
     case 'native-approve':
-      record(value, ['version', 'requestId', 'type', 'context', 'plan', 'itemId', 'frameUrl']);
-      { const context = parseBrowserContext(header.context); return { ...base, type: header.type, context, plan: parseFillPlan(header.plan), itemId: itemText(header.itemId), frameUrl: frameUrl(context, header.frameUrl) }; }
+      record(value, ['version', 'requestId', 'type', 'context', 'plan', 'itemId', 'frameUrl', 'jevRoles']);
+      if (header.jevRoles !== undefined && header.jevRoles !== true) throw new TypeError('invalid jev flag');
+      { const context = parseBrowserContext(header.context); return { ...base, type: header.type, context, plan: parseFillPlan(header.plan), itemId: itemText(header.itemId), frameUrl: frameUrl(context, header.frameUrl), ...(header.jevRoles === true ? { jevRoles: true as const } : {}) }; }
+    case 'native-diag':
+      record(value, ['version', 'requestId', 'type', 'diag']);
+      return { ...base, type: header.type, diag: parseDiagEvent(header.diag) };
+    case 'native-ask-jev':
+      record(value, ['version', 'requestId', 'type', 'context', 'form']);
+      return { ...base, type: header.type, context: parseBrowserContext(header.context), form: parseJevForm(header.form) };
+    case 'native-mappings-list': {
+      record(value, ['version', 'requestId', 'type', 'origin', 'after']);
+      const origin = header.origin === undefined ? undefined : text(header.origin, 512);
+      if (origin !== undefined && canonicalWebOrigin(origin) !== origin) throw new TypeError('invalid mapping origin');
+      return { ...base, type: header.type, ...(origin === undefined ? {} : { origin }), ...(header.after === undefined ? {} : { after: text(header.after, 96) }) };
+    }
+    case 'native-mapping-put':
+      record(value, ['version', 'requestId', 'type', 'mapping']);
+      return { ...base, type: header.type, mapping: mappingObject(header.mapping) };
+    case 'native-mapping-delete':
+      record(value, ['version', 'requestId', 'type', 'mappingId']);
+      return { ...base, type: header.type, mappingId: text(header.mappingId, 96) };
     case 'native-release':
       record(value, ['version', 'requestId', 'type', 'context', 'operation', 'grantId', 'frameUrl']);
       { const context = parseBrowserContext(header.context); return { ...base, type: header.type, context, operation: operation(header.operation), grantId: text(header.grantId), frameUrl: frameUrl(context, header.frameUrl) }; }
@@ -127,10 +310,27 @@ export function parseBrokerRequest(value: unknown): BrokerRequest {
 }
 
 export function parseBrokerResponse(value: unknown): BrokerResponse {
-  const header = record(value, ['version', 'requestId', 'type', 'grantId', 'grant', 'values', 'lock', 'code', 'items', 'count']);
+  const header = record(value, ['version', 'requestId', 'type', 'grantId', 'grant', 'values', 'lock', 'code', 'items', 'count', 'jev', 'next', 'diagnostics']);
   if (header.version !== CONTRACT_VERSION) throw new TypeError('invalid native version');
   const base = { version: CONTRACT_VERSION, requestId: text(header.requestId) };
   switch (header.type) {
+    case 'native-jev': {
+      record(value, ['version', 'requestId', 'type', 'jev']);
+      const jev = record(header.jev, ['username', 'password', 'signIn']);
+      if (typeof jev.signIn !== 'number' || !(jev.signIn >= 0 && jev.signIn <= 1)) throw new TypeError('invalid jev answer');
+      const username = jevNumber(jev.username), password = jevNumber(jev.password);
+      if (username === null && password === null) throw new TypeError('invalid jev answer');
+      return { ...base, type: header.type, jev: { username, password, signIn: jev.signIn } };
+    }
+    case 'native-mappings': {
+      record(value, ['version', 'requestId', 'type', 'items', 'next']);
+      if (!Array.isArray(header.items) || header.items.length > 400 || !(header.next === null || typeof header.next === 'string')) throw new TypeError('invalid mappings');
+      return { ...base, type: header.type, items: header.items.map(mappingObject), next: header.next === null ? null : jevCode(header.next) };
+    }
+    case 'native-mapping-saved':
+    case 'native-mapping-deleted':
+      record(value, ['version', 'requestId', 'type']);
+      return { ...base, type: header.type };
     case 'native-matches':
       record(value, ['version', 'requestId', 'type', 'items']);
       return { ...base, type: header.type, items: parseMatchItems(header.items) };
@@ -152,13 +352,15 @@ export function parseBrokerResponse(value: unknown): BrokerResponse {
       return { ...base, type: header.type, grant: parseFillGrant(header.grant), values };
     }
     case 'native-status': {
-      record(value, ['version', 'requestId', 'type', 'lock']);
+      record(value, ['version', 'requestId', 'type', 'lock', 'diagnostics']);
+      if (typeof header.diagnostics !== 'boolean') throw new TypeError('invalid diagnostics flag');
       const lock = record(header.lock, ['version', 'type', 'locked', 'expiresAt']);
       if (lock.version !== CONTRACT_VERSION || lock.type !== 'lock-state' || typeof lock.locked !== 'boolean' ||
           !(lock.expiresAt === null || (Number.isSafeInteger(lock.expiresAt) && (lock.expiresAt as number) >= 0))) throw new TypeError('invalid lock state');
-      return { ...base, type: header.type, lock: { version: CONTRACT_VERSION, type: 'lock-state', locked: lock.locked, expiresAt: lock.expiresAt as number | null } };
+      return { ...base, type: header.type, lock: { version: CONTRACT_VERSION, type: 'lock-state', locked: lock.locked, expiresAt: lock.expiresAt as number | null }, diagnostics: header.diagnostics };
     }
     case 'native-cancelled':
+    case 'native-diagnosed':
     case 'native-filled':
       record(value, ['version', 'requestId', 'type']);
       return { ...base, type: header.type };

@@ -53,10 +53,15 @@ has these fields. `host.json` rejects unknown fields.
 | `attemptsPath` | Absolute path of the attempt counter file. |
 | `relayExecutable` | Absolute path of `passsman-bridge`. |
 | `defaultUriMatch` | Optional. The match type for a saved URI that has none: `base-domain` (default), `host`, `starts-with`, `exact`, `regex`, or `never`. |
+| `jevKeyFile` | Optional. Absolute path of the file that holds the Jev (TypeSafe) API key. Default `/run/secrets/api_keys/typesafe_ai`. See [Ask Jev](#ask-jev). |
+| `jevModel` | Optional. The pinned Jev model. Default `jev-1.14.0`. |
+| `jevMinConfidence` | Optional. A number from 0.5 to 1. The lowest confidence of an accepted Jev choice. Default `0.8`. |
+| `mappingsPath` | Optional. Absolute path of the [field mappings file](#field-mappings). Default `mappings.json` in the directory of `attemptsPath`. |
+| `diagnostics` | Optional. `true` turns on the [diagnostic events](#diagnostics). Default `false`. |
 
 All paths must be clean and absolute. See [`HostConfig`](host.go).
-The broker reads `host.json` once, at start. Change `defaultUriMatch` and
-restart the service.
+The broker reads `host.json` once, at start. Change a key and restart the
+service.
 
 The `rbwCache` file is also the source of the URI match types. See
 [Matching](#matching).
@@ -65,7 +70,7 @@ The `rbwCache` file is also the source of the URI match types. See
 
 The [Go protocol](protocol.go) and [TypeScript contract](../src/contracts/broker.ts)
 define bounded UTF-8 JSON with a four-byte little-endian length prefix. The
-maximum frame is 64,000 bytes. The version string is `passsman/3`. Version 2 added `frameUrl`. Version 3 added `native-filled`. The broker
+maximum frame is 64,000 bytes. The version string is `passsman/4`. Version 2 added `frameUrl`. Version 3 added `native-filled`. Version 4 added `native-ask-jev`, the mapping messages, `native-diag`, the `jevRoles` flag of `native-approve`, and `diagnostics` in `native-status`. The broker
 rejects duplicate keys and unknown fields. It closes the connection on a
 malformed frame. Requests cannot carry a PIN, a command, a socket path, an
 approval flag, or credential values.
@@ -75,10 +80,15 @@ Request types from the extension:
 | Type | Use |
 | --- | --- |
 | `native-associate` | Start a session. The reply is `native-status`. |
-| `native-status` | The reply is `native-status` with `lock.locked`. The value is true when `rbw unlocked` fails. |
+| `native-status` | The reply is `native-status` with `lock.locked`. The value is true when `rbw unlocked` fails. It also has `diagnostics`: true when the host config turns on [diagnostic events](#diagnostics). |
 | `native-count` | Needs `context` and `frameUrl`. The reply is `native-count` with `count`, an integer from 0 to 10000. It uses the same match rule as `native-match`. It needs no PIN and no Dux. The broker answers from the [match index](#matching), which it builds again only when the `rbw` cache changes. |
 | `native-match` | Needs `context` and `frameUrl`. The reply is `native-matches` with `items`: a list of `{"id", "name"}`. It needs no PIN and no Dux. |
-| `native-approve` | Needs `context`, `frameUrl`, `plan`, and `itemId`. The reply is `native-approved` with `grantId` and `grant`. |
+| `native-approve` | Needs `context`, `frameUrl`, `plan`, and `itemId`. May have `jevRoles: true` (only the value `true`) when an assigned field got its role from Jev. The broker then sets `jev` in the Dux prompt. The reply is `native-approved` with `grantId` and `grant`. |
+| `native-ask-jev` | Needs `context` and `form`. The reply is `native-jev` with `jev`. See [Ask Jev](#ask-jev). |
+| `native-mappings-list` | May have `origin` (an exact web origin) and `after` (a mapping ID). The reply is `native-mappings` with `items` and `next`. See [Field mappings](#field-mappings). |
+| `native-mapping-put` | Needs `mapping`. The reply is `native-mapping-saved`. |
+| `native-mapping-delete` | Needs `mappingId`. The reply is `native-mapping-deleted`. It is not an error when the ID is absent. |
+| `native-diag` | Needs `diag`. The reply is `native-diagnosed`. See [Diagnostics](#diagnostics). |
 | `native-release` | Needs `context`, `frameUrl`, `operation`, and `grantId`. The reply is `native-released` with `values`. |
 | `native-cancel` | Needs `grantId`. The reply is `native-cancelled`. |
 | `native-filled` | Needs `grantId`, `status` (`filled`, `partial`, `cancelled` or `abstained`), and `completedHandles`: the plan handles that the page wrote. `filled` and `partial` list at least one handle. `cancelled` and `abstained` list none. The extension sends it after the commit reply and before `native-cancel`. The grant must be consumed, and one report is accepted for each grant (a second one gets `replayed`; a handle that is not in the plan gets `invalid-request`). The reply is `native-filled` with no other field. See [One-time code](#one-time-code-after-a-fill). |
@@ -88,8 +98,8 @@ Request types from the extension:
 Example `native-match` exchange:
 
 ```json
-{"version":"passsman/3","type":"native-match","requestId":"1","context":{"...":"..."},"frameUrl":"https://www.example.com/login?next=1"}
-{"version":"passsman/3","type":"native-matches","requestId":"1","items":[{"id":"<item UUID>","name":"Example"}]}
+{"version":"passsman/4","type":"native-match","requestId":"1","context":{"...":"..."},"frameUrl":"https://www.example.com/login?next=1"}
+{"version":"passsman/4","type":"native-matches","requestId":"1","items":[{"id":"<item UUID>","name":"Example"}]}
 ```
 
 A reply has at most 64 items. A name is the `.name` of the item in
@@ -112,6 +122,10 @@ the pick-then-approve flow are:
 | `item-not-found` | The picked ID does not match this frame URL now. |
 | `dux-unavailable` | No Dux plugin is connected, or its connection ended. |
 | `dux-busy` | Dux already shows another prompt. |
+| `jev-unavailable` | Ask Jev failed: no key, network error, timeout (10 s), HTTP error, a bad answer, or another request is running. |
+| `jev-no-fields` | Jev answered, and no choice passed the checks. |
+| `mappings-unavailable`, `mappings-full` | The mappings file cannot be read or written (a corrupt file is never reset), or a bound is reached. |
+| `diagnostics-off` | A `native-diag` came while the host config has diagnostics off. |
 | `denied` | The user denied the fill, or the PIN was wrong. |
 | `rate-limited` | The PIN attempt delay is active, or another PIN prompt runs. |
 | `sleep-watch-unavailable` | The sleep watcher does not hold its inhibitor lock yet, so PIN approval is refused. |
@@ -125,8 +139,8 @@ The broker also sends one request of its own on the same port. The extension
 answers it. The answer is a filter hint for the explorer. It grants nothing.
 
 ```json
-{"version":"passsman/3","type":"native-active-origin-query","requestId":"h-<hex>"}
-{"version":"passsman/3","type":"native-active-origin","requestId":"h-<hex>","origin":"https://example.com","focusedAt":1790000000000}
+{"version":"passsman/4","type":"native-active-origin-query","requestId":"h-<hex>"}
+{"version":"passsman/4","type":"native-active-origin","requestId":"h-<hex>","origin":"https://example.com","focusedAt":1790000000000}
 ```
 
 The extension answers with `"origin":null,"focusedAt":null` when it has no
@@ -140,10 +154,10 @@ release. The worker delivers once to the prepared document. A distinct
 embedding origin shows both origins in the Dux prompt. A new connection
 needs association and fresh approval.
 
-## Dux socket (`passman-dux/2`)
+## Dux socket (`passman-dux/3`)
 
 The Dux plugin connects to `dux.sock`. Each message is one JSON object on one
-line, ended by LF, in UTF-8. The version is `passman-dux/2`. Dux sends lines of
+line, ended by LF, in UTF-8. The version is `passman-dux/3`. Dux sends lines of
 at most 4,096 bytes. The broker sends lines of at most 65,536 bytes. The broker
 rejects duplicate keys and unknown fields in a line from Dux. A bad line from
 Dux ends the connection. The `id` is 32 lowercase hex characters. The broker makes it for a
@@ -157,24 +171,26 @@ The broker sends `state` when Dux connects, and after each change.
 `pin` is `"needed"` or `"given"`.
 
 ```json
-{"version":"passman-dux/2","type":"state","pin":"needed"}
+{"version":"passman-dux/3","type":"state","pin":"needed"}
 ```
 
 `prompt` asks for one approval. `embeddedIn` is present only for an embedded
 frame, and then `site` is the frame origin. `pinRequired` is true when the
 PIN is not authorized. `overwrite` is true when the fill may replace existing
 field values. `totp` is true when the one-time code goes to the clipboard after
-the fill (see below). `item` is the item name.
+the fill (see below). `jev` is true when the fill uses field roles that Jev
+chose (see [Ask Jev](#ask-jev)): the popup then says "Field roles from Jev."
+`item` is the item name.
 
 ```json
-{"version":"passman-dux/2","type":"prompt","id":"0123456789abcdef0123456789abcdef","item":"Example","site":"https://example.com","pinRequired":true,"overwrite":false,"totp":true}
+{"version":"passman-dux/3","type":"prompt","id":"0123456789abcdef0123456789abcdef","item":"Example","site":"https://example.com","pinRequired":true,"overwrite":false,"totp":true,"jev":false}
 ```
 
 `cancel` withdraws a prompt, for example when Chrome cancels or the PIN
 expires.
 
 ```json
-{"version":"passman-dux/2","type":"cancel","id":"0123456789abcdef0123456789abcdef"}
+{"version":"passman-dux/3","type":"cancel","id":"0123456789abcdef0123456789abcdef"}
 ```
 
 ### Broker to Dux: one-time code
@@ -186,14 +202,14 @@ explorer copy (`wl-copy --sensitive`, text on stdin) and clears it after the
 broker clears its own buffer after the write.
 
 ```json
-{"version":"passman-dux/2","type":"clipboard-totp","code":"123456"}
+{"version":"passman-dux/3","type":"clipboard-totp","code":"123456"}
 ```
 
 When the broker cannot read or send the code, it sends `totp-failed`. It has
 no field. Dux shows the fixed text "One-time code not copied."
 
 ```json
-{"version":"passman-dux/2","type":"totp-failed"}
+{"version":"passman-dux/3","type":"totp-failed"}
 ```
 
 `prompt` has a `totp` field (always present). It is true when the item has
@@ -208,8 +224,8 @@ otherwise. A mismatch ends the connection. An answer with an old `id` is
 ignored. After use the broker clears the PIN buffer.
 
 ```json
-{"version":"passman-dux/2","type":"answer","id":"0123456789abcdef0123456789abcdef","approved":true,"pin":"123456"}
-{"version":"passman-dux/2","type":"answer","id":"0123456789abcdef0123456789abcdef","approved":false}
+{"version":"passman-dux/3","type":"answer","id":"0123456789abcdef0123456789abcdef","approved":true,"pin":"123456"}
+{"version":"passman-dux/3","type":"answer","id":"0123456789abcdef0123456789abcdef","approved":false}
 ```
 
 The broker shows one prompt at a time. A second fill gets `dux-busy`. A
@@ -221,7 +237,7 @@ Dux sends `explorer-open` to get the items. It needs `rbw` unlocked and no PIN.
 Only one `explorer-open` runs at a time.
 
 ```json
-{"version":"passman-dux/2","type":"explorer-open","id":"<hex>"}
+{"version":"passman-dux/3","type":"explorer-open","id":"<hex>"}
 ```
 
 The broker answers with one or more `explorer-items` lines, in chunks of at
@@ -233,8 +249,8 @@ or `"note"`. Cards and identities are not listed. An item has `user` and
 The broker skips an item whose JSON is over 16 KiB.
 
 ```json
-{"version":"passman-dux/2","type":"explorer-items","id":"<hex>","items":[{"id":"<UUID>","name":"Example","user":"me","folder":null,"uris":["https://example.com"],"type":"login"}],"done":false}
-{"version":"passman-dux/2","type":"explorer-items","id":"<hex>","items":[],"done":true,"hint":"https://example.com"}
+{"version":"passman-dux/3","type":"explorer-items","id":"<hex>","items":[{"id":"<UUID>","name":"Example","user":"me","folder":null,"uris":["https://example.com"],"type":"login"}],"done":false}
+{"version":"passman-dux/3","type":"explorer-items","id":"<hex>","items":[],"done":true,"hint":"https://example.com"}
 ```
 
 Dux sends `password` to reveal or copy one password. It works only for a
@@ -243,8 +259,8 @@ Dux sends `password` to reveal or copy one password. It works only for a
 in all.
 
 ```json
-{"version":"passman-dux/2","type":"password","id":"<hex>","itemId":"<UUID>"}
-{"version":"passman-dux/2","type":"password","id":"<hex>","itemId":"<UUID>","password":"..."}
+{"version":"passman-dux/3","type":"password","id":"<hex>","itemId":"<UUID>"}
+{"version":"passman-dux/3","type":"password","id":"<hex>","itemId":"<UUID>","password":"..."}
 ```
 
 The broker reads only the password field of that ID with `rbw`, after it checks
@@ -259,8 +275,8 @@ password, the TOTP, or the history. Notes over 24 KiB give `too-large`. A reply
 line that would be over 64 KiB also gives `too-large`.
 
 ```json
-{"version":"passman-dux/2","type":"item-details","id":"<hex>","itemId":"<UUID>"}
-{"version":"passman-dux/2","type":"item-details","id":"<hex>","itemId":"<UUID>","notes":"text","fields":[{"index":0,"name":"Question"},{"index":1,"name":null}]}
+{"version":"passman-dux/3","type":"item-details","id":"<hex>","itemId":"<UUID>"}
+{"version":"passman-dux/3","type":"item-details","id":"<hex>","itemId":"<UUID>","notes":"text","fields":[{"index":0,"name":"Question"},{"index":1,"name":null}]}
 ```
 
 Dux sends `field` to get the value of one custom field. `index` is an integer
@@ -270,16 +286,135 @@ value over 4096 bytes gives `too-large`. The broker clears the value buffer
 after it writes the reply.
 
 ```json
-{"version":"passman-dux/2","type":"field","id":"<hex>","itemId":"<UUID>","index":0}
-{"version":"passman-dux/2","type":"field","id":"<hex>","itemId":"<UUID>","index":0,"value":"..."}
+{"version":"passman-dux/3","type":"field","id":"<hex>","itemId":"<UUID>","index":0}
+{"version":"passman-dux/3","type":"field","id":"<hex>","itemId":"<UUID>","index":0,"value":"..."}
 ```
 
 A failure gives `explorer-error`. The `code` is `vault-locked`, `unavailable`,
 `busy`, `item-not-found`, `field-not-found`, or `too-large`.
 
 ```json
-{"version":"passman-dux/2","type":"explorer-error","id":"<hex>","code":"vault-locked"}
+{"version":"passman-dux/3","type":"explorer-error","id":"<hex>","code":"vault-locked"}
 ```
+
+## Ask Jev
+
+The user clicks **Ask Jev** in the toolbar popup. The popup shows the button for
+a frame that has at least one input, and no fillable group, or a fillable group
+with no username field. Nothing calls Jev on its own. See the
+[ADR](../docs/adr/ask-jev.md).
+
+`native-ask-jev` carries the `context` and a `form`. The form has `title`
+(at most 200 bytes), `submit` (at most 100) and `inputs` (1 to 32). Each input
+has `index` (1 to 32), `tag` (`input`), `type` (`text`, `email`, `password`,
+`search`, `tel`, `url`, `number`), `name`, `id`, `autocomplete`, `placeholder`,
+`ariaLabel`, `label`, `inContainer` and `flags` (a list of `search`, `captcha`,
+`hidden`, `disabled`). It has no value, URL or site name. The broker rejects an
+unknown field.
+
+```json
+{"version":"passsman/4","type":"native-ask-jev","requestId":"7","context":{"...":"..."},"form":{"title":"Sign in","submit":"Continue","inputs":[{"index":1,"tag":"input","type":"text","name":"ident","id":"","autocomplete":"","placeholder":"","ariaLabel":"","label":"Phone number or email","inContainer":true,"flags":[]}]}}
+{"version":"passsman/4","type":"native-jev","requestId":"7","jev":{"username":1,"password":2,"signIn":0.75}}
+```
+
+The reply has input numbers only, or `null`. `signIn` is shown to the user and
+is never a check. It needs no PIN, no Dux and no unlocked vault. One request runs
+at a time.
+
+The Jev client ([`jev.go`](jev.go)) uses Go `net/http` only:
+
+- It reads the key file named by `jevKeyFile` for each request. The file holds
+  one token (at most 512 bytes, printable ASCII, one final LF). The key never goes
+  to a log, an error, a reply or the extension.
+- It sends one `POST https://api.typesafe.ai/v1/systemone` with the pinned model
+  (`jevModel`), the form as `state`, two Choice questions (username, email or
+  phone number; current password) with one option for each sent input and `none`,
+  and one Noul question (is this a sign-in form). It has a 10 s timeout, follows no
+  redirect and never retries.
+- It checks the answer strictly: valid JSON with no duplicate key, `model`, exactly
+  the three answers, each of the right type, a choice that is one of the options, and
+  numbers from 0 to 1. A body over 256 KiB fails.
+- It accepts a field choice only when its confidence is at least `jevMinConfidence`
+  and its index was sent. The password choice must be `type=password`. A username
+  choice must not be. An input with the type `search` or any flag is never accepted.
+  A rejected choice is dropped. When both are dropped, the code is `jev-no-fields`.
+  The session checks the result again before it replies.
+- On a failure it writes one line with a fixed reason: `jev: failed reason=` and one
+  of `key-unreadable`, `invalid-form`, `timeout`, `network`, `http-auth`,
+  `http-rate`, `http-server`, `http-other`, `bad-response`, or
+  `jev: no-fields reason=` and one of `none-chosen`, `low-confidence`, `rejected`,
+  `failed-check`. It never logs the payload, a label or the key.
+
+The extension marks the chosen fields in the page and fills with those roles for
+this fill only (it builds two rules, one for each field, in the format of the
+[mappings](#field-mappings)). After a complete fill that used Jev roles, the
+extension puts the rules into the mappings file, with no question. The Dux prompt
+for such a fill has `"jev":true`.
+
+## Field mappings
+
+The broker keeps the field mappings of the normal Chrome profile in one JSON file,
+`mappingsPath`. The file holds `{"version":1,"mappings":[...]}`. A mapping has the
+format of the extension rule definition: `id`, `rule` (site origin, optional frame
+origin and path prefix, field fingerprint, expected role, expiry), `selector`,
+`ownerSelector`, `expectedFlow`, `fixtures`, `reviewedAt` and `enabled`. It has
+selectors, a fingerprint and a role. It has no value. A private (incognito) context
+never uses the broker: it keeps its mappings in session storage.
+
+- The directory must be private (mode 0700, owned by the broker user). The file must
+  be a regular file with mode 0600. A symbolic link is not followed.
+- A write goes to a temporary file in the same directory (mode 0600), is synced,
+  renamed over the file, and the directory is synced.
+- Bounds: 400 mappings, 16 for each origin, 12,000 bytes for each mapping, 3 MiB
+  for the file. A write past a bound gives `mappings-full`.
+- The broker reads the file again for each request. A file that is corrupt (bad
+  JSON, a duplicate key, an unknown field, a bad entry, a wrong version) is never
+  reset or replaced. Each mapping request then gives `mappings-unavailable`, and the
+  broker logs `mappings: corrupt-file` (also once at start).
+- `native-mappings-list` returns the mappings in ID order, in pages of at most
+  40,000 bytes. `next` is the ID to send as `after` for the next page, or `null`.
+  `origin` limits the list to one site origin.
+- On the first connect after the update, the extension puts the mappings from Chrome
+  storage into the broker. It removes the old key only after every entry is stored or
+  refused for good (`invalid-request`, `mappings-full`). Otherwise it tries again
+  at the next connect.
+
+## Diagnostics
+
+With `"diagnostics": true` the broker tells the extension so in `native-status`,
+the extension sends `native-diag` events, and the broker writes one journal line for
+each. Read them with `journalctl --user -u passsman-host`. With the default
+(`false`), the extension sends nothing, and the broker answers a `native-diag` with
+`diagnostics-off` and writes nothing. A private (incognito) window sends nothing.
+
+An event has `kind` (`detect`, `fill` or `invalidate`), `origin` (the frame
+origin) and `top` (the top origin), and only the fields of its kind. The origins
+are exact origins: scheme, host and port, with no path, query or fragment. All other
+text fields are fixed codes (lowercase letters, digits, `:`, `_`, `.`, `-`, at most
+48 characters) or values from a fixed list. The broker rejects any other text, so a
+label, name, id, value, URL path, item name or key cannot reach the journal.
+
+| Kind | Fields | Journal line |
+| --- | --- | --- |
+| `detect` | `flow`, `groups`, `fields` (`index`, `type`, `role`, `features`) | `diag: detect origin=… flow=login groups=2 fields=[1:text:username:identifier-compound-username 2:password:current-password:]` |
+| `fill` | `status`, `reason`, `phase`, `roles`, `targets` | `diag: fill origin=… status=partial reason=changed-group phase=commit roles=username targets=2` |
+| `invalidate` | `why`, `pending`, `mutation` (`type`, `tag`, `attribute`, `added`, `removed`, `relevant`) | `diag: invalidate origin=… why=mutation pending=true mutation=attributes tag=input attribute=name added=0 removed=0 relevant=true` |
+
+`phase` is where the fill stopped: `status`, `list`, `plan`, `prepare`, `approve`,
+`ready`, `release` or `commit`. `roles` lists the roles of the fields that were
+written. An `invalidate` event comes only while a fill waits. `why` is the lifecycle
+reason, `ignored` for a page change that did not invalidate, or the frame reason from
+the browser.
+
+The broker accepts 20 events in a minute for each connection (more give
+`rate-limited`). The extension sends at most 18. The extension sends a `detect` event
+only when the summary changes, at most every 3 s.
+
+The Jev client writes its own line for each request, with the origin and the
+confidences, for example
+`diag: jev origin=… result=ok username=input 2@0.97 password=input 3@0.99 sign-in=0.75 model=jev-1.14.0 tokens=412/51`.
+The `result` is `ok`, `low-confidence`, `rejected`, `none-chosen`, or a failure
+reason such as `timeout` or `http-server`.
 
 ## Lock and PIN model
 

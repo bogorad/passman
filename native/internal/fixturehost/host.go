@@ -247,7 +247,7 @@ func Run(mode Mode, args []string, getenv func(string) string, conn io.ReadWrite
 			host.confirmDelay = time.Duration(ms) * time.Millisecond
 		}
 	}
-	config := broker.Config{AllowedExtensions: map[string]bool{ext: true}, Attempts: &broker.MemoryAttempts{}, FixtureItemIDs: true}
+	config := broker.Config{AllowedExtensions: map[string]bool{ext: true}, Attempts: &broker.MemoryAttempts{}, FixtureItemIDs: true, Jev: fixtureJev{}, Mappings: &broker.MemoryMappings{}}
 	if parent != "" {
 		if !filepath.IsAbs(parent) {
 			return 2
@@ -292,4 +292,30 @@ func Run(mode Mode, args []string, getenv func(string) string, conn io.ReadWrite
 		return 1
 	}
 	return 0
+}
+
+// fixtureJev is the synthetic Ask Jev answer. It never calls an outside
+// service. It picks the first password input and the first plain text-like
+// input before it, by type only. The broker still checks the choice.
+type fixtureJev struct{}
+
+func (fixtureJev) Ask(ctx context.Context, form broker.JevForm) (broker.JevResult, error) {
+	if ctx.Err() != nil {
+		return broker.JevResult{}, ctx.Err()
+	}
+	result := broker.JevResult{SignIn: 0.9, Model: "fixture"}
+	for _, in := range form.Inputs {
+		blocked := in.Type == "search" || len(in.Flags) > 0
+		switch {
+		case blocked:
+		case in.Type == "password" && result.Password == 0:
+			result.Password = in.Index
+		case in.Type != "password" && result.Password == 0 && result.Username == 0:
+			result.Username = in.Index
+		}
+	}
+	if result.Username == 0 && result.Password == 0 {
+		return broker.JevResult{}, broker.ErrJevNoFields
+	}
+	return result, nil
 }

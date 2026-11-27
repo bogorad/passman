@@ -20,11 +20,11 @@ func (b *Broker) matchedItems(ctx context.Context, origin, frameURL string) ([]I
 	return allowed, ""
 }
 
-func (b *Broker) duxPromptFor(label string, c BrowserContext, overwrite, totp bool) DuxPrompt {
+func (b *Broker) duxPromptFor(label string, c BrowserContext, overwrite, totp, jev bool) DuxPrompt {
 	b.mu.Lock()
 	required := !b.pinAuthorized
 	b.mu.Unlock()
-	prompt := DuxPrompt{Item: label, Site: c.FrameOrigin, PINRequired: required, Overwrite: overwrite, TOTP: totp}
+	prompt := DuxPrompt{Item: label, Site: c.FrameOrigin, PINRequired: required, Overwrite: overwrite, TOTP: totp, Jev: jev}
 	if c.TopOrigin != c.FrameOrigin {
 		// The prompt shows both origins; the answer approves the embedding.
 		prompt.EmbeddedIn = c.TopOrigin
@@ -35,7 +35,7 @@ func (b *Broker) duxPromptFor(label string, c BrowserContext, overwrite, totp bo
 // approveFill shows one Dux prompt for the item the user chose in the browser.
 // When the PIN is not yet authorized the same prompt asks for it. Without a
 // connected Dux it fails before any item metadata or credential is read.
-func (b *Broker) approveFill(ctx context.Context, c BrowserContext, plan FillPlan, itemID, frameURL string) (*Item, string) {
+func (b *Broker) approveFill(ctx context.Context, c BrowserContext, plan FillPlan, itemID, frameURL string, jevRoles bool) (*Item, string) {
 	if !b.dux.Connected() {
 		return nil, "dux-unavailable"
 	}
@@ -55,7 +55,7 @@ func (b *Broker) approveFill(ctx context.Context, c BrowserContext, plan FillPla
 	if selected == nil {
 		return nil, "item-not-found"
 	}
-	if code = b.duxApprove(ctx, b.duxPromptFor(selected.Label, c, plan.Overwrite == "explicitly-approved", wantsTOTP(*selected, plan))); code != "" {
+	if code = b.duxApprove(ctx, b.duxPromptFor(selected.Label, c, plan.Overwrite == "explicitly-approved", wantsTOTP(*selected, plan), jevRoles)); code != "" {
 		return nil, code
 	}
 	if ctx.Err() != nil {
@@ -86,7 +86,7 @@ func (b *Broker) approveFlow(ctx context.Context, p Principal, c BrowserContext,
 		if len(allowed) == 1 {
 			label = allowed[0].Label
 		}
-		if code = b.duxApprove(ctx, b.duxPromptFor(label, c, false, false)); code != "" {
+		if code = b.duxApprove(ctx, b.duxPromptFor(label, c, false, false, false)); code != "" {
 			return Approval{}, nil, code
 		}
 		first = true

@@ -1,10 +1,14 @@
-import { EXTENSION_VERSION, explain, parseMatchesReply, parseOutcome, parseStatus, type PopupSnapshot } from './protocol.js';
+import { EXTENSION_VERSION, explain, explainOutcome, jevLine, jevOffered, jevSignInLine, parseJevReply, parseMatchesReply, parseOutcome, parseStatus, type FrameSummary, type PopupSnapshot } from './protocol.js';
 import type { ManualPreview } from '../rules/manual.js';
 import { renderMatches } from './matches-ui.js';
 import { installMappingUI } from './mapping-ui.js';
 
 const status = document.getElementById('status')!;
 const forms = document.getElementById('forms')!;
+const jev = document.getElementById('jev')!;
+const jevNote = document.getElementById('jev-note')!;
+/** The last Ask Jev answer. It is plain text. It stays until the next ask or refresh. */
+let jevLines: string[] = [];
 const refresh = document.getElementById('refresh') as HTMLButtonElement;
 let busy = false;
 let current: PopupSnapshot | null = null;
@@ -30,14 +34,50 @@ async function pick(context: unknown, groupHandle: string, itemId: string): Prom
   status.textContent = 'Waiting for approval in Dux Shell…';
   try {
     const outcome = parseOutcome(await send({ type: 'activate', context, groupHandle, itemId }));
-    status.textContent = explain(outcome.status === 'filled' || outcome.status === 'partial' ? outcome.status : outcome.reason);
+    status.textContent = explainOutcome(outcome);
   } catch { status.textContent = explain('native-unavailable'); }
   finally { busy = false; }
+}
+
+/** Ask Jev for one frame. The worker asks the host, which holds the key. Then the
+ * list shows again: the fields that Jev chose are now a sign-in form to fill. */
+async function askJev(frame: FrameSummary): Promise<void> {
+  if (busy) return;
+  busy = true;
+  jev.replaceChildren();
+  jevNote.textContent = 'Asking Jev…';
+  try {
+    const reply = parseJevReply(await send({ type: 'ask-jev', context: frame.context }));
+    jevLines = 'code' in reply ? [explain(reply.code)] : [jevLine(reply), jevSignInLine(reply.signIn)];
+  } catch { jevLines = [explain('jev-unavailable')]; }
+  finally { busy = false; }
+  await load();
+}
+
+function renderJev(frames: readonly FrameSummary[]): void {
+  jev.replaceChildren();
+  for (const frame of frames) {
+    if (!jevOffered(frame, fillable)) continue;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = frame.context.frameOrigin === frame.context.topOrigin ? 'Ask Jev' : `Ask Jev — ${frame.context.frameOrigin}`;
+    button.title = 'Send the field names and labels of this page to Jev. No field value and no address is sent.';
+    button.addEventListener('click', () => { void askJev(frame); });
+    jev.append(button);
+  }
+  if (jev.childElementCount) {
+    const hint = document.createElement('p');
+    hint.className = 'hint';
+    hint.textContent = 'Ask Jev sends the names and labels of the input fields of this page to an outside service. It sends no value, no address and no site name.';
+    jev.append(hint);
+  }
 }
 
 async function load(): Promise<void> {
   status.textContent = '';
   forms.replaceChildren();
+  jev.replaceChildren();
+  jevNote.textContent = jevLines.join('\n');
   try {
     const snapshot = await send({ type: 'snapshot' }) as PopupSnapshot;
     current = snapshot;
@@ -71,11 +111,12 @@ async function load(): Promise<void> {
       }
     }
     if (!shown) status.textContent = explain('no-authentication-group');
+    renderJev(snapshot.frames);
   } catch { status.textContent = explain('missing-permission'); }
 }
 
 installMappingUI(document.getElementById('mappings')!, (body) => send(body));
-refresh.addEventListener('click', () => { void load(); });
+refresh.addEventListener('click', () => { jevLines = []; void load(); });
 void load();
 
 function resetManual(): void {
@@ -107,7 +148,7 @@ async function confirmManual(itemId: string): Promise<void> {
   manualDetail.textContent = 'Waiting for approval in Dux Shell…';
   try {
     const result = parseOutcome(await send({ type: 'manual-confirm', selectionId: selected.selectionId, itemId }));
-    manualDetail.textContent = explain(result.status === 'filled' || result.status === 'partial' ? result.status : result.reason);
+    manualDetail.textContent = explainOutcome(result);
   } catch { manualDetail.textContent = explain('native-unavailable'); }
   finally { busy = false; }
 }

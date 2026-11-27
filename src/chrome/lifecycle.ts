@@ -11,10 +11,23 @@ export interface LifecycleSnapshot {
   readonly pending: boolean;
   readonly scanStats: { readonly visited: number; readonly slices: number; readonly maxSliceVisits: number };
 }
+/** What the page changed, for diagnostics. Names and counts only: no text, no value. */
+export interface MutationDetail {
+  readonly type: "attributes" | "childList" | "characterData";
+  readonly tag: string;
+  readonly attribute: string | null;
+  readonly added: number;
+  readonly removed: number;
+  /** True when the change invalidated the document. False when it was seen and ignored. */
+  readonly relevant: boolean;
+}
 export interface LifecycleOptions {
   readonly document: Document;
   readonly onChange: (snapshot: LifecycleSnapshot) => void;
-  readonly onInvalidate?: (reason: InvalidationReason) => void;
+  /** `detail` is set when a page change caused the invalidation. */
+  readonly onInvalidate?: (reason: InvalidationReason, detail?: MutationDetail) => void;
+  /** Called for a batch of page changes that did not invalidate anything. */
+  readonly onMutation?: (detail: MutationDetail) => void;
   readonly probeShadowRoot?: ShadowProbe;
 }
 
@@ -22,6 +35,12 @@ const ATTRIBUTES = ["type", "name", "id", "autocomplete", "form", "disabled", "r
   "aria-hidden", "aria-label", "aria-labelledby", "aria-describedby", "role", "class", "style", "for", "slot",
   "placeholder", "title", "required", "maxlength", "minlength", "pattern", "inputmode", "action", "formaction"];
 const CONTROL = "input,textarea,select,form,label,[role=form],[role=group],[role=dialog],[aria-labelledby]";
+/** Text attributes: an empty value and a missing attribute mean the same thing. Frameworks
+ * write one and then the other. State attributes (disabled, hidden, type, name, and so on)
+ * are never compared this way. */
+const TEXT_ATTRIBUTES = new Set(["placeholder", "title", "aria-label"]);
+const sameAttribute = (name: string, a: string | null, b: string | null): boolean =>
+  TEXT_ATTRIBUTES.has(name) ? (a ?? "") === (b ?? "") : a === b;
 
 export class DocumentLifecycle {
   private readonly document: Document;
@@ -179,8 +198,26 @@ export class DocumentLifecycle {
   private mutations(records: readonly MutationRecord[]): void {
     if (this.state !== "active" || records.length === 0) return;
     let relevant = false, rescan = false;
+    let first: MutationRecord | null = null, firstRelevant: MutationRecord | null = null;
+    let added = 0, removed = 0;
+    // The value of each attribute before the whole batch. A framework can write a value and
+    // write it back inside one batch. Only a net change counts.
+    const initial = new Map<Node, Map<string, string | null>>();
+    for (const record of records) {
+      if (record.type !== "attributes" || !record.attributeName) continue;
+      let values = initial.get(record.target);
+      if (!values) initial.set(record.target, values = new Map());
+      if (!values.has(record.attributeName)) values.set(record.attributeName, record.oldValue);
+    }
     for (const record of records) {
       if (this.registry.isOwned(record.target)) continue;
+      if (record.type === "attributes" && record.attributeName && record.target.nodeType === 1) {
+        const before = initial.get(record.target)?.get(record.attributeName);
+        if (before !== undefined && sameAttribute(record.attributeName, (record.target as Element).getAttribute(record.attributeName), before)) continue;
+      }
+      first ??= record;
+      if (record.type === "childList") { added += record.addedNodes.length; removed += record.removedNodes.length; }
+      const before = relevant;
       const element = record.target.nodeType === 1 ? record.target as Element : record.target.parentElement;
       if (record.type === "childList") {
         if (![...record.addedNodes, ...record.removedNodes].some((node) => !this.registry.isOwned(node))) continue;
@@ -190,10 +227,6 @@ export class DocumentLifecycle {
         // Existing targets can be removed and reinserted before this callback.
         for (const node of record.removedNodes) if (!this.registry.isOwned(node) && this.registry.invalidateSubtree(node)) relevant = true;
         if (element && (element.matches(CONTROL) || element.closest("form,label,[role=form],[role=dialog]") || this.registry.references(element))) relevant = true;
-      } else if (record.type === "attributes" && element && record.attributeName && element === record.target
-          && element.getAttribute(record.attributeName) === record.oldValue) {
-        // A write of the same value changes nothing.
-        continue;
       } else if (record.type === "attributes" && element && (record.attributeName === "class" || record.attributeName === "style")) {
         // Class and style changes never cancel a fill. Live exposure checks run before each focus and write.
         // Rescan so newly shown fields are found.
@@ -208,16 +241,22 @@ export class DocumentLifecycle {
         // Referenced ARIA text may live outside a native form.
         if (element && (this.registry.references(element) || element.closest("h1,h2,h3,h4,legend"))) relevant = true;
       }
+      if (relevant && !before) firstRelevant = record;
     }
-    if (relevant) this.invalidate("mutation");
+    const shown = firstRelevant ?? first;
+    const detail: MutationDetail | undefined = shown ? {
+      type: shown.type, tag: ((shown.target.nodeType === 1 ? shown.target as Element : shown.target.parentElement)?.localName ?? "unknown").toLowerCase(),
+      attribute: shown.type === "attributes" ? shown.attributeName?.toLowerCase() ?? null : null, added, removed, relevant } : undefined;
+    if (relevant) this.invalidate("mutation", detail);
+    else if (detail) this.options.onMutation?.(detail);
     this.prune();
     if (relevant || rescan || this.registry.pending) this.schedule();
   }
 
-  private invalidate(reason: InvalidationReason): void {
+  private invalidate(reason: InvalidationReason, detail?: MutationDetail): void {
     this.revision++;
     this.changed = true;
-    this.options.onInvalidate?.(reason);
+    this.options.onInvalidate?.(reason, detail);
   }
 
   private prune(): void {

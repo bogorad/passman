@@ -118,6 +118,19 @@ export function fixturePage(id: ScenarioId, variant: string): FixturePage {
         const secret = wrap('<input id="password" data-fixture-field="password" type="password" aria-label="Contraseña">');
         const search = variant === 'search-fieldset' ? '<div><fieldset><input id="search" data-fixture-field="search" type="search" aria-label="Search"></fieldset></div>' : '';
         body = `<div id="app"><div><div>${search}${email}${secret}<div role="button" tabindex="0">ENTRAR</div></div></div></div>`;
+      } else if (variant === 'react-controlled-name' || variant === 'react-placeholder-flip' || variant === 'name-change') {
+        // A controlled-input framework (pepephone-like): every input event rewrites attributes of the
+        // input in one synchronous batch. The page ends with the values it began with.
+        const wrap = (inner: string, legend: string) => `<div><div><fieldset><legend><span>${legend}</span></legend><div>${inner}</div></fieldset></div></div>`;
+        const named = variant === 'name-change' ? ' name="email"' : '';
+        body = `<div id="app">${wrap(`<input id="email" data-fixture-field="email" type="email" autocomplete="email" aria-label="Email" placeholder=""${named}>`, 'Email')}`
+          + `${wrap('<input id="password" data-fixture-field="password" type="password" autocomplete="current-password" aria-label="Contraseña" placeholder="">', 'Contraseña')}`
+          + '<div role="button" tabindex="0">ENTRAR</div></div>';
+        if (variant === 'react-controlled-name') {
+          setup = 'for(const input of document.querySelectorAll("input"))input.addEventListener("input",()=>{input.name="";input.removeAttribute("name");});';
+        } else if (variant === 'react-placeholder-flip') {
+          setup = 'for(const input of document.querySelectorAll("input")){input.addEventListener("focus",()=>input.removeAttribute("placeholder"));input.addEventListener("input",()=>input.removeAttribute("placeholder"));input.addEventListener("blur",()=>input.setAttribute("placeholder",""));}';
+        } else mutations.rename = 'document.getElementById("email").name="q";';
       } else if (variant === 'newsletter-fieldset') {
         body = '<div><fieldset><legend>Newsletter</legend><input id="newsletter" data-fixture-field="newsletter" type="email" aria-label="Email"><button type="button">Subscribe</button></fieldset>'
           + `<fieldset><legend>Sign in</legend>${control('email', 'Email', 'type="email"')}${password()}<button type="button">Sign in</button></fieldset></div>`;

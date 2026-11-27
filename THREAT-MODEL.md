@@ -46,6 +46,59 @@ PIN, and grants out of persistent browser storage and logs. The page can read th
 values after the fill. Passman cannot retract them or guarantee that JavaScript
 clears all string copies. The extension leaves form submission to the user.
 
+## Ask Jev: data that leaves the machine
+
+The toolbar popup has an **Ask Jev** button for a frame that the rules read
+badly. A click is the only trigger. Nothing calls Jev on its own. See the
+[ADR](docs/adr/ask-jev.md).
+
+On a click, the labels and names of the visible, editable inputs of that frame
+(at most 32) go to the broker, and from the broker to Jev (TypeSafe,
+`api.typesafe.ai`) over HTTPS. For each input: its index, `type`, `name`, `id`,
+`autocomplete`, placeholder, ARIA label, label text and flags, and the container
+title and the text of the submit control. Field values, the URL, the site name,
+item names and all vault data are not sent. Jev and its operator see these
+labels. A page can put anything into its labels, so a label can be a secret or
+can name the site. Do not click Ask Jev on a page where its labels are secret.
+The research input said not to send labels to an outside service. The ADR accepts
+this risk for requests that the user starts.
+
+- The broker holds the API key. It reads the key file for each request, from a
+  path in the root-owned host config. The key goes to no log, no error and no
+  reply, and never to Chrome. A same-user program can read the key file: version 1
+  trusts all programs of the desktop user. The broker service needs network access
+  to `api.typesafe.ai` and read access to the key file.
+- The page controls the label text and can try to steer the answer. The effect is
+  limited: the broker accepts a choice only with a confidence of 0.8 or more and an
+  index that it sent. A password choice must be `type=password`. A search, captcha,
+  hidden or disabled input never gets a role. The content script checks the page
+  again and keeps a role only when its selector finds exactly that element. Then
+  the user picks a login and approves it in Dux Shell, which shows the exact site
+  and "Field roles from Jev." The worst case is a wrong field on the approved page.
+- The "sign-in form" probability is shown. It is not a check.
+- The request has a 10 s timeout and is never repeated. One request runs at a
+  time. A failure writes one log line with a fixed reason and no payload.
+- Saved mappings hold selectors, a fingerprint and roles. They hold no value. A
+  mapping grants no access to an account and does not bypass the role and
+  exposure checks. The broker keeps them in a private file in its state directory
+  (mode 0600, atomic write, bounded size). A same-user program can edit that file.
+  A wrong mapping can only change which field of a page gets a value that the user
+  approved in Dux Shell.
+
+## Diagnostic events
+
+With `diagnostics: true` in the host config, the extension reports detection
+summaries, fill outcomes and page changes during a pending fill, and the broker
+writes one journal line for each (`journalctl --user -u passsman-host`). The default
+is off. Then the extension sends nothing. The journal holds origins (scheme, host
+and port, with no path, query or fragment) and fixed codes: flow, field type, role,
+evidence codes, status, reason, phase, tag name, attribute name and counts. The
+broker checks every text field against a strict pattern, so a label, name, id,
+value, URL path, item name or key cannot get in. Private windows send nothing.
+The journal is local, and a same-user program can read it. The origins show which
+sites the user filled. The broker accepts 20 events in a minute for each
+connection.
+
 ## Host and PIN
 
 Version 1 trusts all programs of the desktop user. A program of that user can
@@ -138,7 +191,7 @@ and uses split incognito contexts.
 | `nativeMessaging` | Connect to the fixed `com.kx71.passsman` host. |
 | `webNavigation` | Get current frame and document identity and invalidate old context. |
 | `activeTab` | Declared for toolbar interaction. |
-| `storage` | Keep reviewed mappings. Normal profiles use local storage. Private contexts use session storage. |
+| `storage` | Private contexts keep reviewed mappings in session storage. Normal profiles keep them in the broker. Local storage is read only to move old mappings to the broker, once. |
 | Extension-page CSP | Allow local scripts only. Block objects and base URL changes. |
 
 The package has no web-accessible resources, telemetry, remote rules,
