@@ -91,7 +91,7 @@ func (c *duxClient) read() map[string]any {
 	if err := json.Unmarshal(line, &m); err != nil {
 		c.t.Fatal(err)
 	}
-	if m["version"] != "passman-dux/3" {
+	if m["version"] != "passman-dux/4" {
 		c.t.Fatalf("bad version in %v", m)
 	}
 	return m
@@ -105,7 +105,7 @@ func (c *duxClient) send(s string) {
 }
 
 func (c *duxClient) answer(id string, approved bool, pin string) {
-	s := `{"version":"passman-dux/3","type":"answer","id":"` + id + `","approved":`
+	s := `{"version":"passman-dux/4","type":"answer","id":"` + id + `","approved":`
 	if approved {
 		s += "true"
 	} else {
@@ -259,21 +259,21 @@ func TestDuxPINRequiredButMissing(t *testing.T) {
 
 func TestDuxProtocolErrors(t *testing.T) {
 	id := strings.Repeat("a", 32)
-	base := `{"version":"passman-dux/3","type":"answer","id":"` + id + `","approved":false`
+	base := `{"version":"passman-dux/4","type":"answer","id":"` + id + `","approved":false`
 	cases := map[string]string{
-		"bad pin short":   `{"version":"passman-dux/3","type":"answer","id":"` + id + `","approved":true,"pin":"12345"}`,
-		"bad pin letters": `{"version":"passman-dux/3","type":"answer","id":"` + id + `","approved":true,"pin":"12345a"}`,
-		"bad pin number":  `{"version":"passman-dux/3","type":"answer","id":"` + id + `","approved":true,"pin":123456}`,
+		"bad pin short":   `{"version":"passman-dux/4","type":"answer","id":"` + id + `","approved":true,"pin":"12345"}`,
+		"bad pin letters": `{"version":"passman-dux/4","type":"answer","id":"` + id + `","approved":true,"pin":"12345a"}`,
+		"bad pin number":  `{"version":"passman-dux/4","type":"answer","id":"` + id + `","approved":true,"pin":123456}`,
 		"pin on deny":     base + `,"pin":"123456"}`,
 		"unknown field":   base + `,"extra":1}`,
 		"duplicate key":   base + `,"approved":true}`,
-		"wrong type":      `{"version":"passman-dux/3","type":"answer","id":"` + id + `","approved":"yes"}`,
+		"wrong type":      `{"version":"passman-dux/4","type":"answer","id":"` + id + `","approved":"yes"}`,
 		"trailing data":   base + `} {}`,
 		"bad version":     `{"version":"x","type":"answer","id":"` + id + `","approved":false}`,
-		"bad type":        `{"version":"passman-dux/3","type":"state","id":"` + id + `","approved":false}`,
-		"bad id":          `{"version":"passman-dux/3","type":"answer","id":"ZZ","approved":false}`,
+		"bad type":        `{"version":"passman-dux/4","type":"state","id":"` + id + `","approved":false}`,
+		"bad id":          `{"version":"passman-dux/4","type":"answer","id":"ZZ","approved":false}`,
 		"not json":        `hello`,
-		"missing field":   `{"version":"passman-dux/3","type":"answer","id":"` + id + `"}`,
+		"missing field":   `{"version":"passman-dux/4","type":"answer","id":"` + id + `"}`,
 		"oversize":        base + `,"pad":"` + strings.Repeat("x", 5000) + `"}`,
 	}
 	for name, line := range cases {

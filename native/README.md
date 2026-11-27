@@ -148,8 +148,8 @@ answers it. The answer is a filter hint for the explorer. It grants nothing.
 The extension answers with `"url":null,"focusedAt":null` when it has no
 normal-window URL. It removes the fragment before sending the URL. The broker
 asks every associated session. It uses the answer with the latest `focusedAt`
-and waits at most one second in all. The URL is used once to select explorer
-items by the saved URI match type. The Dux label is the URL origin.
+and waits at most one second in all. The broker uses the URL once to mark
+matching explorer items. The Dux filter label is the URL origin.
 
 Approval binds the plan to the session, origin, document, field handles, and
 item. The broker reserves the operation before prompting. It consumes the grant
@@ -158,10 +158,10 @@ release. The worker delivers once to the prepared document. A distinct
 embedding origin shows both origins in the Dux prompt. A new connection
 needs association and fresh approval.
 
-## Dux socket (`passman-dux/3`)
+## Dux socket (`passman-dux/4`)
 
 The Dux plugin connects to `dux.sock`. Each message is one JSON object on one
-line, ended by LF, in UTF-8. The version is `passman-dux/3`. Dux sends lines of
+line, ended by LF, in UTF-8. The version is `passman-dux/4`. Dux sends lines of
 at most 4,096 bytes. The broker sends lines of at most 65,536 bytes. The broker
 rejects duplicate keys and unknown fields in a line from Dux. A bad line from
 Dux ends the connection. The `id` is 32 lowercase hex characters. The broker makes it for a
@@ -175,7 +175,7 @@ The broker sends `state` when Dux connects, and after each change.
 `pin` is `"needed"` or `"given"`.
 
 ```json
-{"version":"passman-dux/3","type":"state","pin":"needed"}
+{"version":"passman-dux/4","type":"state","pin":"needed"}
 ```
 
 `prompt` asks for one approval. `embeddedIn` is present only for an embedded
@@ -187,14 +187,14 @@ chose (see [Ask Jev](#ask-jev)): the popup then says "Field roles from Jev."
 `item` is the item name.
 
 ```json
-{"version":"passman-dux/3","type":"prompt","id":"0123456789abcdef0123456789abcdef","item":"Example","site":"https://example.com","pinRequired":true,"overwrite":false,"totp":true,"jev":false}
+{"version":"passman-dux/4","type":"prompt","id":"0123456789abcdef0123456789abcdef","item":"Example","site":"https://example.com","pinRequired":true,"overwrite":false,"totp":true,"jev":false}
 ```
 
 `cancel` withdraws a prompt, for example when Chrome cancels or the PIN
 expires.
 
 ```json
-{"version":"passman-dux/3","type":"cancel","id":"0123456789abcdef0123456789abcdef"}
+{"version":"passman-dux/4","type":"cancel","id":"0123456789abcdef0123456789abcdef"}
 ```
 
 ### Broker to Dux: one-time code
@@ -206,14 +206,14 @@ explorer copy (`wl-copy --sensitive`, text on stdin) and clears it after the
 broker clears its own buffer after the write.
 
 ```json
-{"version":"passman-dux/3","type":"clipboard-totp","code":"123456"}
+{"version":"passman-dux/4","type":"clipboard-totp","code":"123456"}
 ```
 
 When the broker cannot read or send the code, it sends `totp-failed`. It has
 no field. Dux shows the fixed text "One-time code not copied."
 
 ```json
-{"version":"passman-dux/3","type":"totp-failed"}
+{"version":"passman-dux/4","type":"totp-failed"}
 ```
 
 `prompt` has a `totp` field (always present). It is true when the item has
@@ -228,8 +228,8 @@ otherwise. A mismatch ends the connection. An answer with an old `id` is
 ignored. After use the broker clears the PIN buffer.
 
 ```json
-{"version":"passman-dux/3","type":"answer","id":"0123456789abcdef0123456789abcdef","approved":true,"pin":"123456"}
-{"version":"passman-dux/3","type":"answer","id":"0123456789abcdef0123456789abcdef","approved":false}
+{"version":"passman-dux/4","type":"answer","id":"0123456789abcdef0123456789abcdef","approved":true,"pin":"123456"}
+{"version":"passman-dux/4","type":"answer","id":"0123456789abcdef0123456789abcdef","approved":false}
 ```
 
 The broker shows one prompt at a time. A second fill gets `dux-busy`. A
@@ -241,21 +241,39 @@ Dux sends `explorer-open` to get the items. It needs `rbw` unlocked and no PIN.
 Only one `explorer-open` runs at a time.
 
 ```json
-{"version":"passman-dux/3","type":"explorer-open","id":"<hex>"}
+{"version":"passman-dux/4","type":"explorer-open","id":"<hex>"}
 ```
 
-The broker answers with one or more `explorer-items` lines, in chunks of at
-most 100 items and 40 KiB. The last line has `"done":true` and `hint`. `hint`
-is the active-tab origin from Chrome, or `null`. The broker derives this label
-from the fragment-free URL after it applies the saved URI match type. An item has `type`: `"login"`
-or `"note"`. Cards and identities are not listed. An item has `user` and
-`folder` as a string or `null`, and `uris` as a list. A note usually has `user`
-`null` and `uris` empty. It never has a password.
-The broker skips an item whose JSON is over 16 KiB.
+The broker sends the full list of Login and Secure Note items on every open.
+It sends `explorer-items` lines in chunks of at most 100 items and 40 KiB.
+Only the last line has `"done":true` and `hint`. The hint is the active tab's
+origin, or `null` when Chrome supplies no usable URL.
+
+With a site hint, every item has a boolean `hintMatch`. It is true when the
+broker's URI matcher accepts the active tab URL for that item. The matcher
+uses each saved URI's match type and the configured default. With no site
+hint, the broker omits `hintMatch` from every item. The broker uses the URL
+only for this open. It never logs the URL.
+
+Dux keeps all chunks and displays the origin as the site filter label. In
+`PassmanLogic.js`, when the filter text equals the non-null `hint`,
+`filterItems` must show the rows with `item.hintMatch === true`. Clearing the
+filter shows every item from the same reply. Name and username searches use
+that full list.
+
+Each item has `id`, `name`, `user`, `folder`, `uris` and `type`. The type is
+`"login"` or `"note"`. The user and folder can be `null`. The URIs form an
+array, which can be empty. The size limit for item metadata is 16 KiB before
+the broker adds `hintMatch`.
 
 ```json
-{"version":"passman-dux/3","type":"explorer-items","id":"<hex>","items":[{"id":"<UUID>","name":"Example","user":"me","folder":null,"uris":["https://example.com"],"type":"login"}],"done":false}
-{"version":"passman-dux/3","type":"explorer-items","id":"<hex>","items":[],"done":true,"hint":"https://example.com"}
+{"version":"passman-dux/4","type":"explorer-items","id":"11111111111111111111111111111111","items":[{"id":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa","name":"PayPal","user":null,"folder":null,"uris":["https://paypal.com/"],"type":"login","hintMatch":true},{"id":"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb","name":"Travel note","user":null,"folder":null,"uris":[],"type":"note","hintMatch":false}],"done":true,"hint":"https://www.paypal.com"}
+```
+
+Opening the same vault without a site hint gives the following reply.
+
+```json
+{"version":"passman-dux/4","type":"explorer-items","id":"22222222222222222222222222222222","items":[{"id":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa","name":"PayPal","user":null,"folder":null,"uris":["https://paypal.com/"],"type":"login"},{"id":"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb","name":"Travel note","user":null,"folder":null,"uris":[],"type":"note"}],"done":true,"hint":null}
 ```
 
 Dux sends `password` to reveal or copy one password. It works only for a
@@ -264,8 +282,8 @@ Dux sends `password` to reveal or copy one password. It works only for a
 in all.
 
 ```json
-{"version":"passman-dux/3","type":"password","id":"<hex>","itemId":"<UUID>"}
-{"version":"passman-dux/3","type":"password","id":"<hex>","itemId":"<UUID>","password":"..."}
+{"version":"passman-dux/4","type":"password","id":"<hex>","itemId":"<UUID>"}
+{"version":"passman-dux/4","type":"password","id":"<hex>","itemId":"<UUID>","password":"..."}
 ```
 
 The broker reads only the password field of that ID with `rbw`, after it checks
@@ -280,8 +298,8 @@ password, the TOTP, or the history. Notes over 24 KiB give `too-large`. A reply
 line that would be over 64 KiB also gives `too-large`.
 
 ```json
-{"version":"passman-dux/3","type":"item-details","id":"<hex>","itemId":"<UUID>"}
-{"version":"passman-dux/3","type":"item-details","id":"<hex>","itemId":"<UUID>","notes":"text","fields":[{"index":0,"name":"Question"},{"index":1,"name":null}]}
+{"version":"passman-dux/4","type":"item-details","id":"<hex>","itemId":"<UUID>"}
+{"version":"passman-dux/4","type":"item-details","id":"<hex>","itemId":"<UUID>","notes":"text","fields":[{"index":0,"name":"Question"},{"index":1,"name":null}]}
 ```
 
 Dux sends `field` to get the value of one custom field. `index` is an integer
@@ -291,8 +309,8 @@ value over 4096 bytes gives `too-large`. The broker clears the value buffer
 after it writes the reply.
 
 ```json
-{"version":"passman-dux/3","type":"field","id":"<hex>","itemId":"<UUID>","index":0}
-{"version":"passman-dux/3","type":"field","id":"<hex>","itemId":"<UUID>","index":0,"value":"..."}
+{"version":"passman-dux/4","type":"field","id":"<hex>","itemId":"<UUID>","index":0}
+{"version":"passman-dux/4","type":"field","id":"<hex>","itemId":"<UUID>","index":0,"value":"..."}
 ```
 
 A failure gives `explorer-error`. The `code` is `vault-locked`, `unavailable`,
@@ -300,7 +318,7 @@ A failure gives `explorer-error`. The `code` is `vault-locked`, `unavailable`,
 only) `no-password`, when the saved password is null or empty.
 
 ```json
-{"version":"passman-dux/3","type":"explorer-error","id":"<hex>","code":"vault-locked"}
+{"version":"passman-dux/4","type":"explorer-error","id":"<hex>","code":"vault-locked"}
 ```
 
 ## Ask Jev

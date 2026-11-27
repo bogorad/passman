@@ -18,12 +18,12 @@ import (
 	"unicode/utf8"
 )
 
-// Dux socket: broker side of the passman-dux/3 protocol. Dux is UI only. It
+// Dux socket: broker side of the passman-dux/4 protocol. Dux is UI only. It
 // shows approval prompts and returns the vault PIN. For a fill it receives no
 // login value. After a fill of an item with TOTP it receives the current
 // one-time code, to copy it. It never receives the TOTP secret.
 
-const duxVersion = "passman-dux/3"
+const duxVersion = "passman-dux/4"
 const duxMaxLine = 4096
 const duxWriteTimeout = 5 * time.Second
 
@@ -402,7 +402,6 @@ const (
 	duxMaxOut        = 64 * 1024
 	duxItemsPerLine  = 100
 	duxChunkBytes    = 40 * 1024
-	duxMaxItemBytes  = 16 * 1024
 	duxMaxPasswordIO = 4
 )
 
@@ -415,6 +414,9 @@ type ExplorerItem struct {
 	Folder *string  `json:"folder"`
 	URIs   []string `json:"uris"`
 	Type   string   `json:"type"`
+	// HintMatch is set when the active-tab URL hint was present. Its value says
+	// whether the hint matched this item. A nil pointer omits the field.
+	HintMatch *bool `json:"hintMatch,omitempty"`
 }
 
 // ItemDetails is the notes and the field names of one item. It holds no field
@@ -672,8 +674,18 @@ func (d *DuxServer) runOpen(c *duxConn, e DuxExplorer, id string) {
 		if item.URIs == nil {
 			item.URIs = []string{}
 		}
+		limit := explorerMaxItemJSON
+		if hint == nil {
+			item.HintMatch = nil
+		} else {
+			if item.HintMatch == nil {
+				item.HintMatch = new(bool)
+			}
+			// The flag is wire overhead. The 16 KiB limit applies to vault metadata.
+			limit += len(`,"hintMatch":`) + len(strconv.FormatBool(*item.HintMatch))
+		}
 		raw, err := json.Marshal(item)
-		if err != nil || len(raw) > duxMaxItemBytes {
+		if err != nil || len(raw) > limit {
 			continue
 		}
 		if len(chunk) > 0 && (len(chunk) >= duxItemsPerLine || size+len(raw) > duxChunkBytes) && !send(false) {

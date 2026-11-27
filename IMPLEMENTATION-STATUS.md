@@ -18,7 +18,7 @@ the socket units, or the relay has been installed or run as a live service.
 | [Extension worker and toolbar popup](src/extension/) | The toolbar popup draws one list of names ([`matches-ui.ts`](src/extension/matches-ui.ts)) from the `native-match` reply. The in-field button is removed for now. A pick sends `native-approve` with the item ID and the frame URL without the fragment. Every `native-match`, `native-count`, `native-approve`, and `native-release` carries that URL. Manual single-field fill uses the same pick. The popup has no generation, capture, save, or lock controls. The worker keeps the native port open in the normal instance, with a 1 s to 60 s reconnect backoff ([`reconnect.ts`](src/extension/reconnect.ts)). The incognito instance connects on demand. The worker answers the broker query `native-active-origin-query` ([`active-origin.ts`](src/extension/active-origin.ts)). |
 | [Go broker](native/broker.go) and [native protocol](native/protocol.go) | Validate framed requests and issue one-use grants bound to the plan, context, and item. `native-match` returns `{id, name}` pairs and omits items with neither a username nor a password. `native-count` uses the same filter. `native-approve` needs the picked `itemId`, and approves only an ID that matches the frame URL. A fill without a connected Dux fails with `dux-unavailable`. The broker never runs `rbw lock` or `rbw unlock`. It keeps PIN authorization in memory. |
 | [`rbw` adapter](native/rbw.go), [PIN verifier adapter](native/pin.go), and [attempt store](native/attempts.go) | Read item metadata with `rbw list --raw`. Build an in-memory match index ([`matchindex.go`](native/matchindex.go)) in the background: `rbw list --raw` plus one `rbw get --raw -- <id>` for each Login item with URIs (at most 4 at once; a lookup waits up to 30 s, then `index-building`). The cache file content is never read, only `Lstat`. The index keeps presence flags for TOTP, username and password. Match each saved URI to the frame URL by its Bitwarden match type ([`urimatch.go`](native/urimatch.go)). The label is `.name`. Read the username and password of a release, and the explorer password, only with `rbw get --raw -- <id>` ([`rbwLoginDoc`](native/rbw.go)). An empty value gives `no-username` or `no-password`. `VaultPIN` invokes a configured verifier with the PIN on standard input. `FileAttempts` persists a retry delay that grows with each failed verification. |
-| [Dux socket](native/dux.go) | Broker side of `passman-dux/3` on `dux.sock`: `state`, `prompt` (with the `totp` and `jev` flags), `cancel`, `answer`, and the one-time code messages `clipboard-totp` and `totp-failed`. One same-UID peer at a time. See the [wire format](native/README.md#dux-socket-passman-dux3). |
+| [Dux socket](native/dux.go) | The broker uses `passman-dux/4` on `dux.sock` for `state`, `prompt` (with the `totp` and `jev` flags), `cancel`, `answer`, and the one-time code messages `clipboard-totp` and `totp-failed`. One same-UID peer at a time. See the [wire format](native/README.md#dux-socket-passman-dux4). |
 | [Vault explorer, broker side](native/explorer.go) | Serves `explorer-open`, `explorer-items`, `explorer-error`, and `password` on the Dux socket. Asks the extension for the active-tab URL, applies the saved URI match type, and sends the URL origin as the Dux filter label. Needs no PIN. |
 | [One-time code after a fill](native/totp.go) | The match index has a "has TOTP" flag per item (from `.data.totp` of `rbw get --raw`). The approval prompt carries it. The extension sends `native-filled` after a fill. When the item has TOTP and the password handle was written, the broker runs `rbw code -- <id>` ([`RBWBackend.Code`](native/rbw.go)), checks 6 to 10 digits, and sends only the code to Dux. Dux copies it and clears it with the explorer clipboard path. A failure writes one log line and Dux shows "One-time code not copied." Tests use a fake `rbw` and a fake Dux. Not verified live. |
 | [Sleep watcher](native/sleep_linux.go) | Holds a `logind` delay inhibitor lock and expires PIN authorization on `PrepareForSleep`. PIN approval fails with `sleep-watch-unavailable` until the lock is held, and again if the watcher stops. |
@@ -38,16 +38,14 @@ the socket units, or the relay has been installed or run as a live service.
   TypeScript contracts for synthetic tests. No v1 UI uses it.
 - The `native-flow` code checks item matches with the frame origin and a `/` path,
   because flow requests carry no frame URL. The real host has no flows.
-- The Dux plugin is still required for the live explorer. Its existing
-  `passman-dux/3` explorer-items hint field carries the origin label.
 - The match index fallback (`rbw get --raw` for each item) is tested only with
   a fake `rbw`. The `rbw` cache format is an internal format of `rbw` 1.15.
 
 ## Required for the target
 
-- Write the Dux Shell plugin (the QML side): the vault icon with its
-  red/yellow/green states, the approval popup below it, the explorer, and the
-  client of the Dux socket.
+- Update the Dux plugin to send and accept `passman-dux/4`. Its explorer
+  must keep every row, use `hintMatch` for the site filter, and show all
+  items when the filter is cleared.
 - Install the user service and both socket units on a real desktop and test
   them. Check the `ProtectSystem=strict` and `ReadWritePaths` hardening against
   the paths that `rbw` and the verifier need. Check `native.sock` and

@@ -477,13 +477,13 @@ func TestDuxSendsClipboardTOTPAndFailureNotice(t *testing.T) {
 	if err := h.d.SendTOTP(code); err != nil {
 		t.Fatal(err)
 	}
-	if m := c.read(); !reflect.DeepEqual(m, map[string]any{"version": "passman-dux/3", "type": "clipboard-totp", "code": "0123456789"}) {
+	if m := c.read(); !reflect.DeepEqual(m, map[string]any{"version": "passman-dux/4", "type": "clipboard-totp", "code": "0123456789"}) {
 		t.Fatalf("got %v", m)
 	}
 	if err := h.d.NotifyTOTPFailed(); err != nil {
 		t.Fatal(err)
 	}
-	if m := c.read(); !reflect.DeepEqual(m, map[string]any{"version": "passman-dux/3", "type": "totp-failed"}) {
+	if m := c.read(); !reflect.DeepEqual(m, map[string]any{"version": "passman-dux/4", "type": "totp-failed"}) {
 		t.Fatalf("got %v", m)
 	}
 	for _, bad := range []string{"", "12345", "12345678901", "12a456", "123456\n"} {

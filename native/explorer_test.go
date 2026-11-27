@@ -50,7 +50,7 @@ func exItems(n int) []ExplorerItem {
 }
 
 func openLine(id string) string {
-	return `{"version":"passman-dux/3","type":"explorer-open","id":"` + id + `"}`
+	return `{"version":"passman-dux/4","type":"explorer-open","id":"` + id + `"}`
 }
 
 func strp(s string) *string { return &s }
@@ -110,9 +110,37 @@ func TestExplorerNullHintAndItemShape(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"version":"passman-dux/3","type":"explorer-items","id":"` + exID1 + `","items":[{"id":"` + exUID + `","name":"n","user":"u","folder":null,"uris":[],"type":"note"}],"done":true,"hint":null}` + "\n"
+	want := `{"version":"passman-dux/4","type":"explorer-items","id":"` + exID1 + `","items":[{"id":"` + exUID + `","name":"n","user":"u","folder":null,"uris":[],"type":"note"}],"done":true,"hint":null}` + "\n"
 	if line != want {
 		t.Fatalf("line %q", line)
+	}
+}
+
+func TestExplorerHintFlagDoesNotReduceItemSizeLimit(t *testing.T) {
+	item := ExplorerItem{ID: exUID, Type: "login"}
+	for range explorerMaxURIs {
+		item.URIs = append(item.URIs, "https://example.com/"+strings.Repeat("x", 980))
+	}
+	metadata, err := json.Marshal(item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item.Name = strings.Repeat("n", explorerMaxItemJSON-len(metadata))
+	item.HintMatch = new(false)
+	oversized := item
+	oversized.ID = exNoteUID
+	oversized.Name += "n"
+	oversized.HintMatch = new(true)
+
+	h := newDuxHarness(t)
+	h.d.SetExplorer(&fakeExplorer{open: func(context.Context) ([]ExplorerItem, *string, string) {
+		return []ExplorerItem{item, oversized}, strp("https://example.com"), ""
+	}})
+	c := h.connect()
+	c.send(openLine(exID1))
+	rows := c.read()["items"].([]any)
+	if len(rows) != 1 || rows[0].(map[string]any)["id"] != exUID {
+		t.Fatal("hint changed the 16 KiB metadata limit")
 	}
 }
 
@@ -153,7 +181,7 @@ func TestExplorerNotSetIsUnavailable(t *testing.T) {
 	if m := c.read(); m["type"] != "explorer-error" || m["code"] != "unavailable" {
 		t.Fatalf("got %v", m)
 	}
-	c.send(`{"version":"passman-dux/3","type":"password","id":"` + exID2 + `","itemId":"` + exUID + `"}`)
+	c.send(`{"version":"passman-dux/4","type":"password","id":"` + exID2 + `","itemId":"` + exUID + `"}`)
 	if m := c.read(); m["type"] != "explorer-error" || m["code"] != "unavailable" || m["id"] != exID2 {
 		t.Fatalf("got %v", m)
 	}
@@ -187,16 +215,16 @@ func TestExplorerBusy(t *testing.T) {
 
 func TestExplorerStrictDecode(t *testing.T) {
 	bad := []string{
-		`{"version":"passman-dux/3","type":"explorer-open","id":"` + exID1 + `","extra":1}`,
-		`{"version":"passman-dux/3","type":"explorer-open","id":"` + exID1 + `","id":"` + exID1 + `"}`,
-		`{"version":"passman-dux/3","type":"explorer-open","id":"ABC"}`,
-		`{"version":"passman-dux/3","type":"explorer-open","id":1}`,
-		`{"version":"passman-dux/1","type":"explorer-open","id":"` + exID1 + `"}`,
-		`{"version":"passman-dux/3","type":"explorer-open"}`,
-		`{"version":"passman-dux/3","type":"password","id":"` + exID1 + `"}`,
-		`{"version":"passman-dux/3","type":"password","id":"` + exID1 + `","itemId":"not-a-uuid"}`,
-		`{"version":"passman-dux/3","type":"password","id":"` + exID1 + `","itemId":"` + exUID + `","x":1}`,
-		`{"version":"passman-dux/3","type":"explorer-open","id":"` + exID1 + `","pad":"` + strings.Repeat("a", 4100) + `"}`,
+		`{"version":"passman-dux/4","type":"explorer-open","id":"` + exID1 + `","extra":1}`,
+		`{"version":"passman-dux/4","type":"explorer-open","id":"` + exID1 + `","id":"` + exID1 + `"}`,
+		`{"version":"passman-dux/4","type":"explorer-open","id":"ABC"}`,
+		`{"version":"passman-dux/4","type":"explorer-open","id":1}`,
+		`{"version":"passman-dux/3","type":"explorer-open","id":"` + exID1 + `"}`,
+		`{"version":"passman-dux/4","type":"explorer-open"}`,
+		`{"version":"passman-dux/4","type":"password","id":"` + exID1 + `"}`,
+		`{"version":"passman-dux/4","type":"password","id":"` + exID1 + `","itemId":"not-a-uuid"}`,
+		`{"version":"passman-dux/4","type":"password","id":"` + exID1 + `","itemId":"` + exUID + `","x":1}`,
+		`{"version":"passman-dux/4","type":"explorer-open","id":"` + exID1 + `","pad":"` + strings.Repeat("a", 4100) + `"}`,
 	}
 	for _, line := range bad {
 		h := newDuxHarness(t)
@@ -218,16 +246,16 @@ func TestExplorerPassword(t *testing.T) {
 		return nil, "vault-locked"
 	}})
 	c := h.connect()
-	c.send(`{"version":"passman-dux/3","type":"password","id":"` + exID1 + `","itemId":"` + exUID + `"}`)
+	c.send(`{"version":"passman-dux/4","type":"password","id":"` + exID1 + `","itemId":"` + exUID + `"}`)
 	m := c.read()
 	if m["type"] != "password" || m["id"] != exID1 || m["itemId"] != exUID || m["password"] != "p\"w\\\n é<" {
 		t.Fatalf("got %v", m)
 	}
-	c.send(`{"version":"passman-dux/3","type":"password","id":"` + exID2 + `","itemId":"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"}`)
+	c.send(`{"version":"passman-dux/4","type":"password","id":"` + exID2 + `","itemId":"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"}`)
 	if m := c.read(); m["code"] != "item-not-found" || m["id"] != exID2 {
 		t.Fatalf("got %v", m)
 	}
-	c.send(`{"version":"passman-dux/3","type":"password","id":"` + exID3 + `","itemId":"cccccccc-cccc-cccc-cccc-cccccccccccc"}`)
+	c.send(`{"version":"passman-dux/4","type":"password","id":"` + exID3 + `","itemId":"cccccccc-cccc-cccc-cccc-cccccccccccc"}`)
 	if m := c.read(); m["code"] != "vault-locked" {
 		t.Fatalf("got %v", m)
 	}
@@ -360,6 +388,11 @@ func TestExplorerAdapter(t *testing.T) {
 	if code != "" || len(items) != 2 || hint != nil {
 		t.Fatal("open", items, hint, code)
 	}
+	for _, item := range items {
+		if item.HintMatch != nil {
+			t.Fatalf("unhinted item marked as a hint match: %+v", item)
+		}
+	}
 	pw, code := a.Password(ctx, exUID)
 	if code != "" || string(pw) != "secret" {
 		t.Fatal("password", code)
@@ -418,30 +451,89 @@ func TestAttachExplorerEndToEnd(t *testing.T) {
 	if n, _, hint := c.readItemsAll(exID1); n != 1 || hint != nil {
 		t.Fatal("open", n, hint)
 	}
-	c.send(`{"version":"passman-dux/3","type":"password","id":"` + exID2 + `","itemId":"` + exUID + `"}`)
+	c.send(`{"version":"passman-dux/4","type":"password","id":"` + exID2 + `","itemId":"` + exUID + `"}`)
 	if m := c.read(); m["password"] != "secret" {
 		t.Fatalf("got %v", m)
 	}
 }
 
-func TestExplorerAdapterFiltersByURLHintAndReturnsOriginLabel(t *testing.T) {
+func TestExplorerHintIsLocalToOneOpen(t *testing.T) {
 	be := &explorerFakeBackend{
 		FixtureBackend: &FixtureBackend{},
-		items: []ExplorerItem{
-			{ID: exUID, Name: "matched", URIs: []string{"https://example.com/login"}, Type: "login"},
-			{ID: exNoteUID, Name: "unmatched", Type: "note"},
-		},
-		matchIDs: map[string]struct{}{exUID: {}},
+		items:          []ExplorerItem{{ID: exUID, Type: "login"}},
+		matchIDs:       map[string]struct{}{exUID: {}},
 	}
 	b := exBroker(t, be)
-	e := newFakeExt(t, b, hintReply("https://example.com/login?q=1", 1))
+	e := newFakeExt(t, b, hintReply("https://example.com/login", 1))
 	e.associate(t)
 	e.pump(t)
-	a := explorerAdapter{b}
-	items, hint, code := a.Open(context.Background())
-	if code != "" || len(items) != 1 || items[0].ID != exUID || hint == nil || *hint != "https://example.com" {
-		t.Fatalf("items=%+v hint=%v code=%s", items, hint, code)
+	items, _, code := (explorerAdapter{b}).Open(context.Background())
+	if code != "" || len(items) != 1 || items[0].HintMatch == nil || !*items[0].HintMatch {
+		t.Fatal("hinted open did not mark its match", code)
 	}
+	if be.items[0].HintMatch != nil {
+		t.Fatal("open stored its match flag in the backend list")
+	}
+}
+
+func TestExplorerOpenSendsAllItemsWithAndWithoutSiteHint(t *testing.T) {
+	const origin = "https://www.paypal.com"
+	const privatePath = "private-explorer-path"
+	const privateQuery = "private-explorer-query"
+	r, _ := indexRBW(t, []string{
+		listEntry(1, "Base domain", "https://paypal.com/"),
+		listEntry(2, "Exact path", origin+"/other"),
+		fmt.Sprintf(`{"id":%q,"name":"Travel note","user":null,"folder":null,"uris":[],"type":"Note"}`, idN(3)),
+	}, map[string][]string{idN(1): {"0"}, idN(2): {"3"}})
+	b := exBroker(t, r)
+	var logs logSink
+	b.config.Logf = logs.logf
+	b.config.Diagnostics = true
+	h := newDuxHarness(t)
+	b.AttachExplorer(h.d)
+	c := h.connect()
+	e := newFakeExt(t, b, hintReply(origin+"/"+privatePath+"?q="+privateQuery, 1))
+	e.associate(t)
+	e.pump(t)
+
+	checkOpen := func(id string, wantHint any, flags []bool) {
+		t.Helper()
+		c.send(openLine(id))
+		reply := c.read()
+		hint, hasHint := reply["hint"]
+		if reply["type"] != "explorer-items" || reply["id"] != id || reply["done"] != true || !hasHint || hint != wantHint {
+			t.Fatal("unexpected final explorer-items message", reply)
+		}
+		rows := reply["items"].([]any)
+		if len(rows) != 3 {
+			t.Fatalf("got %d explorer items, want all 3", len(rows))
+		}
+		for i, entry := range rows {
+			row := entry.(map[string]any)
+			if row["id"] != idN(i+1) {
+				t.Fatalf("unexpected item at row %d: %v", i, row["id"])
+			}
+			flag, present := row["hintMatch"]
+			if flags == nil {
+				if present {
+					t.Fatalf("unhinted row %d has a match flag", i)
+				}
+			} else if flag != flags[i] {
+				t.Fatalf("row %d has hintMatch %v, want %v", i, flag, flags[i])
+			}
+		}
+		wire := fmt.Sprint(reply)
+		logged := strings.Join(logs.all(), "\n")
+		for _, marker := range []string{privatePath, privateQuery} {
+			if strings.Contains(wire, marker) || strings.Contains(logged, marker) {
+				t.Fatal("active-tab path or query appeared in the Dux reply or broker log")
+			}
+		}
+	}
+	checkOpen(exID1, origin, []bool{true, false, false})
+	_ = e.client.Close()
+	<-e.done
+	checkOpen(exID2, nil, nil)
 }
 
 // fakeExt is the extension end of one native session.

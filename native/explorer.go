@@ -69,13 +69,13 @@ func (a explorerAdapter) Open(ctx context.Context) ([]ExplorerItem, *string, str
 	if err != nil {
 		return nil, nil, a.failCode(ctx)
 	}
-	filtered := make([]ExplorerItem, 0, len(items))
-	for _, item := range items {
-		if _, matched := ids[item.ID]; matched {
-			filtered = append(filtered, item)
-		}
+	// Keep the result of this open separate from the backend's metadata.
+	marked := slices.Clone(items)
+	for i := range marked {
+		_, matched := ids[marked[i].ID]
+		marked[i].HintMatch = &matched
 	}
-	return filtered, &origin, ""
+	return marked, &origin, ""
 }
 
 func validHintURL(raw string) bool {

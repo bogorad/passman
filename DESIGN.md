@@ -61,9 +61,10 @@ not log or store it. The count also shows in private windows.
 
 When the Dux explorer opens, the broker asks the extension for the active tab
 URL without its fragment. The extension answers only for the last-focused
-normal window. The broker applies the same Bitwarden match-type rule to that
-URL, uses the matching items as the initial explorer filter, and sends only the
-origin as the filter label. It keeps the URL for that request only.
+normal window. The broker applies the Bitwarden match rule to that URL and
+sends every explorer item to Dux. It marks the matches with `hintMatch`.
+Dux uses the origin as the site filter label. Clearing the filter shows all
+items from the same list. The broker uses the URL for that request only.
 
 Selection sends an item ID, validated context, and a plan without values to the
 Go broker. It checks the request and asks Dux Shell for a popup from its Passman

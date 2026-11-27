@@ -29,4 +29,4 @@ The product version is `X.Y.Z` in
 - X changes only when the operator decides it.
 - Change the version in the same commit as the change that needs it.
 - The protocol versions `passsman/5`, `passsman-extension/1` and
-  `passman-dux/3` are separate. Change them only when the wire format changes.
+  `passman-dux/4` are separate. Change them only when the wire format changes.
