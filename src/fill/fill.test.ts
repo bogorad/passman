@@ -73,7 +73,7 @@ test("manual mode requires one compatible selected field", () => {
 
 test("live group flow can invalidate a plan even when every identity and role stays unchanged", () => {
   const group: GroupAssessment = { groupHandle: plan.groupHandle, revision: plan.revision,
-    fields: [], hypotheses: [{ flow: "login", score: 100 }], selectedFlow: "login", need: "current-secret-requested", blockers: [], ruleState: "heuristic" };
+    fields: [], hypotheses: [{ flow: "login", score: 100 }], selectedFlow: "login", need: "current-secret-requested", blockers: [], ruleState: "heuristic", contextFlags: [] };
   assert.equal(groupFailure(plan, group), null);
   assert.equal(groupFailure(plan, { ...group, selectedFlow: "registration" }), "changed-flow");
   assert.equal(groupFailure(plan, { ...group, selectedFlow: "ambiguous" }), "changed-flow");

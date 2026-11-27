@@ -58,7 +58,8 @@ function sendDiag(body: DiagBody): void {
   if (!diagnosing(status, context !== null)) return;
   void request({ type: 'diag', event: body }).catch(() => {});
 }
-/** One summary of the selected group. Sent again only when it changes, at most every 3 s. */
+/** Summary of the selected group plus every group (max 8) with blockers, context,
+ * scores and field visibility. Sent again only when it changes, at most every 3 s. */
 function reportDetection(): void {
   if (!diagnosing(status, context !== null) || groups.length === 0) return;
   const body = detectionBody(groups, selection().group ?? groups.find((item) => item.selectedFlow !== 'non-authentication'));

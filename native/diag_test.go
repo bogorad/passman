@@ -17,6 +17,14 @@ func detectEvent() DiagEvent {
 	return DiagEvent{Kind: "detect", Origin: fixtureOrigin, Top: fixtureOrigin, Flow: str("login"), Groups: num(2), Fields: []DiagField{
 		{Index: 1, Type: "text", Role: str("username"), Features: []string{"identifier-compound-username", "row-label"}},
 		{Index: 2, Type: "password", Role: nil, Features: []string{}},
+	}, AllGroups: []DiagGroup{
+		{Flow: "login", Candidates: []DiagCandidate{{Flow: "login", Score: 100}}, Blockers: []string{}, Context: []string{"login"}, Fields: []DiagGroupField{
+			{Index: 1, Type: "text", Role: str("username"), Features: []string{"identifier-compound-username", "row-label"}, Visible: true, Editable: true},
+			{Index: 2, Type: "password", Role: nil, Features: []string{}, Visible: true, Editable: true},
+		}},
+		{Flow: "non-authentication", Candidates: []DiagCandidate{{Flow: "non-authentication", Score: 80}}, Blockers: []string{}, Context: []string{}, Fields: []DiagGroupField{
+			{Index: 1, Type: "search", Role: str("other"), Features: []string{"search-control"}, Visible: true, Editable: true},
+		}},
 	}}
 }
 func fillEvent() DiagEvent {
@@ -47,7 +55,7 @@ func diagLines(r *rig) []string {
 	return out
 }
 
-func TestDiagEventsBecomeOneJournalLine(t *testing.T) {
+func TestDiagEventsBecomeJournalLines(t *testing.T) {
 	r := diagRig(t, true)
 	for _, e := range []DiagEvent{detectEvent(), fillEvent(), invalidateEvent()} {
 		if out := r.s.Handle(context.Background(), diagRequest(e)); out.Type != "native-diagnosed" {
@@ -56,11 +64,13 @@ func TestDiagEventsBecomeOneJournalLine(t *testing.T) {
 	}
 	want := []string{
 		"diag: detect origin=https://login.example.test flow=login groups=2 fields=[1:text:username:identifier-compound-username,row-label 2:password:none:]",
+		"diag: detect-group origin=https://login.example.test group=1 flow=login candidates=login:100 blockers= context=login fields=[1:text:username:identifier-compound-username,row-label:true:true 2:password:none::true:true]",
+		"diag: detect-group origin=https://login.example.test group=2 flow=non-authentication candidates=non-authentication:80 blockers= context= fields=[1:search:other:search-control:true:true]",
 		"diag: fill origin=https://login.example.test top=https://top.example.test status=partial reason=changed-group phase=commit roles=username targets=2",
 		"diag: invalidate origin=https://login.example.test why=mutation pending=true mutation=attributes tag=input attribute=class added=0 removed=0 relevant=false",
 	}
 	got := diagLines(r)
-	if len(got) != 3 {
+	if len(got) != 5 {
 		t.Fatalf("%v", got)
 	}
 	for i := range want {
@@ -132,11 +142,40 @@ func TestDiagRejectsAnythingThatIsNotACode(t *testing.T) {
 				e.Fields[0].Features[i] = "a"
 			}
 		},
-		"unknown kind":         func(e *DiagEvent) { e.Kind = "label" },
-		"fill field in detect": func(e *DiagEvent) { e.Phase = str("commit") },
-		"missing groups":       func(e *DiagEvent) { e.Groups = nil },
-		"nil fields":           func(e *DiagEvent) { e.Fields = nil },
-		"no origin":            func(e *DiagEvent) { e.Origin = "" },
+		"unknown kind":          func(e *DiagEvent) { e.Kind = "label" },
+		"fill field in detect":  func(e *DiagEvent) { e.Phase = str("commit") },
+		"missing groups":        func(e *DiagEvent) { e.Groups = nil },
+		"nil fields":            func(e *DiagEvent) { e.Fields = nil },
+		"nil allGroups":         func(e *DiagEvent) { e.AllGroups = nil },
+		"no origin":             func(e *DiagEvent) { e.Origin = "" },
+		"label in blocker":      func(e *DiagEvent) { e.AllGroups[0].Blockers = []string{"Phone number"} },
+		"label in context":      func(e *DiagEvent) { e.AllGroups[0].Context = []string{"Sign in"} },
+		"label in candidate":    func(e *DiagEvent) { e.AllGroups[0].Candidates[0].Flow = "Sign in" },
+		"score too big":         func(e *DiagEvent) { e.AllGroups[0].Candidates[0].Score = 99_999 },
+		"score negative":        func(e *DiagEvent) { e.AllGroups[0].Candidates[0].Score = -1 },
+		"label in group field":  func(e *DiagEvent) { e.AllGroups[0].Fields[0].Features = []string{"Phone number"} },
+		"group flow none":       func(e *DiagEvent) { e.AllGroups[0].Flow = "none" },
+		"duplicate context":     func(e *DiagEvent) { e.AllGroups[0].Context = []string{"login", "login"} },
+		"duplicate group index": func(e *DiagEvent) { e.AllGroups[0].Fields[1].Index = 1 },
+		"nil group fields":      func(e *DiagEvent) { e.AllGroups[0].Fields = nil },
+		"nil candidates":        func(e *DiagEvent) { e.AllGroups[0].Candidates = nil },
+		"nil blockers":          func(e *DiagEvent) { e.AllGroups[0].Blockers = nil },
+		"nil context":           func(e *DiagEvent) { e.AllGroups[0].Context = nil },
+		"too many groups": func(e *DiagEvent) {
+			e.AllGroups = make([]DiagGroup, 9)
+			for i := range e.AllGroups {
+				e.AllGroups[i] = DiagGroup{Flow: "login", Candidates: []DiagCandidate{}, Blockers: []string{}, Context: []string{}, Fields: []DiagGroupField{}}
+			}
+		},
+		"too many candidates": func(e *DiagEvent) {
+			e.AllGroups[0].Candidates = []DiagCandidate{{Flow: "login", Score: 100}, {Flow: "login", Score: 90}, {Flow: "login", Score: 80}, {Flow: "login", Score: 70}}
+		},
+		"too many blockers": func(e *DiagEvent) {
+			e.AllGroups[0].Blockers = make([]string, 9)
+			for i := range e.AllGroups[0].Blockers {
+				e.AllGroups[0].Blockers[i] = "a"
+			}
+		},
 	}
 	for name, mutate := range bad {
 		r := diagRig(t, true)
@@ -147,14 +186,15 @@ func TestDiagRejectsAnythingThatIsNotACode(t *testing.T) {
 		}
 	}
 	badFill := map[string]func(*DiagEvent){
-		"free reason":    func(e *DiagEvent) { e.Reason = str("The form changed") },
-		"handle as role": func(e *DiagEvent) { e.Roles = []string{"field-3f9a"} },
-		"bad status":     func(e *DiagEvent) { e.Status = str("ok") },
-		"free phase":     func(e *DiagEvent) { e.Phase = str("while filling the password") },
-		"value as phase": func(e *DiagEvent) { e.Phase = str("Fixture-Current-Secret-42") },
-		"many targets":   func(e *DiagEvent) { e.Targets = num(99) },
-		"detect field":   func(e *DiagEvent) { e.Flow = str("login") },
-		"nil roles":      func(e *DiagEvent) { e.Roles = nil },
+		"free reason":           func(e *DiagEvent) { e.Reason = str("The form changed") },
+		"handle as role":        func(e *DiagEvent) { e.Roles = []string{"field-3f9a"} },
+		"bad status":            func(e *DiagEvent) { e.Status = str("ok") },
+		"free phase":            func(e *DiagEvent) { e.Phase = str("while filling the password") },
+		"value as phase":        func(e *DiagEvent) { e.Phase = str("Fixture-Current-Secret-42") },
+		"many targets":          func(e *DiagEvent) { e.Targets = num(99) },
+		"detect field":          func(e *DiagEvent) { e.Flow = str("login") },
+		"detect groups in fill": func(e *DiagEvent) { e.AllGroups = []DiagGroup{} },
+		"nil roles":             func(e *DiagEvent) { e.Roles = nil },
 	}
 	for name, mutate := range badFill {
 		r := diagRig(t, true)
@@ -165,12 +205,13 @@ func TestDiagRejectsAnythingThatIsNotACode(t *testing.T) {
 		}
 	}
 	badInvalidate := map[string]func(*DiagEvent){
-		"tag with text":  func(e *DiagEvent) { e.Mutation.Tag = "INPUT id=password" },
-		"attribute text": func(e *DiagEvent) { e.Mutation.Attribute = str("value=hunter2") },
-		"bad type":       func(e *DiagEvent) { e.Mutation.Type = "text" },
-		"negative count": func(e *DiagEvent) { e.Mutation.Added = -1 },
-		"free why":       func(e *DiagEvent) { e.Why = str("the page changed") },
-		"no pending":     func(e *DiagEvent) { e.Pending = nil },
+		"tag with text":               func(e *DiagEvent) { e.Mutation.Tag = "INPUT id=password" },
+		"attribute text":              func(e *DiagEvent) { e.Mutation.Attribute = str("value=hunter2") },
+		"bad type":                    func(e *DiagEvent) { e.Mutation.Type = "text" },
+		"negative count":              func(e *DiagEvent) { e.Mutation.Added = -1 },
+		"free why":                    func(e *DiagEvent) { e.Why = str("the page changed") },
+		"no pending":                  func(e *DiagEvent) { e.Pending = nil },
+		"detect groups in invalidate": func(e *DiagEvent) { e.AllGroups = []DiagGroup{} },
 	}
 	for name, mutate := range badInvalidate {
 		r := diagRig(t, true)
@@ -182,19 +223,94 @@ func TestDiagRejectsAnythingThatIsNotACode(t *testing.T) {
 	}
 }
 
+func TestDiagDetectGroupsShowWhyWithCodesOnly(t *testing.T) {
+	e := DiagEvent{Kind: "detect", Origin: fixtureOrigin, Top: fixtureOrigin, Flow: str("login"), Groups: num(2),
+		Fields: []DiagField{
+			{Index: 1, Type: "text", Role: str("email-identifier"), Features: []string{"label-email-identifier"}},
+			{Index: 2, Type: "password", Role: str("current-password"), Features: []string{}},
+		},
+		AllGroups: []DiagGroup{
+			{Flow: "login", Candidates: []DiagCandidate{{Flow: "login", Score: 100}}, Blockers: []string{}, Context: []string{"login"}, Fields: []DiagGroupField{
+				{Index: 1, Type: "text", Role: str("email-identifier"), Features: []string{"label-email-identifier"}, Visible: true, Editable: true},
+				{Index: 2, Type: "password", Role: str("current-password"), Features: []string{}, Visible: true, Editable: true},
+			}},
+			{Flow: "ambiguous", Candidates: []DiagCandidate{{Flow: "reauthentication", Score: 100}}, Blockers: []string{"contradictory-flow"}, Context: []string{"login", "register"}, Fields: []DiagGroupField{
+				{Index: 1, Type: "text", Role: str("username"), Features: []string{"label-username"}, Visible: false, Editable: false},
+				{Index: 2, Type: "password", Role: str("current-password"), Features: []string{"masked-control"}, Visible: true, Editable: true},
+			}},
+		}}
+	if !e.Valid() {
+		t.Fatal("valid two-group body rejected")
+	}
+	r := diagRig(t, true)
+	if out := r.s.Handle(context.Background(), diagRequest(e)); out.Type != "native-diagnosed" {
+		t.Fatalf("%+v", out)
+	}
+	lines := diagLines(r)
+	if len(lines) != 3 {
+		t.Fatalf("%v", lines)
+	}
+	if lines[0] != "diag: detect origin=https://login.example.test flow=login groups=2 fields=[1:text:email-identifier:label-email-identifier 2:password:current-password:]" {
+		t.Errorf("summary: %s", lines[0])
+	}
+	wantGroup := "diag: detect-group origin=https://login.example.test group=2 flow=ambiguous candidates=reauthentication:100 blockers=contradictory-flow context=login,register fields=[1:text:username:label-username:false:false 2:password:current-password:masked-control:true:true]"
+	if lines[2] != wantGroup {
+		t.Errorf("group 2:\n got %s\nwant %s", lines[2], wantGroup)
+	}
+	for _, line := range lines {
+		for _, leak := range []string{"Phone number", "user_login", "XyZ9981", "Sign in", "Create account", "?token=", "token=abc", "hunter2"} {
+			if strings.Contains(line, leak) {
+				t.Errorf("%q in %q", leak, line)
+			}
+		}
+	}
+}
+
+func TestDiagDetectNoneListsBothGroups(t *testing.T) {
+	e := DiagEvent{Kind: "detect", Origin: fixtureOrigin, Top: fixtureOrigin, Flow: str("none"), Groups: num(2), Fields: []DiagField{},
+		AllGroups: []DiagGroup{
+			{Flow: "non-authentication", Candidates: []DiagCandidate{{Flow: "non-authentication", Score: 80}}, Blockers: []string{}, Context: []string{"login", "register"}, Fields: []DiagGroupField{
+				{Index: 1, Type: "text", Role: str("email-identifier"), Features: []string{"label-email-identifier"}, Visible: true, Editable: true},
+			}},
+			{Flow: "non-authentication", Candidates: []DiagCandidate{{Flow: "non-authentication", Score: 80}}, Blockers: []string{}, Context: []string{"negative"}, Fields: []DiagGroupField{
+				{Index: 1, Type: "search", Role: str("other"), Features: []string{"search-control"}, Visible: true, Editable: true},
+			}},
+		}}
+	if !e.Valid() {
+		t.Fatal("valid flow=none body rejected")
+	}
+	r := diagRig(t, true)
+	if out := r.s.Handle(context.Background(), diagRequest(e)); out.Type != "native-diagnosed" {
+		t.Fatalf("%+v", out)
+	}
+	lines := diagLines(r)
+	if len(lines) != 3 || !strings.Contains(lines[0], "flow=none groups=2 fields=[]") {
+		t.Fatalf("%v", lines)
+	}
+	if !strings.Contains(lines[1], "flow=non-authentication") || !strings.Contains(lines[2], "flow=non-authentication") {
+		t.Fatalf("%v", lines)
+	}
+}
+
 func TestDiagRequestIsStrictOnTheWire(t *testing.T) {
-	good := `{"version":"passsman/5","type":"native-diag","requestId":"r","diag":{"kind":"fill","origin":"https://login.example.test","top":"https://login.example.test","status":"filled","phase":"commit","roles":["username","current-password"],"targets":2}}`
+	good := `{"version":"passsman/6","type":"native-diag","requestId":"r","diag":{"kind":"fill","origin":"https://login.example.test","top":"https://login.example.test","status":"filled","phase":"commit","roles":["username","current-password"],"targets":2}}`
 	if _, err := decodeRequest([]byte(good), true); err != nil {
 		t.Fatal(err)
 	}
+	goodDetect := `{"version":"passsman/6","type":"native-diag","requestId":"r","diag":{"kind":"detect","origin":"https://login.example.test","top":"https://login.example.test","flow":"login","groups":1,"fields":[],"allGroups":[{"flow":"login","candidates":[{"flow":"login","score":100}],"blockers":[],"context":["login"],"fields":[{"index":1,"type":"text","role":"username","features":[],"visible":true,"editable":true}]}]}}`
+	if _, err := decodeRequest([]byte(goodDetect), true); err != nil {
+		t.Fatal(err)
+	}
 	for name, raw := range map[string]string{
-		"unknown event field": strings.Replace(good, `"targets":2`, `"targets":2,"value":"hunter2"`, 1),
-		"url field":           strings.Replace(good, `"targets":2`, `"targets":2,"url":"https://login.example.test/x"`, 1),
-		"label field":         strings.Replace(good, `"targets":2`, `"targets":2,"label":"Password"`, 1),
-		"no diag":             `{"version":"passsman/5","type":"native-diag","requestId":"r"}`,
-		"duplicate key":       strings.Replace(good, `"phase":"commit"`, `"phase":"commit","phase":"x"`, 1),
-		"diag on match":       strings.Replace(good, `native-diag`, `native-status`, 1),
-		"extra top field":     strings.Replace(good, `"requestId":"r"`, `"requestId":"r","frameUrl":"https://login.example.test/x"`, 1),
+		"unknown event field":     strings.Replace(good, `"targets":2`, `"targets":2,"value":"hunter2"`, 1),
+		"url field":               strings.Replace(good, `"targets":2`, `"targets":2,"url":"https://login.example.test/x"`, 1),
+		"label field":             strings.Replace(good, `"targets":2`, `"targets":2,"label":"Password"`, 1),
+		"no diag":                 `{"version":"passsman/6","type":"native-diag","requestId":"r"}`,
+		"duplicate key":           strings.Replace(good, `"phase":"commit"`, `"phase":"commit","phase":"x"`, 1),
+		"diag on match":           strings.Replace(good, `native-diag`, `native-status`, 1),
+		"extra top field":         strings.Replace(good, `"requestId":"r"`, `"requestId":"r","frameUrl":"https://login.example.test/x"`, 1),
+		"unknown group field":     strings.Replace(goodDetect, `"editable":true`, `"editable":true,"label":"Phone"`, 1),
+		"unknown candidate field": strings.Replace(goodDetect, `"score":100`, `"score":100,"label":"x"`, 1),
 	} {
 		if _, err := decodeRequest([]byte(raw), true); err == nil {
 			t.Errorf("%s accepted", name)

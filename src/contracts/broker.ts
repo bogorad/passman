@@ -46,19 +46,28 @@ export type MappingObject = Readonly<Record<string, unknown>>;
  * config turns diagnostics on. An event has origins and fixed codes. It never has a
  * label, a name, an id, a value, a URL path, an item name or a key. */
 export const MAX_DIAG_FIELDS = 32;
+export const MAX_DIAG_GROUPS = 8;
+export const MAX_DIAG_CANDIDATES = 3;
+export const MAX_DIAG_BLOCKERS = 8;
+export const MAX_DIAG_SCORE = 10_000;
 export const DIAG_PER_MINUTE = 20;
 const DIAG_CODE = /^[a-z0-9][a-z0-9:_.-]{0,47}$/;
 const DIAG_TAG = /^[a-z][a-z0-9-]{0,31}$/;
 const DIAG_ATTRIBUTE = /^[a-z][a-z0-9:_-]{0,47}$/;
 const DIAG_FLOWS = ['none', 'login', 'identifier-first', 'reauthentication', 'registration', 'password-change', 'password-reset', 'otp-challenge', 'recovery-challenge', 'non-authentication', 'ambiguous'];
+export const DIAG_GROUP_FLOWS = ['login', 'identifier-first', 'reauthentication', 'registration', 'password-change', 'password-reset', 'otp-challenge', 'recovery-challenge', 'non-authentication', 'ambiguous'];
+export const DIAG_CONTEXT_FLAGS = ['login', 'register', 'reset', 'change', 'challenge', 'negative', 'mixed'];
 const DIAG_ROLES = ['username', 'email-identifier', 'current-password', 'new-password', 'confirm-new-password', 'otp', 'otp-slot', 'pin', 'recovery-code', 'other'];
 const DIAG_STATUSES = ['filled', 'partial', 'cancelled', 'abstained'];
 const DIAG_MUTATIONS = ['attributes', 'childList', 'characterData'];
 export interface DiagField { readonly index: number; readonly type: string; readonly role: string | null; readonly features: readonly string[] }
+export interface DiagCandidate { readonly flow: string; readonly score: number }
+export interface DiagGroupField { readonly index: number; readonly type: string; readonly role: string | null; readonly features: readonly string[]; readonly visible: boolean; readonly editable: boolean }
+export interface DiagGroup { readonly flow: string; readonly candidates: readonly DiagCandidate[]; readonly blockers: readonly string[]; readonly context: readonly string[]; readonly fields: readonly DiagGroupField[] }
 export interface DiagMutation { readonly type: string; readonly tag: string; readonly attribute: string | null; readonly added: number; readonly removed: number; readonly relevant: boolean }
 /** The part of an event that a document or the worker supplies. Origins are added by the worker. */
 export type DiagBody =
-  | { readonly kind: 'detect'; readonly flow: string; readonly groups: number; readonly fields: readonly DiagField[] }
+  | { readonly kind: 'detect'; readonly flow: string; readonly groups: number; readonly fields: readonly DiagField[]; readonly allGroups: readonly DiagGroup[] }
   | { readonly kind: 'fill'; readonly status: FillReportStatus; readonly reason: string | null; readonly phase: string; readonly roles: readonly string[]; readonly targets: number }
   | { readonly kind: 'invalidate'; readonly why: string; readonly pending: boolean; readonly mutation: DiagMutation | null };
 export type DiagEvent = DiagBody & { readonly origin: string; readonly top: string };
@@ -76,11 +85,12 @@ function count(value: unknown, max: number): number {
   return value;
 }
 export function parseDiagBody(value: unknown): DiagBody {
-  const base = record(value, ['kind', 'flow', 'groups', 'fields', 'status', 'reason', 'phase', 'roles', 'targets', 'why', 'pending', 'mutation', 'origin', 'top']);
+  const base = record(value, ['kind', 'flow', 'groups', 'fields', 'allGroups', 'status', 'reason', 'phase', 'roles', 'targets', 'why', 'pending', 'mutation', 'origin', 'top']);
   const only = (...keys: string[]): void => { record(value, ['kind', 'origin', 'top', ...keys]); };
   if (base.kind === 'detect') {
-    only('flow', 'groups', 'fields');
+    only('flow', 'groups', 'fields', 'allGroups');
     if (typeof base.flow !== 'string' || !DIAG_FLOWS.includes(base.flow) || !Array.isArray(base.fields) || base.fields.length > MAX_DIAG_FIELDS) throw new TypeError('invalid diag detect');
+    if (!Array.isArray(base.allGroups) || base.allGroups.length > MAX_DIAG_GROUPS) throw new TypeError('invalid diag groups');
     const seen = new Set<number>();
     const fields = base.fields.map((entry): DiagField => {
       const field = record(entry, ['index', 'type', 'role', 'features']);
@@ -90,7 +100,36 @@ export function parseDiagBody(value: unknown): DiagBody {
       if (field.role !== null && (typeof field.role !== 'string' || !(DIAG_ROLES.includes(field.role) || field.role === 'unknown'))) throw new TypeError('invalid diag role');
       return { index, type: code(field.type), role: field.role as string | null, features: field.features.map(code) };
     });
-    return { kind: 'detect', flow: base.flow, groups: count(base.groups, 64), fields };
+    const allGroups = base.allGroups.map((entry): DiagGroup => {
+      const group = record(entry, ['flow', 'candidates', 'blockers', 'context', 'fields']);
+      if (typeof group.flow !== 'string' || !DIAG_GROUP_FLOWS.includes(group.flow)) throw new TypeError('invalid diag group flow');
+      if (!Array.isArray(group.candidates) || group.candidates.length > MAX_DIAG_CANDIDATES) throw new TypeError('invalid diag candidates');
+      const candidates = group.candidates.map((item): DiagCandidate => {
+        const cand = record(item, ['flow', 'score']);
+        if (typeof cand.flow !== 'string' || !DIAG_GROUP_FLOWS.includes(cand.flow)) throw new TypeError('invalid diag candidate flow');
+        return { flow: cand.flow, score: count(cand.score, MAX_DIAG_SCORE) };
+      });
+      if (!Array.isArray(group.blockers) || group.blockers.length > MAX_DIAG_BLOCKERS) throw new TypeError('invalid diag blockers');
+      if (!Array.isArray(group.context) || group.context.length > DIAG_CONTEXT_FLAGS.length) throw new TypeError('invalid diag context');
+      const context = group.context.map((flag): string => {
+        if (typeof flag !== 'string' || !DIAG_CONTEXT_FLAGS.includes(flag)) throw new TypeError('invalid diag context flag');
+        return flag;
+      });
+      if (new Set(context).size !== context.length) throw new TypeError('duplicate diag context flag');
+      if (!Array.isArray(group.fields) || group.fields.length > MAX_DIAG_FIELDS) throw new TypeError('invalid diag group fields');
+      const seenGroup = new Set<number>();
+      const groupFields = (group.fields as unknown[]).map((item): DiagGroupField => {
+        const field = record(item, ['index', 'type', 'role', 'features', 'visible', 'editable']);
+        const index = count(field.index, MAX_DIAG_FIELDS);
+        if (index < 1 || seenGroup.has(index) || !Array.isArray(field.features) || field.features.length > 16) throw new TypeError('invalid diag group field');
+        seenGroup.add(index);
+        if (typeof field.visible !== 'boolean' || typeof field.editable !== 'boolean') throw new TypeError('invalid diag visibility');
+        if (field.role !== null && (typeof field.role !== 'string' || !(DIAG_ROLES.includes(field.role) || field.role === 'unknown'))) throw new TypeError('invalid diag role');
+        return { index, type: code(field.type), role: field.role as string | null, features: (field.features as unknown[]).map(code), visible: field.visible, editable: field.editable };
+      });
+      return { flow: group.flow, candidates, blockers: (group.blockers as unknown[]).map(code), context, fields: groupFields };
+    });
+    return { kind: 'detect', flow: base.flow, groups: count(base.groups, 64), fields, allGroups };
   }
   if (base.kind === 'fill') {
     only('status', 'reason', 'phase', 'roles', 'targets');
@@ -113,7 +152,7 @@ export function parseDiagBody(value: unknown): DiagBody {
 }
 /** A full event: the body and the two origins. Both are exact web origins. */
 export function parseDiagEvent(value: unknown): DiagEvent {
-  const v = record(value, ['kind', 'flow', 'groups', 'fields', 'status', 'reason', 'phase', 'roles', 'targets', 'why', 'pending', 'mutation', 'origin', 'top']);
+  const v = record(value, ['kind', 'flow', 'groups', 'fields', 'allGroups', 'status', 'reason', 'phase', 'roles', 'targets', 'why', 'pending', 'mutation', 'origin', 'top']);
   const origin = text(v.origin, 512), top = text(v.top, 512);
   if (canonicalWebOrigin(origin) !== origin || canonicalWebOrigin(top) !== top) throw new TypeError('invalid diag origin');
   return { ...parseDiagBody(value), origin, top };

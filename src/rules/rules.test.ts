@@ -120,7 +120,7 @@ test("confirmed manual role projects only the same live unknown target", () => {
   const preview = selections.prepare({ document, field: unknown, role: "username", source: "username", overwrite: "empty-only", now: 10 });
   const plan = selections.confirm(preview.selectionId, { document, field: unknown, now: 11 }, { operationId: "operation", planDigest: "digest" });
   assert.equal(selections.project(plan, document, unknown, 12)?.semanticRole, "username");
-  const group: GroupAssessment = { groupHandle: field.groupHandle, revision: field.revision, fields: [unknown], selectedFlow: "non-authentication", hypotheses: [], need: "no-secret-control-observed", blockers: [], ruleState: "heuristic" };
+  const group: GroupAssessment = { groupHandle: field.groupHandle, revision: field.revision, fields: [unknown], selectedFlow: "non-authentication", hypotheses: [], need: "no-secret-control-observed", blockers: [], ruleState: "heuristic", contextFlags: [] };
   assert.equal(selections.projectGroup(plan, document, group, 12), null);
   assert.equal(selections.projectGroup(plan, document, group, 12, mapped => ({ ...group, fields: [mapped], selectedFlow: "identifier-first", need: "identifier-only" }))?.ruleState, "targeted");
   assert.equal(selections.projectGroup(plan, document, group, 12, mapped => ({ ...group, fields: [mapped], blockers: ["contradictory-flow"] })), null);

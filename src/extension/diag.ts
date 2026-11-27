@@ -1,5 +1,5 @@
 import type { BrowserContext, GroupAssessment } from '../contracts/index.js';
-import { DiagLimiter, diagCode, parseDiagBody, parseDiagEvent, type DiagBody, type DiagEvent, type DiagField, type DiagMutation } from '../contracts/broker.js';
+import { DIAG_CONTEXT_FLAGS, DIAG_GROUP_FLOWS, DiagLimiter, MAX_DIAG_BLOCKERS, MAX_DIAG_CANDIDATES, MAX_DIAG_GROUPS, MAX_DIAG_SCORE, diagCode, parseDiagBody, parseDiagEvent, type DiagBody, type DiagEvent, type DiagField, type DiagGroup, type DiagMutation } from '../contracts/broker.js';
 import type { MutationDetail } from '../chrome/index.js';
 
 /** Diagnostic reports. The host turns them on in its config and says so in the
@@ -11,8 +11,11 @@ export function diagnosing(state: { readonly available: boolean; readonly diagno
   return registered && state.available && state.diagnostics === true;
 }
 
-/** The summary of one group: flow, group count, and for each field its type, role and
- * evidence codes. Evidence codes that are not plain codes are dropped. */
+/** The summary of the selected group plus every group of the frame (max 8): flow,
+ * top candidates with scores, blockers, context flags, and for each field its
+ * type, role, evidence codes, visibility and editability. Fixed codes and
+ * numbers only. Evidence and blocker codes that are not plain codes are
+ * dropped. Never a label, text, name, id, value or URL. */
 export function detectionBody(groups: readonly GroupAssessment[], selected: GroupAssessment | undefined): DiagBody {
   const fields: DiagField[] = (selected?.fields ?? []).slice(0, 32).map((field, position) => ({
     index: position + 1,
@@ -20,7 +23,24 @@ export function detectionBody(groups: readonly GroupAssessment[], selected: Grou
     role: field.semanticRole,
     features: field.featureIds.filter((id) => diagCode(id, '') !== '').slice(0, 16),
   }));
-  return { kind: 'detect', flow: selected?.selectedFlow ?? 'none', groups: Math.min(groups.length, 64), fields };
+  const allGroups: DiagGroup[] = groups.slice(0, MAX_DIAG_GROUPS).map((group) => {
+    const flow = typeof group.selectedFlow === 'string' && (DIAG_GROUP_FLOWS as readonly string[]).includes(group.selectedFlow) ? group.selectedFlow : 'ambiguous';
+    const candidates = (group.hypotheses ?? []).slice(0, MAX_DIAG_CANDIDATES)
+      .filter((h) => typeof h?.flow === 'string' && (DIAG_GROUP_FLOWS as readonly string[]).includes(h.flow) && typeof h?.score === 'number' && Number.isFinite(h.score))
+      .map((h) => ({ flow: h.flow, score: Math.min(Math.max(Math.round(h.score), 0), MAX_DIAG_SCORE) }));
+    const blockers = (group.blockers ?? []).filter((b) => diagCode(b, '') !== '').slice(0, MAX_DIAG_BLOCKERS);
+    const context = [...new Set((group.contextFlags ?? []).filter((flag): flag is string => typeof flag === 'string' && (DIAG_CONTEXT_FLAGS as readonly string[]).includes(flag)))].slice(0, DIAG_CONTEXT_FLAGS.length);
+    const detail = (group.fields ?? []).slice(0, 32).map((field, position) => ({
+      index: position + 1,
+      type: diagCode((field.inputType ?? field.elementKind).toLowerCase()),
+      role: field.semanticRole,
+      features: field.featureIds.filter((id) => diagCode(id, '') !== '').slice(0, 16),
+      visible: field.visibleAtCollection === true,
+      editable: field.editable === true,
+    }));
+    return { flow, candidates, blockers, context, fields: detail };
+  });
+  return { kind: 'detect', flow: selected?.selectedFlow ?? 'none', groups: Math.min(groups.length, 64), fields, allGroups };
 }
 
 /** A page change or an invalidation while a fill waits. */

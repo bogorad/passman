@@ -70,7 +70,7 @@ are checked, to find a vault change. See [Matching](#matching).
 
 The [Go protocol](protocol.go) and [TypeScript contract](../src/contracts/broker.ts)
 define bounded UTF-8 JSON with a four-byte little-endian length prefix. The
-maximum frame is 64,000 bytes. The version string is `passsman/5`. Version 2 added `frameUrl`. Version 3 added `native-filled`. Version 4 added `native-ask-jev`, the mapping messages, `native-diag`, the `jevRoles` flag of `native-approve`, and `diagnostics` in `native-status`. Version 5 changed the explorer hint answer from an origin to the active tab URL without its fragment. The broker
+maximum frame is 64,000 bytes. The version string is `passsman/6`. Version 2 added `frameUrl`. Version 3 added `native-filled`. Version 4 added `native-ask-jev`, the mapping messages, `native-diag`, the `jevRoles` flag of `native-approve`, and `diagnostics` in `native-status`. Version 5 changed the explorer hint answer from an origin to the active tab URL without its fragment. Version 6 reports every detection group (max 8) with flow, candidates, blockers, context flags and field visibility. The broker
 rejects duplicate keys and unknown fields. It closes the connection on a
 malformed frame. Requests cannot carry a PIN, a command, a socket path, an
 approval flag, or credential values.
@@ -98,8 +98,8 @@ Request types from the extension:
 Example `native-match` exchange:
 
 ```json
-{"version":"passsman/5","type":"native-match","requestId":"1","context":{"...":"..."},"frameUrl":"https://www.example.com/login?next=1"}
-{"version":"passsman/5","type":"native-matches","requestId":"1","items":[{"id":"<item UUID>","name":"Example"}]}
+{"version":"passsman/6","type":"native-match","requestId":"1","context":{"...":"..."},"frameUrl":"https://www.example.com/login?next=1"}
+{"version":"passsman/6","type":"native-matches","requestId":"1","items":[{"id":"<item UUID>","name":"Example"}]}
 ```
 
 A reply has at most 64 items. A name is the `.name` of the item in
@@ -141,8 +141,8 @@ The broker also sends one request of its own on the same port. The extension
 answers it. The answer is a filter hint for the explorer. It grants nothing.
 
 ```json
-{"version":"passsman/5","type":"native-active-origin-query","requestId":"h-<hex>"}
-{"version":"passsman/5","type":"native-active-origin","requestId":"h-<hex>","url":"https://example.com/login?next=1","focusedAt":1790000000000}
+{"version":"passsman/6","type":"native-active-origin-query","requestId":"h-<hex>"}
+{"version":"passsman/6","type":"native-active-origin","requestId":"h-<hex>","url":"https://example.com/login?next=1","focusedAt":1790000000000}
 ```
 
 The extension answers with `"url":null,"focusedAt":null` when it has no
@@ -337,8 +337,8 @@ has `index` (1 to 32), `tag` (`input`), `type` (`text`, `email`, `password`,
 unknown field.
 
 ```json
-{"version":"passsman/5","type":"native-ask-jev","requestId":"7","context":{"...":"..."},"form":{"title":"Sign in","submit":"Continue","inputs":[{"index":1,"tag":"input","type":"text","name":"ident","id":"","autocomplete":"","placeholder":"","ariaLabel":"","label":"Phone number or email","inContainer":true,"flags":[]}]}}
-{"version":"passsman/5","type":"native-jev","requestId":"7","jev":{"username":1,"password":2,"signIn":0.75}}
+{"version":"passsman/6","type":"native-ask-jev","requestId":"7","context":{"...":"..."},"form":{"title":"Sign in","submit":"Continue","inputs":[{"index":1,"tag":"input","type":"text","name":"ident","id":"","autocomplete":"","placeholder":"","ariaLabel":"","label":"Phone number or email","inContainer":true,"flags":[]}]}}
+{"version":"passsman/6","type":"native-jev","requestId":"7","jev":{"username":1,"password":2,"signIn":0.75}}
 ```
 
 The reply has input numbers only, or `null`. `signIn` is shown to the user and
@@ -406,8 +406,8 @@ never uses the broker: it keeps its mappings in session storage.
 ## Diagnostics
 
 With `"diagnostics": true` the broker tells the extension so in `native-status`,
-the extension sends `native-diag` events, and the broker writes one journal line for
-each. Read them with `journalctl --user -u passsman-host`. With the default
+the extension sends `native-diag` events, and the broker writes journal lines
+for each. Read them with `journalctl --user -u passsman-host`. With the default
 (`false`), the extension sends nothing, and the broker answers a `native-diag` with
 `diagnostics-off` and writes nothing. A private (incognito) window sends nothing.
 
@@ -420,9 +420,15 @@ label, name, id, value, URL path, item name or key cannot reach the journal.
 
 | Kind | Fields | Journal line |
 | --- | --- | --- |
-| `detect` | `flow`, `groups`, `fields` (`index`, `type`, `role`, `features`) | `diag: detect origin=… flow=login groups=2 fields=[1:text:username:identifier-compound-username 2:password:current-password:]` |
+| `detect` | `flow`, `groups`, `fields` (`index`, `type`, `role`, `features`), `allGroups` (max 8: `flow`, `candidates` (`flow`, `score`), `blockers`, `context`, `fields` with `visible`, `editable`) | `diag: detect origin=… flow=login groups=2 fields=[1:text:username:identifier-compound-username 2:password:current-password:]` plus `diag: detect-group origin=… group=1 flow=login candidates=login:100 blockers= context=login fields=[1:text:username:identifier-compound-username:true:true]` |
 | `fill` | `status`, `reason`, `phase`, `roles`, `targets` | `diag: fill origin=… status=partial reason=changed-group phase=commit roles=username targets=2` |
 | `invalidate` | `why`, `pending`, `mutation` (`type`, `tag`, `attribute`, `added`, `removed`, `relevant`) | `diag: invalidate origin=… why=mutation pending=true mutation=attributes tag=input attribute=name added=0 removed=0 relevant=true` |
+
+A `detect` group lists its selected `flow`, the top 3 `candidates` with scores,
+`blockers`, `context` flags (`login`, `register`, `reset`, `change`,
+`challenge`, `negative`, `mixed`, only the true ones) and its fields with
+`visible` and `editable` as the classifier uses them. `flow=none` with empty
+`fields` means no group was selected; the `detect-group` lines then say why.
 
 `phase` is where the fill stopped: `status`, `list`, `plan`, `prepare`, `approve`,
 `ready`, `release` or `commit`. `roles` lists the roles of the fields that were

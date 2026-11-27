@@ -10,16 +10,22 @@ import (
 )
 
 // Diagnostics: when the host config sets "diagnostics": true, the extension
-// reports short events and the broker writes one journal line for each, with the
-// prefix "diag:". An event holds origins and fixed codes only. It never holds a
-// label, a name, an id, a value, a URL path, an item name or the Jev key. Every
-// code field is checked against a strict pattern, so free text cannot get in.
+// reports short events and the broker writes journal lines for each, with the
+// prefix "diag:". A detect event writes its summary line plus one
+// "diag: detect-group" line per listed group. An event holds origins and fixed
+// codes only. It never holds a label, a name, an id, a value, a URL path, an
+// item name or the Jev key. Every code field is checked against a strict
+// pattern, so free text cannot get in.
 
 const (
 	// DiagPerMinute bounds the events that one session may send in a minute.
-	DiagPerMinute = 20
-	diagWindow    = time.Minute
-	maxDiagFields = 32
+	DiagPerMinute     = 20
+	diagWindow        = time.Minute
+	maxDiagFields     = 32
+	maxDiagGroups     = 8
+	maxDiagCandidates = 3
+	maxDiagBlockers   = 8
+	maxDiagScore      = 10_000
 )
 
 var (
@@ -32,6 +38,7 @@ var diagKinds = []string{"detect", "fill", "invalidate"}
 var diagFlows = append([]string{"none"}, mappingFlows...)
 var diagStatuses = []string{"filled", "partial", "cancelled", "abstained"}
 var diagMutationTypes = []string{"attributes", "childList", "characterData"}
+var diagContextFlags = []string{"login", "register", "reset", "change", "challenge", "negative", "mixed"}
 
 // DiagField is one field of a detection summary.
 type DiagField struct {
@@ -39,6 +46,31 @@ type DiagField struct {
 	Type     string   `json:"type"`
 	Role     *string  `json:"role"`
 	Features []string `json:"features"`
+}
+
+// DiagCandidate is one flow hypothesis with its score.
+type DiagCandidate struct {
+	Flow  string `json:"flow"`
+	Score int    `json:"score"`
+}
+
+// DiagGroupField is one field of a listed group, with visibility flags.
+type DiagGroupField struct {
+	Index    int      `json:"index"`
+	Type     string   `json:"type"`
+	Role     *string  `json:"role"`
+	Features []string `json:"features"`
+	Visible  bool     `json:"visible"`
+	Editable bool     `json:"editable"`
+}
+
+// DiagGroup is one frame group: flow, candidates, blockers, context, fields.
+type DiagGroup struct {
+	Flow       string           `json:"flow"`
+	Candidates []DiagCandidate  `json:"candidates"`
+	Blockers   []string         `json:"blockers"`
+	Context    []string         `json:"context"`
+	Fields     []DiagGroupField `json:"fields"`
 }
 
 // DiagMutation describes one batch of page changes seen during a pending fill.
@@ -57,9 +89,10 @@ type DiagEvent struct {
 	Origin string `json:"origin"`
 	Top    string `json:"top"`
 	// detect
-	Flow   *string     `json:"flow,omitempty"`
-	Groups *int        `json:"groups,omitempty"`
-	Fields []DiagField `json:"fields,omitempty"`
+	Flow      *string     `json:"flow,omitempty"`
+	Groups    *int        `json:"groups,omitempty"`
+	Fields    []DiagField `json:"fields,omitempty"`
+	AllGroups []DiagGroup `json:"allGroups,omitempty"`
 	// fill
 	Status  *string  `json:"status,omitempty"`
 	Reason  *string  `json:"reason,omitempty"`
@@ -109,7 +142,7 @@ func (e DiagEvent) Valid() bool {
 		}
 		return true
 	}
-	detect := has(e.Flow != nil, e.Groups != nil) && e.Fields != nil
+	detect := has(e.Flow != nil, e.Groups != nil) && e.Fields != nil && e.AllGroups != nil
 	fill := has(e.Status != nil, e.Phase != nil, e.Targets != nil) && e.Roles != nil
 	inval := has(e.Why != nil, e.Pending != nil)
 	switch e.Kind {
@@ -117,7 +150,7 @@ func (e DiagEvent) Valid() bool {
 		if !detect || !none(e.Status != nil, e.Reason != nil, e.Phase != nil, e.Roles != nil, e.Targets != nil, e.Why != nil, e.Pending != nil, e.Mutation != nil) {
 			return false
 		}
-		if !slices.Contains(diagFlows, *e.Flow) || *e.Groups < 0 || *e.Groups > 64 || len(e.Fields) > maxDiagFields {
+		if !slices.Contains(diagFlows, *e.Flow) || *e.Groups < 0 || *e.Groups > 64 || len(e.Fields) > maxDiagFields || len(e.AllGroups) > maxDiagGroups {
 			return false
 		}
 		seen := map[int]bool{}
@@ -127,8 +160,32 @@ func (e DiagEvent) Valid() bool {
 			}
 			seen[f.Index] = true
 		}
+		for _, g := range e.AllGroups {
+			if !slices.Contains(mappingFlows, g.Flow) || g.Candidates == nil || len(g.Candidates) > maxDiagCandidates || g.Blockers == nil || !okCodes(g.Blockers, maxDiagBlockers) || g.Context == nil || len(g.Context) > len(diagContextFlags) || g.Fields == nil || len(g.Fields) > maxDiagFields {
+				return false
+			}
+			for _, c := range g.Candidates {
+				if !slices.Contains(mappingFlows, c.Flow) || c.Score < 0 || c.Score > maxDiagScore {
+					return false
+				}
+			}
+			seenCtx := map[string]bool{}
+			for _, flag := range g.Context {
+				if !slices.Contains(diagContextFlags, flag) || seenCtx[flag] {
+					return false
+				}
+				seenCtx[flag] = true
+			}
+			seenField := map[int]bool{}
+			for _, f := range g.Fields {
+				if f.Index < 1 || f.Index > maxDiagFields || seenField[f.Index] || !okCode(f.Type) || !okRole(f.Role) || f.Features == nil || !okCodes(f.Features, 16) {
+					return false
+				}
+				seenField[f.Index] = true
+			}
+		}
 	case "fill":
-		if !fill || !none(e.Flow != nil, e.Groups != nil, e.Fields != nil, e.Why != nil, e.Pending != nil, e.Mutation != nil) {
+		if !fill || !none(e.Flow != nil, e.Groups != nil, e.Fields != nil, e.AllGroups != nil, e.Why != nil, e.Pending != nil, e.Mutation != nil) {
 			return false
 		}
 		if !slices.Contains(diagStatuses, *e.Status) || !okCode(*e.Phase) || (e.Reason != nil && !okCode(*e.Reason)) || *e.Targets < 0 || *e.Targets > 32 || len(e.Roles) > 32 {
@@ -140,7 +197,7 @@ func (e DiagEvent) Valid() bool {
 			}
 		}
 	case "invalidate":
-		if !inval || !none(e.Flow != nil, e.Groups != nil, e.Fields != nil, e.Status != nil, e.Reason != nil, e.Phase != nil, e.Roles != nil, e.Targets != nil) {
+		if !inval || !none(e.Flow != nil, e.Groups != nil, e.Fields != nil, e.AllGroups != nil, e.Status != nil, e.Reason != nil, e.Phase != nil, e.Roles != nil, e.Targets != nil) {
 			return false
 		}
 		if !okCode(*e.Why) {
@@ -186,6 +243,31 @@ func (e DiagEvent) Line() string {
 	}
 }
 
+// GroupLines renders one journal line per listed group. Only validated codes go in.
+func (e DiagEvent) GroupLines() []string {
+	if e.Kind != "detect" {
+		return nil
+	}
+	site := "origin=" + e.Origin
+	if e.Top != e.Origin {
+		site += " top=" + e.Top
+	}
+	lines := make([]string, 0, len(e.AllGroups))
+	for i, g := range e.AllGroups {
+		cands := make([]string, 0, len(g.Candidates))
+		for _, c := range g.Candidates {
+			cands = append(cands, fmt.Sprintf("%s:%d", c.Flow, c.Score))
+		}
+		parts := make([]string, 0, len(g.Fields))
+		for _, f := range g.Fields {
+			parts = append(parts, fmt.Sprintf("%d:%s:%s:%s:%t:%t", f.Index, f.Type, orNone(f.Role), strings.Join(append([]string{}, f.Features...), ","), f.Visible, f.Editable))
+		}
+		lines = append(lines, fmt.Sprintf("diag: detect-group %s group=%d flow=%s candidates=%s blockers=%s context=%s fields=[%s]",
+			site, i+1, g.Flow, strings.Join(cands, ","), strings.Join(append([]string{}, g.Blockers...), ","), strings.Join(append([]string{}, g.Context...), ","), strings.Join(parts, " ")))
+	}
+	return lines
+}
+
 // diagAllow counts one event of the session. It is false past the rate limit.
 func (s *Session) diagAllow() bool {
 	b := s.broker
@@ -206,7 +288,8 @@ func (s *Session) diagAllow() bool {
 	return true
 }
 
-// handleDiag logs one event. It returns a fixed code on failure.
+// handleDiag logs one event: the summary line plus one line per listed group.
+// It returns a fixed code on failure.
 func (s *Session) handleDiag(e DiagEvent) string {
 	if !s.broker.config.Diagnostics {
 		return "diagnostics-off"
@@ -218,6 +301,9 @@ func (s *Session) handleDiag(e DiagEvent) string {
 		return "rate-limited"
 	}
 	s.broker.config.Logf("%s", e.Line())
+	for _, line := range e.GroupLines() {
+		s.broker.config.Logf("%s", line)
+	}
 	return ""
 }
 

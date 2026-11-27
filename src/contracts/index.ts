@@ -2,7 +2,7 @@
  * host broker, and tests. Page observations are deliberately separate from
  * value-bearing host messages. */
 
-export const CONTRACT_VERSION = "passsman/5" as const;
+export const CONTRACT_VERSION = "passsman/6" as const;
 
 export type FieldRole =
   | "username" | "email-identifier" | "current-password" | "new-password"
@@ -76,6 +76,9 @@ export interface FieldObservation extends ElementIdentity, GroupIdentity {
   readonly requiredByMarkup: boolean;
 }
 
+export const GROUP_CONTEXT_FLAGS = ["login", "register", "reset", "change", "challenge", "negative", "mixed"] as const;
+export type GroupContextFlag = typeof GROUP_CONTEXT_FLAGS[number];
+
 export interface GroupAssessment extends GroupIdentity {
   readonly fields: readonly FieldObservation[];
   readonly hypotheses: readonly { flow: AuthFlow; score: number }[];
@@ -83,6 +86,7 @@ export interface GroupAssessment extends GroupIdentity {
   readonly need: CredentialNeed;
   readonly blockers: readonly string[];
   readonly ruleState: RuleState;
+  readonly contextFlags: readonly string[];
 }
 
 export interface FillAssignment {
@@ -266,9 +270,11 @@ export function parseFieldObservation(value: unknown): FieldObservation {
 }
 
 export function parseGroupAssessment(value: unknown): GroupAssessment {
-  const v = strict(value, ["groupHandle", "revision", "fields", "hypotheses", "selectedFlow", "need", "blockers", "ruleState"], 48_000);
+  const v = strict(value, ["groupHandle", "revision", "fields", "hypotheses", "selectedFlow", "need", "blockers", "ruleState", "contextFlags"], 48_000);
   const hypotheses = array(v.hypotheses, "hypotheses", 32).map((item) => { const h = strict(item, ["flow", "score"]); return { flow: oneOf(h.flow, FLOWS, "flow"), score: typeof h.score === "number" && Number.isFinite(h.score) ? h.score : (() => { throw new TypeError("invalid hypothesis score"); })() }; });
-  return { groupHandle: string(v.groupHandle, "groupHandle"), revision: integer(v.revision, "revision"), fields: array(v.fields, "fields", 128).map(parseFieldObservation), hypotheses, selectedFlow: oneOf(v.selectedFlow, FLOWS, "selectedFlow"), need: oneOf(v.need, NEEDS, "need"), blockers: array(v.blockers, "blockers", 32).map((x) => string(x, "blocker", 160)), ruleState: oneOf(v.ruleState, ["unavailable", "heuristic", "blocked", "targeted"], "ruleState") };
+  const contextFlags = array(v.contextFlags, "contextFlags", 7).map((x) => oneOf(x, GROUP_CONTEXT_FLAGS, "contextFlag"));
+  if (new Set(contextFlags).size !== contextFlags.length) throw new TypeError("duplicate context flag");
+  return { groupHandle: string(v.groupHandle, "groupHandle"), revision: integer(v.revision, "revision"), fields: array(v.fields, "fields", 128).map(parseFieldObservation), hypotheses, selectedFlow: oneOf(v.selectedFlow, FLOWS, "selectedFlow"), need: oneOf(v.need, NEEDS, "need"), blockers: array(v.blockers, "blockers", 32).map((x) => string(x, "blocker", 160)), ruleState: oneOf(v.ruleState, ["unavailable", "heuristic", "blocked", "targeted"], "ruleState"), contextFlags };
 }
 
 export function parseFillPlan(value: unknown): FillPlan {

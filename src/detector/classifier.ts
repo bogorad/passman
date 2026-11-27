@@ -75,6 +75,13 @@ function context(features: GroupFeatures): { login: boolean; register: boolean; 
   };
 }
 
+/** Context flags as fixed codes, only the true ones, in stable order. These are
+ * the only group-text signals that diagnostics may report. Never the text. */
+export function contextFlags(features: GroupFeatures): readonly string[] {
+  const ctx = context(features);
+  return (['login', 'register', 'reset', 'change', 'challenge', 'negative', 'mixed'] as const).filter((flag) => ctx[flag]);
+}
+
 /** Explainable development scores; these are not calibrated probabilities. */
 export function classifyField(features: FieldFeatures, group: GroupFeatures = { text: [] }): RoleResult {
   const scores: Partial<Record<FieldRole, number>> = {};
@@ -218,7 +225,7 @@ export function classifyGroup(fields: readonly FieldObservation[], features: Gro
     : current ? 'current-secret-requested' : fresh || confirmation ? 'new-secret-requested'
     : otp || role('recovery-code') ? 'one-time-secret-requested' : selectedFlow === 'identifier-first' ? 'identifier-only'
     : 'no-secret-control-observed';
-  return { groupHandle: first.groupHandle, revision: first.revision, fields, hypotheses, selectedFlow, need, blockers: [...new Set(blockers)], ruleState: 'heuristic' };
+  return { groupHandle: first.groupHandle, revision: first.revision, fields, hypotheses, selectedFlow, need, blockers: [...new Set(blockers)], ruleState: 'heuristic', contextFlags: contextFlags(features) };
 }
 
 export type AssignmentResult = { readonly assignments: readonly FillAssignment[]; readonly reason: string | null };

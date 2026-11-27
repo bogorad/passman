@@ -399,7 +399,7 @@ Remote executable rules and DOM inference are excluded.
 
 Native messaging uses UTF-8 JSON with a four-byte little-endian length prefix
 on Linux. The [TypeScript contract](src/contracts/broker.ts) and
-[Go protocol](native/protocol.go) use literal version `passsman/5` and a
+[Go protocol](native/protocol.go) use literal version `passsman/6` and a
 64,000-byte limit. Validate fields, types, enums, origins, duplicate keys, and
 unknown keys before host operations. Malformed transport ends the connection.
 Reserve stdout for frames.
@@ -418,7 +418,7 @@ lists the message types and error codes.
 | Filled (`native-filled`) | Grant ID, the fill status (`filled`, `partial`, `cancelled`, `abstained`), and the handles that were written. No value. Sent after the page reports the result. | An empty acknowledgement, or a fixed error code. The broker runs `rbw code` only when the item has TOTP and the password handle was written. The reply never holds the code. |
 | Ask Jev (`native-ask-jev`) | Context and the payload of one frame: labels, names, types, flags. No value, URL or site name. | `native-jev`: input numbers for username and password (or `null`) and the sign-in probability, or `jev-unavailable` or `jev-no-fields`. |
 | Mappings (`native-mappings-list`, `native-mapping-put`, `native-mapping-delete`) | An optional origin and cursor; one mapping definition; or a mapping ID. | `native-mappings` (a page of definitions and `next`), `native-mapping-saved`, `native-mapping-deleted`, or `mappings-unavailable`, `mappings-full`. |
-| Diagnostics (`native-diag`) | One event of a fixed kind: origins and fixed codes only. Sent only when the status says `diagnostics: true`. | `native-diagnosed`, `diagnostics-off`, or `rate-limited`. |
+| Diagnostics (`native-diag`) | One event of a fixed kind: origins and fixed codes only. A `detect` event reports every group of the frame (max 8) with flow, top 3 candidates and scores, blockers, context flags and field visibility. Sent only when the status says `diagnostics: true`. | `native-diagnosed`, `diagnostics-off`, or `rate-limited`. |
 | Cancel (`native-cancel`) | Grant identity. | Cancellation result. |
 | Active tab URL | Broker to extension: `native-active-origin-query`. | Extension to broker: `native-active-origin` with the fragment-free URL and focus time, or `null`. The broker uses it once for the explorer filter and returns its origin as the Dux label. |
 

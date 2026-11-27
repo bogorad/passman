@@ -13,7 +13,7 @@ test("accepts a bounded secret-free observation", () => {
   const parsed = parseObservation({ version: CONTRACT_VERSION, type: "observation", context: {
     tabId: 1, frameId: 0, documentId: "doc-1", registeredNonce: "nonce-1", navigationEpoch: 1,
     topOrigin: "https://example.test", frameOrigin: "https://example.test", privateContext: false,
-  }, assessment: { groupHandle: "group-1", revision: 1, fields: [field], hypotheses: [{ flow: "login", score: 1 }], selectedFlow: "login", need: "current-secret-requested", blockers: [], ruleState: "heuristic" } });
+  }, assessment: { groupHandle: "group-1", revision: 1, fields: [field], hypotheses: [{ flow: "login", score: 1 }], selectedFlow: "login", need: "current-secret-requested", blockers: [], ruleState: "heuristic", contextFlags: ["login"] } });
   assert.equal(parsed.assessment.fields[0]?.semanticRole, "username");
 });
 

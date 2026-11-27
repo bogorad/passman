@@ -21,7 +21,7 @@ function field(role: FieldRole, handle: string = role): FieldObservation {
 
 function group(flow: AuthFlow, roles: readonly FieldRole[]): GroupAssessment {
   return { groupHandle: 'group', revision: 1, fields: roles.map((role) => field(role)),
-    hypotheses: [{ flow, score: 100 }], selectedFlow: flow, need: 'unknown', blockers: [], ruleState: 'heuristic' };
+    hypotheses: [{ flow, score: 100 }], selectedFlow: flow, need: 'unknown', blockers: [], ruleState: 'heuristic', contextFlags: [] };
 }
 
 function selection(flow: AuthFlow = 'password-change'): FlowSelection {
