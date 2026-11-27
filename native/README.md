@@ -339,8 +339,8 @@ A saved URI matches the frame URL by its type:
 
 | Type | Name | Rule |
 | --- | --- | --- |
-| 0 | Base domain | Same scheme. Same registrable domain by the Public Suffix List. An IP address or a host with no registrable domain must be the same host. |
-| 1 | Host | Same scheme, host, and effective port. |
+| 0 | Base domain | Same scheme, or saved `http` and frame `https` (upgrade). Saved `https` and frame `http` never match. Same registrable domain by the Public Suffix List. An IP address or a host with no registrable domain must be the same host. |
+| 1 | Host | Same scheme rule as type 0. Same host and port. A saved URI with no port uses the default port of the frame scheme. An explicit saved port must equal the frame port. |
 | 2 | Starts with | The frame URL starts with the saved URI. |
 | 3 | Exact | The frame URL equals the saved URI. |
 | 4 | Regular expression | The saved URI is a Go `regexp` (RE2) pattern that matches the frame URL. A pattern that does not compile, or is longer than 1,024 bytes, does not match. |

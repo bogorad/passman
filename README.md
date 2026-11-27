@@ -26,7 +26,9 @@ what the code supports today.
    An item matches when one of its saved URIs matches the page URL by the
    Bitwarden match type of that URI: Base domain, Host, Starts with, Exact,
    Regular expression, or Never. A saved URI with no match type uses the
-   default, Base domain. Only `http` and `https` URIs can match. Chrome sends
+   default, Base domain. Only `http` and `https` URIs can match. For Base domain and Host, the scheme
+   must be the same, or the saved URI is `http` and the page is `https`. A saved
+   `https` URI never matches an `http` page. Chrome sends
    the frame URL without the `#fragment`. The broker uses it for that one
    lookup and never logs or keeps it.
 2. Pick an identity. The extension sends its ID and the frame URL to the

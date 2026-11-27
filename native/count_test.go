@@ -139,8 +139,8 @@ func TestRBWCountEqualsMatchItems(t *testing.T) {
 			t.Fatalf("%s: count %d items %d %v", origin, n, len(items), err)
 		}
 	}
-	if n, _ := r.Count(context.Background(), "https://example.test", "https://example.test"+"/login"); n != 5 {
-		t.Fatal("expected 5 for base domain", n)
+	if n, _ := r.Count(context.Background(), "https://example.test", "https://example.test"+"/login"); n != 6 {
+		t.Fatal("expected 6 for base domain (incl. http upgrade)", n)
 	}
 }
 

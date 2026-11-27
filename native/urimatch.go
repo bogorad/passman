@@ -145,7 +145,11 @@ func parseSaved(saved string) (savedRef, bool) {
 	return ref, true
 }
 
-func sameScheme(s savedRef, f frameRef) bool { return s.schemeless || s.scheme == f.scheme }
+// sameScheme allows the same scheme, or a saved http URI on an https frame
+// (an upgrade). A saved https URI never matches an http frame.
+func sameScheme(s savedRef, f frameRef) bool {
+	return s.schemeless || s.scheme == f.scheme || (s.scheme == "http" && f.scheme == "https")
+}
 
 // sameBaseDomain compares registrable domains. An IP address, or a host with
 // no registrable domain (for example localhost), matches only the same host.
@@ -189,9 +193,6 @@ func uriMatches(saved string, t MatchType, re *regexp.Regexp, f frameRef) bool {
 		port := s.port
 		if port == "" {
 			port = defaultPort(f.scheme)
-			if !s.schemeless {
-				port = defaultPort(s.scheme)
-			}
 		}
 		return s.host == f.host && port == f.port
 	case MatchStartsWith, MatchExact:

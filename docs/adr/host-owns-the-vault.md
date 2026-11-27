@@ -10,7 +10,9 @@ a revealed or copied password or custom field value (see
 the Bitwarden match type of each saved URI; Chrome sends the frame URL
 without the fragment; the broker keeps a metadata index in memory. The
 earlier reason for exact-origin matching was wrong: the `rbw` cache gives
-the match types without a password read.
+the match types without a password read. Revised 2026-11-27: after a login
+fill of an item with TOTP, the broker copies the current one-time code to
+the clipboard through Dux.
 
 ## Decision
 
@@ -32,9 +34,9 @@ Passman fills logins in Google Chrome on the desktop. It has three parts:
 ### Matching
 
 The broker keeps a match index in memory. For each item it holds the ID,
-name, username, folder, custom field names, and each saved URI with its
-Bitwarden match type. The index never holds a password, notes, a TOTP
-secret, a passkey or a custom field value.
+name, username, folder, custom field names, a flag that tells if the item
+has TOTP, and each saved URI with its Bitwarden match type. The index never
+holds a password, notes, a TOTP secret, a passkey or a custom field value.
 
 The broker builds the index from two sources:
 
@@ -42,8 +44,9 @@ The broker builds the index from two sources:
   no password.
 - The `rbw` cache file (`$XDG_CACHE_HOME/rbw/*.json`) gives the
   `match_type` of each URI as plain data. In that file the URIs and all
-  secrets stay encrypted. The broker reads only the item IDs and the
-  `match_type` values. It decrypts nothing.
+  secrets stay encrypted. The broker reads only the item IDs, the
+  `match_type` values, and whether the encrypted `totp` field is null. It
+  decrypts nothing.
 
 The broker joins the two sources by item ID and URI position. It checks
 that they agree: the same item IDs and the same URI count for each item.
@@ -63,13 +66,19 @@ A saved URI matches the frame URL by its match type:
 
 | Type | Name | Match rule |
 |---|---|---|
-| `0` | Base domain | Same scheme and same registrable domain (Public Suffix List, `golang.org/x/net/publicsuffix`). |
-| `1` | Host | Same scheme, host and port. |
+| `0` | Base domain | Allowed scheme (see below) and same registrable domain (Public Suffix List, `golang.org/x/net/publicsuffix`). |
+| `1` | Host | Allowed scheme (see below), same host and same port. A saved URI with no port uses the default port of the frame scheme. |
 | `2` | Starts with | The frame URL starts with the saved URI. |
 | `3` | Exact | The frame URL is equal to the saved URI. |
 | `4` | Regular expression | The saved URI is a Go `regexp` (RE2) that matches the frame URL. A pattern that does not compile does not match. |
 | `5` | Never | No match. |
 | none | Default | The default type from the broker configuration. The default is Base domain, as in Bitwarden. |
+
+Allowed scheme for Base domain and Host: the same scheme, or a saved `http`
+URI on an `https` frame. Chrome upgrades many `http` sites to `https`, and
+Bitwarden fills there too. A saved `https` URI never matches an `http`
+frame, so a password does not go to an unencrypted page. A saved URI with
+no scheme matches both.
 
 Only `http` and `https` URIs can match. Other URIs, for example
 `androidapp://`, do not match. Bitwarden equivalent domains are not used.
@@ -83,17 +92,25 @@ Only `http` and `https` URIs can match. Other URIs, for example
 3. The broker asks Dux Shell to show a popup. The popup drops down from the
    Passman vault icon in the Dux bar. It shows the item name and
    the site. It asks for the vault PIN when the icon is yellow (see
-   [vault-states-and-pin](vault-states-and-pin.md)).
+   [vault-states-and-pin](vault-states-and-pin.md)). When the item has
+   TOTP, the popup also says: "The one-time code goes to the clipboard."
 4. The user approves or denies in the popup. Every fill needs this approval,
    also when only one identity matches.
 5. After approval the broker reads the values with `rbw` and sends them to the
    extension. The extension fills the form one time. It does not submit it.
+6. When the item has TOTP and the extension reports that the password field
+   was filled, the broker runs `rbw code <id>`. It sends only the current
+   code to the Dux plugin. Dux copies it to the clipboard and clears the
+   clipboard after the `clipboardClear` time of the plugin. Chrome never
+   gets the code. The fill does not fill a one-time code field.
 
 ### Dux
 
 Dux Shell is UI only. It shows the icon, the fill popup and the vault
 explorer. It never runs `rbw get`. For a fill, it returns the user's answer
 and the PIN. It never receives the values that a fill releases to Chrome.
+After a fill of an item with TOTP, it receives the current one-time code
+only to copy it to the clipboard. It never receives the TOTP secret.
 In the explorer, it may receive item metadata (name, username, URIs, folder),
 the notes and custom field names of an opened item, and, on a reveal or copy
 action, one password or one custom field value (see
@@ -156,9 +173,13 @@ installed relay executable.
 - The Zenity dialogs are not part of the target design. The room-specific
   peer policy and configuration of the current bridge are removed.
 - Passkeys and WebAuthn are out of scope.
+- The one-time code is in the clipboard until the clear time. Any program of
+  the desktop user can read it there. A TOTP secret in the same vault as the
+  password makes the two factors into one if the vault leaks. Bitwarden
+  allows this too.
 
 ## Not in version 1
 
 Password generation and save (see [password-generation](password-generation.md)),
-save/update of typed passwords, editing in the explorer, one-time codes,
-Chromium, Firefox.
+save/update of typed passwords, editing in the explorer, filling a one-time
+code into a page field, Chromium, Firefox.

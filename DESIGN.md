@@ -22,7 +22,9 @@ Each row shows the item name exactly as `rbw list --raw` returns it in
 An item matches when one of its saved URIs matches the recipient frame URL by
 the Bitwarden match type of that URI (Base domain, Host, Starts with, Exact,
 regular expression, Never). A URI with no match type uses the default, Base
-domain. Only `http` and `https` URIs can match. The broker keeps a match index
+domain. Only `http` and `https` URIs can match. For Base domain and Host, the
+scheme must be the same, or the saved URI is `http` and the frame is `https`
+(upgrade). A saved `https` URI never matches an `http` frame. The broker keeps a match index
 in memory: ID, name, user name, folder, custom field names, and each URI with
 its match type. It never holds a password, notes, a TOTP secret, a passkey, or
 a custom field value. The index comes from `rbw list --raw` joined with the

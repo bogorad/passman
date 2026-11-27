@@ -89,7 +89,9 @@ See the [vault states and PIN ADR](docs/adr/vault-states-and-pin.md).
   Navigation or disconnect cancels pending work. A fresh context needs fresh approval.
 - The [broker](native/broker.go) matches the frame URL against each saved URI by
   its Bitwarden match type (Base domain, Host, Starts with, Exact, regular
-  expression, Never). Both schemes must be `http` or `https`. It approves only
+  expression, Never). Both schemes must be `http` or `https`. For Base domain and Host, the schemes
+  must be the same, or the saved URI is `http` and the frame is `https`. A
+  downgrade never matches. It approves only
   an ID that matches the URL for the frame origin. It binds release to the plan, context, and item
   revision. It consumes the grant before extraction and checks state again.
   Denial or stale authorization stops release.
