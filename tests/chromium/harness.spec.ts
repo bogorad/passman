@@ -352,7 +352,7 @@ for (const [key, username, password] of simpleLogins) {
       const groups = result.groups.filter((group) => group.selectedFlow === 'login');
       expect(groups).toHaveLength(1);
       const group = groups[0]!;
-      const roles = Object.fromEntries(group.fields.map((field) => [field.fixtureId, field.semanticRole]));
+      const roles = Object.fromEntries(group.fields.filter((field) => field.fixtureId).map((field) => [field.fixtureId, field.semanticRole]));
       expect(roles[username]).toBe('username');
       expect(roles[password]).toBe('current-password');
       const assigned = group.assignment.assignments.map((assignment) => ({
@@ -362,6 +362,64 @@ for (const [key, username, password] of simpleLogins) {
       expect(assigned).toEqual([{ id: username, source: 'username' }, { id: password, source: 'saved-password' }]);
       expect(JSON.stringify(result)).not.toContain('fixture-person@example.invalid');
       expect(group.fields.every((field) => !('value' in field))).toBe(true);
+    } finally { await page.close(); }
+  });
+}
+
+const submitCountOf = (page: import('@playwright/test').Page) => page.evaluate(() => (window as unknown as { fixtureSubmitCount: number }).fixtureSubmitCount);
+
+test('behavior: F15/russian-table', async () => {
+  const page = await context.newPage();
+  const url = `${server.origin}/?id=F15&variant=russian-table`;
+  try {
+    await page.goto(url);
+    const result = await settled(url);
+    expect(result.groups).toHaveLength(1);
+    const group = result.groups[0]!;
+    expect(group.selectedFlow).toBe('login');
+    const roles = Object.fromEntries(group.fields.filter((field) => field.fixtureId).map((field) => [field.fixtureId, field.semanticRole]));
+    expect(roles).toEqual({ who: 'username', secret: 'current-password' });
+    expect(group.fields.find((field) => field.fixtureId === 'who')!.featureIds).toContain('identifier-compound-username');
+    expect((await command(url, { type: 'engine:prepare' })).status).toBe('prepared');
+    expect((await command(url, { type: 'engine:commit' })).status).toBe('filled');
+    await expect(page.locator('#who')).toHaveValue('fixture-person@example.invalid');
+    await expect(page.locator('#secret')).toHaveValue('Fixture-Current-Secret-42');
+    expect(await submitCountOf(page)).toBe(0);
+  } finally { await page.close(); }
+});
+
+test('behavior: F15/russian-registration', async () => {
+  const page = await context.newPage();
+  const url = `${server.origin}/?id=F15&variant=russian-registration`;
+  try {
+    await page.goto(url);
+    const group = (await settled(url)).groups[0]!;
+    expect(group.selectedFlow).toBe('registration');
+    const roles = Object.fromEntries(group.fields.filter((field) => field.fixtureId).map((field) => [field.fixtureId, field.semanticRole]));
+    expect(roles).toEqual({ r1: null, r2: 'username', r3: 'new-password', r4: 'confirm-new-password' });
+    expect(group.assignment.assignments).toEqual([]);
+    expect((await command(url, { type: 'engine:prepare' })).status).toBe('abstained');
+    for (const id of ['r1', 'r2', 'r3', 'r4']) await expect(page.locator(`#${id}`)).toHaveValue('');
+    expect(await submitCountOf(page)).toBe(0);
+  } finally { await page.close(); }
+});
+
+for (const [variant, decoy, decoyId] of [['captcha-row', 'captcha_login', 'c1'], ['search-row', 'searchuser', 's1']] as const) {
+  test(`behavior: F15/${variant}`, async () => {
+    const page = await context.newPage();
+    const url = `${server.origin}/?id=F15&variant=${variant}`;
+    try {
+      await page.goto(url);
+      const group = (await settled(url)).groups[0]!;
+      const roles = Object.fromEntries(group.fields.filter((field) => field.fixtureId).map((field) => [field.fixtureId, field.semanticRole]));
+      expect(roles).toEqual({ [decoyId]: null, p1: 'current-password' });
+      expect(group.selectedFlow).toBe('reauthentication');
+      expect(group.assignment.assignments.map((assignment) => assignment.source)).toEqual(['saved-password']);
+      expect((await command(url, { type: 'engine:prepare' })).status).toBe('prepared');
+      expect((await command(url, { type: 'engine:commit' })).status).toBe('filled');
+      await expect(page.locator(`[name=${decoy}]`)).toHaveValue('');
+      await expect(page.locator('#p1')).toHaveValue('Fixture-Current-Secret-42');
+      expect(await submitCountOf(page)).toBe(0);
     } finally { await page.close(); }
   });
 }

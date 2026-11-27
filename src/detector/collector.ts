@@ -57,6 +57,23 @@ function naming(element: Element): string[] {
   return labels;
 }
 
+/** Previous table cell in the same row, for fields with no native or ARIA label.
+ * The cell must hold no form control, the field's own cell must hold no other
+ * visible control, and header-section rows are skipped. Text is capped at 128. */
+function rowLabel(element: Element): string[] {
+  if (!isControl(element) || (element.tagName === 'INPUT' && (element as HTMLInputElement).type === 'hidden')) return [];
+  const cell = element.closest('td,th');
+  const row = cell?.parentElement;
+  if (!cell || !row || row.tagName !== 'TR' || row.parentElement?.tagName === 'THEAD') return [];
+  const own = Array.from(cell.querySelectorAll('input,select,textarea,button'))
+    .filter((control) => !(control.tagName === 'INPUT' && (control as HTMLInputElement).type === 'hidden'));
+  if (own.length !== 1) return [];
+  const previous = cell.previousElementSibling;
+  if (!previous || !['TD', 'TH'].includes(previous.tagName) || previous.querySelector('input,select,textarea,button')) return [];
+  const text = shortText(previous).slice(0, 128);
+  return text ? [text] : [];
+}
+
 /** Follow assigned slots without inventing native form associations. */
 export function composedParent(element: Element): Element | null {
   if (element.assignedSlot) return element.assignedSlot;
@@ -97,6 +114,7 @@ function fieldFeatures(element: Element, rootControls: ReadonlyMap<Document | Sh
   const labels = naming(element);
   const identifiers = [element.getAttribute('id') ?? '', element.getAttribute('name') ?? ''];
   const hints = [element.getAttribute('placeholder') ?? '', element.getAttribute('title') ?? ''];
+  const rowLabels = labels.some((label) => label.trim()) ? [] : rowLabel(element);
   const root = scopeFor(element);
   if (root.nodeType === 11 && (rootControls.get(root)?.length ?? 0) === 1) {
     const host = (root as ShadowRoot).host;
@@ -113,7 +131,7 @@ function fieldFeatures(element: Element, rootControls: ReadonlyMap<Document | Sh
   return {
     autocomplete: parseAutocomplete(element.getAttribute('autocomplete')),
     inputType: input?.type ?? null,
-    labels, identifiers, hints,
+    labels, identifiers, hints, rowLabels,
     maxLength: input && input.maxLength >= 0 ? input.maxLength : null,
     inputMode: input?.inputMode ?? '',
   };

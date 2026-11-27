@@ -34,6 +34,45 @@ const slots = (length: number, prefix = 'otp') =>
 const shadowSetup = (mode: 'open' | 'closed', inner = login(), host = 'host') =>
   `document.getElementById(${JSON.stringify(host)}).attachShadow({mode:${JSON.stringify(mode)}}).innerHTML=${JSON.stringify(inner)};`;
 
+/** Russian table forms with no label elements. The row text is the only label.
+ * Ids are neutral on purpose: the name attribute must carry the evidence. */
+function russianTable(variant: string): { body: string; setup: string } {
+  const row = (label: string, input: string) => `<tr><td>${label}</td><td>${input}</td></tr>`;
+  const submit = (value: string) => `<tr><td colspan=2><input class=button type=submit name="submit" value="${value}"></td></tr>`;
+  switch (variant) {
+    case 'russian-table':
+      return {
+        body: '<form action="misc.cgi" method="post"><input type=hidden name="action" value="dologin"><table><tr><td colspan=2><b>Введите Ваши данные для входа</b></td></tr>'
+          + row('Введите Ваше имя', '<input type=text id="who" name="inmembername" value="" size=20>')
+          + row('Введите Ваш пароль', '<input type=password id="secret" name="inpassword" value="" size=20><input type=hidden name="ref" value="https://example.test/board.cgi">')
+          + submit('Вход') + '</table></form>',
+        setup: 'var el=document.querySelector(\'input[name="inpassword"]\'); if(el) el.setAttribute(\'name\', el.getAttribute(\'name\')+"9d13");',
+      };
+    case 'russian-registration':
+      return {
+        body: '<form action="register.cgi" method="post"><table>'
+          + row('Ваше имя', '<input type=text id="r1" name="x1">') + row('Логин', '<input type=text id="r2" name="x2">')
+          + row('Пароль', '<input type=password id="r3" name="x3">') + row('Повторите пароль', '<input type=password id="r4" name="x4">')
+          + submit('Регистрация') + '</table></form>',
+        setup: '',
+      };
+    case 'captcha-row':
+      return {
+        body: '<form action="misc.cgi" method="post"><table>'
+          + row('Введите код с картинки', '<input type=text id="c1" name="captcha_login">') + row('Пароль', '<input type=password id="p1" name="pw">')
+          + submit('Вход') + '</table></form>',
+        setup: '',
+      };
+    default:
+      return {
+        body: '<form action="misc.cgi" method="post"><table>'
+          + row('Поиск по форуму', '<input type=text id="s1" name="searchuser">') + row('Пароль', '<input type=password id="p1" name="pw">')
+          + submit('Вход') + '</table></form>',
+        setup: '',
+      };
+  }
+}
+
 export function fixturePage(id: ScenarioId, variant: string): FixturePage {
   const spec = corpus.find((row) => row.id === id);
   if (!spec || !spec.variants.includes(variant)) throw new Error(`Unknown fixture ${id}/${variant}`);
@@ -62,7 +101,10 @@ export function fixturePage(id: ScenarioId, variant: string): FixturePage {
     case 'F12': body = login(control('user', 'Username', 'autocomplete="off"') + control('password', 'Password', 'type="password" autocomplete="off"'), 'autocomplete="off"'); break;
     case 'F13': body = login(control('user', 'Username', 'autocomplete="username"') + control('password', 'Password', `type="password" autocomplete="${variant === 'unknown-token' ? 'imaginary current-password' : variant === 'wrong-token-order' ? 'current-password section-login' : 'current-password new-password'}"`)); break;
     case 'F14': body = variant === 'sectioned' ? login(control('user', '', 'autocomplete="section-login username"') + control('password', '', 'type="password" autocomplete="section-login current-password"')) : login(control('user', 'Username', `autocomplete="${variant === 'webauthn-last' ? 'username webauthn' : 'webauthn username'}"`)); break;
-    case 'F15': body = variant === 'negative-near-match' ? `<form><h2>Buscar contacto</h2>${control('search', 'Nombre de producto', 'type="search"')}</form>` : login(control('user', 'Nombre de usuario') + control('password', variant === 'spanish' ? 'Contraseña' : 'Password', 'type="password"')); break;
+    case 'F15':
+      if (['russian-table', 'russian-registration', 'captcha-row', 'search-row'].includes(variant)) ({ body, setup } = russianTable(variant));
+      else body = variant === 'negative-near-match' ? `<form><h2>Buscar contacto</h2>${control('search', 'Nombre de producto', 'type="search"')}</form>` : login(control('user', 'Nombre de usuario') + control('password', variant === 'spanish' ? 'Contraseña' : 'Password', 'type="password"'));
+      break;
     case 'F16': body = login(control('user', 'Username', `class="${variant === 'utility-class' ? 'duration-300 transition-opacity' : 'layout-alpha'}"`) + password()); break;
     case 'G01': body = `<div role="dialog" aria-label="Sign in"><h2>Sign in</h2>${user()}${password()}<button>Sign in</button></div><input type="search" aria-label="Outside search">`; break;
     case 'G02': body = login() + `<form id="second"><h2>Other account sign in</h2>${control('user2', 'Username', 'autocomplete="username"')}${control('password2', 'Password', 'type="password" autocomplete="current-password"')}<button>Sign in</button></form>`; steps.push(`Select ${variant === 'select-first' ? 'login' : variant === 'select-second' ? 'second' : 'neither'} group through extension-owned UI.`); break;

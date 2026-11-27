@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { FieldObservation, FieldRole } from '../contracts/index.js';
-import { assignFields, classifyField, classifyGroup, normalizeText, parseAutocomplete, selectGroup } from './index.js';
+import { assignFields, classifyField, classifyGroup, compoundIdentifierRole, normalizeText, parseAutocomplete, selectGroup } from './index.js';
 
 test('autocomplete respects ordering, contact grammar and WebAuthn position', () => {
   assert.deepEqual(parseAutocomplete('section-login username webauthn'), { valid: true, section: 'section-login', detail: 'username', webauthn: true });
@@ -120,4 +120,75 @@ test('OTP slots preserve document order and unsupported counts abstain', () => {
   assert.equal(slots.selectedFlow, 'otp-challenge');
   assert.deepEqual(assignFields(slots, 'otp').assignments.map((entry) => entry.handle), ['slot0', 'slot1', 'slot2', 'slot3', 'slot4', 'slot5']);
   assert.equal(assignFields({ ...slots, fields: slots.fields.slice(0, 5) }, 'otp').reason, 'unsupported-otp-topology');
+});
+
+const named = (name: string, inputType = 'text') => ({
+  autocomplete: parseAutocomplete(null), inputType, labels: [], identifiers: ['', name], hints: [], maxLength: null, inputMode: '',
+});
+const rowLabeled = (text: string, inputType = 'text') => ({ ...named('', inputType), rowLabels: [text] });
+
+test('compound id and name ending with a login word becomes username or email', () => {
+  for (const name of ['inmembername', 'loginname', 'usrname', 'UserLogin', 'nombreusuario', 'nick', 'user_name9', 'logon']) {
+    assert.equal(classifyField(named(name)).semanticRole, 'username', name);
+    assert.equal(classifyField(named(name)).roleScores.username, 35, name);
+  }
+  for (const name of ['usermail', 'correo', 'e-mail', 'EMAIL']) assert.equal(classifyField(named(name)).semanticRole, 'email-identifier', name);
+  assert(classifyField(named('inmembername')).featureIds.includes('identifier-compound-username'));
+});
+
+test('compound names that only contain a login word stay without a role', () => {
+  for (const name of ['user_phone', 'user_address', 'member_since', 'billing_account', 'remember_login', 'searchuser', 'firstname', 'newusername', 'confirm_login',
+    'lastlogin', 'fullname', 'display_name', 'realname', 'captcha_login', 'given_name', 'family_name', 'x17', '']) {
+    assert.equal(compoundIdentifierRole(name), null, name);
+    assert.equal(classifyField(named(name)).semanticRole, null, name);
+  }
+});
+
+test('the reject list stops the compound rule only', () => {
+  assert.equal(compoundIdentifierRole('repeat_email'), null);
+  assert(!classifyField(named('repeat_email')).featureIds.includes('identifier-compound-email-identifier'));
+});
+
+test('compound evidence has one identifier vote and cannot override a password', () => {
+  const both = classifyField({ ...named('username'), identifiers: ['username', 'loginname'] });
+  assert.equal(both.roleScores.username, 35);
+  assert.equal(classifyField(named('userlogin', 'password')).semanticRole, 'current-password');
+});
+
+test('previous table cell label is a separate row-label source', () => {
+  const role = classifyField(rowLabeled('Электронная почта'));
+  assert.equal(role.semanticRole, 'email-identifier');
+  assert(role.featureIds.includes('localized:ru.email-full'));
+  assert.equal(classifyField(rowLabeled('Введите Ваш пароль', 'password')).semanticRole, 'current-password');
+  assert.equal(classifyField(rowLabeled('Введите Ваше имя')).semanticRole, null);
+});
+
+test('Cyrillic and Spanish form words are detected in group context', () => {
+  const password = field('p', 'current-password');
+  for (const word of ['Вход', 'Войти', 'Авторизация', 'Iniciar sesión', 'Entrar', 'Acceder']) {
+    const login = classifyGroup([field('u', 'username'), password], { text: [word] });
+    assert.equal(login.selectedFlow, 'login', word);
+    assert.deepEqual(login.blockers, [], word);
+  }
+  for (const word of ['Регистрация', 'Зарегистрироваться', 'Registrarse', 'Crear cuenta']) {
+    const signup = classifyGroup([field('u', 'username'), field('n', 'new-password')], { text: [word] });
+    assert.equal(signup.selectedFlow, 'registration', word);
+  }
+  // Near misses: the word must stand alone.
+  for (const word of ['Входной', 'Подвход', 'Регистрационный', 'Entrarse']) {
+    assert.equal(classifyGroup([field('p', 'current-password')], { text: [word] }).selectedFlow, 'reauthentication', word);
+  }
+  // A Cyrillic registration word turns an unlabeled password into a new password.
+  const labelled = (text: string) => classifyField({ ...features('Пароль', null, 'password') }, { text: [text] }).semanticRole;
+  assert.equal(labelled('Регистрация'), 'new-password');
+  assert.equal(labelled('Вход'), 'current-password');
+});
+
+test('new Russian and Spanish vocabulary maps to the identifier roles', () => {
+  const expected: [string, FieldRole][] = [['Логин', 'username'], ['Пользователь', 'username'], ['Ник', 'username'], ['Никнейм', 'username'],
+    ['Почта', 'email-identifier'], ['Эл. почта', 'email-identifier'], ['Электронная почта', 'email-identifier'], ['Correo', 'email-identifier'],
+    ['Correo electrónico', 'email-identifier'], ['Повторите пароль', 'confirm-new-password'], ['Contrasena', 'current-password']];
+  for (const [label, role] of expected) assert.equal(classifyField(features(label)).semanticRole, role, label);
+  // Bare first-name words are not usernames.
+  for (const label of ['Имя', 'Ваше имя', 'Введите Ваше имя']) assert.equal(classifyField(features(label)).semanticRole, null, label);
 });

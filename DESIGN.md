@@ -155,6 +155,37 @@ WebAuthn context. Malformed tokens are weak hints. Combine them with native
 labels, tree-scoped ARIA, identifiers, headings, submitter text, input type,
 and reviewed localized terms. Keep explainable evidence codes.
 
+Row label: when a field has no native or ARIA label, use the text of the
+previous `td` or `th` in the same table row. That cell must hold no form
+control. Cut the text at 128 characters. Skip rows in `thead`, and skip a
+field whose own cell holds another visible control. This is a separate
+evidence source (`row-label`, weight 25). Do not use a lone text input before
+a password as a username. Search and captcha boxes would match it.
+
+Compound names: join the normalized `id` and `name`, and drop digits and
+separators. The joined name is a username when it ENDS with `user`, `usr`,
+`member`, `login`, `logon`, `nick`, `uname`, or `usuario`, with an optional
+`name` or `id`. It is an email field when it ends with `mail`, `email`, or
+`correo`. No role comes from this rule when the joined name holds `new`,
+`confirm`, `repeat`, `retype`, `first`, `last`, `full`, `given`, `family`,
+`display`, `real`, `search`, `captcha`, or `remember`. This is identifier
+evidence with the same weight as other `id` and `name` evidence (25), one vote
+per source. Match the end of the joined name, not single words. Word matching
+made `user_phone`, `member_since`, and `remember_login` usernames.
+
+Word boundaries: JavaScript `\b` is ASCII only. It never matches next to
+Cyrillic or accented letters. Match whole words with the Unicode lookarounds
+`(?<![\p{L}\p{N}])` and `(?![\p{L}\p{N}])` and the `u` flag. Do not use `\b`
+on any word that can hold non-ASCII letters. Form words in English, Russian,
+and Spanish use this match.
+
+Vocabulary policy: add a localized phrase only with its own positive and
+negative example in `LOCALIZED_PATTERNS`. Match whole phrases. Do not add bare
+first-name words such as Russian `имя`. They name a person, not an account.
+Advisory TypeSafe (Jev) checks gave weak signals for some phrases (for
+example `пользователь`, `ник`). The fixtures decide. Weak phrases still need
+login context in the group to produce a fill.
+
 Use native `.form` ownership, including external controls. Split large forms
 into bounded semantic groups and preserve autocomplete sections. Group ownerless
 controls by local structure. Do not use document-wide score maxima.

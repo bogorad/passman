@@ -9,6 +9,8 @@ export interface FieldFeatures {
   readonly labels: readonly string[];
   readonly identifiers: readonly string[];
   readonly hints: readonly string[];
+  /** Text of the previous table cell in the same row. The collector fills it only when the field has no native or ARIA label. */
+  readonly rowLabels?: readonly string[];
   readonly maxLength: number | null;
   readonly inputMode: string;
 }
@@ -22,27 +24,46 @@ export interface RoleResult {
 }
 
 const matches = (text: string, pattern: RegExp): boolean => pattern.test(normalizeText(text));
+
+/** JavaScript `\b` is ASCII-only: it never matches next to Cyrillic or accented
+ * letters. Build whole-word patterns from Unicode lookarounds instead. */
+const word = (source: string): RegExp => new RegExp(`(?<![\\p{L}\\p{N}])(?:${source})(?![\\p{L}\\p{N}])`, 'u');
+
 const patterns: Readonly<Partial<Record<FieldRole, RegExp>>> = {
-  username: /\b(user\s*name|login\s*(id|name)|account\s*(id|name)|user\s*id)\b/,
-  'email-identifier': /\b(e\s*mail|email\s*address)\b/,
-  'current-password': /\b(password|passphrase|passwd|pwd)\b/,
-  'new-password': /\b(new|replacement)\s*(account\s*)?(password|passphrase)\b/,
-  'confirm-new-password': /\b(confirm|repeat|retype|re\s*enter)\s*(new\s*)?(password|passphrase)\b/,
-  otp: /\b(otp|totp|one\s*time\s*(code|password)|verification\s*code|authentication\s*code|security\s*code)\b/,
-  pin: /\bpin\b/,
-  'recovery-code': /\b(recovery|backup|rescue)\s*code\b/,
-  other: /\b(search|postal|zip|card\s*security|cvc|cvv|coupon|promo|api\s*key|access\s*token)\b/,
+  username: word('user\\s*name|login\\s*(id|name)|account\\s*(id|name)|user\\s*id'),
+  'email-identifier': word('e\\s*mail|email\\s*address'),
+  'current-password': word('password|passphrase|passwd|pwd'),
+  'new-password': word('(new|replacement)\\s*(account\\s*)?(password|passphrase)'),
+  'confirm-new-password': word('(confirm|repeat|retype|re\\s*enter)\\s*(new\\s*)?(password|passphrase)'),
+  otp: word('otp|totp|one\\s*time\\s*(code|password)|verification\\s*code|authentication\\s*code|security\\s*code'),
+  pin: word('pin'),
+  'recovery-code': word('(recovery|backup|rescue)\\s*code'),
+  other: word('search|postal|zip|card\\s*security|cvc|cvv|coupon|promo|api\\s*key|access\\s*token'),
 };
+
+/** Compound id/name rule. The joined name (digits and separators removed) must
+ * END with a known word. A word-by-word version was wrong: user_phone,
+ * member_since and remember_login must stay without a role. */
+const compoundUsername = /(user|usr|member|login|logon|nick|uname|usuario)(name|id)?$/u;
+const compoundEmail = /(e?mail|correo)$/u;
+const compoundReject = /new|confirm|repeat|retype|first|last|full|given|family|display|real|search|captcha|remember/u;
+export function compoundIdentifierRole(value: string): 'username' | 'email-identifier' | null {
+  const joined = normalizeText(value).replace(/[^\p{L}]+/gu, '');
+  if (!joined || compoundReject.test(joined)) return null;
+  if (compoundUsername.test(joined)) return 'username';
+  if (compoundEmail.test(joined)) return 'email-identifier';
+  return null;
+}
 
 function context(features: GroupFeatures): { login: boolean; register: boolean; reset: boolean; change: boolean; challenge: boolean; negative: boolean } {
   const text = features.text.map(normalizeText).join(' ');
   return {
-    login: /\b(sign\s*in|log\s*in|login|authenticate|continue|enter\s*password|confirm\s*your\s*password)\b/.test(text),
-    register: /\b(sign\s*up|register|registration|create\s*(an?\s*)?account|join\s*us)\b/.test(text),
-    reset: /\b(reset|forgot|recover)\s*(your\s*)?password\b/.test(text),
-    change: /\b(change|update)\s*(your\s*)?password\b/.test(text),
-    challenge: /\b(verification|verify|authentication|one\s*time|otp|security\s*code)\b/.test(text),
-    negative: /\b(newsletter|subscribe|contact\s*us|checkout|payment|shipping|search)\b/.test(text),
+    login: word('sign\\s*in|log\\s*in|login|authenticate|continue|enter\\s*password|confirm\\s*your\\s*password|вход|войти|авторизация|iniciar\\s*sesi[oó]n|entrar|acceder').test(text),
+    register: word('sign\\s*up|register|registration|create\\s*(an?\\s*)?account|join\\s*us|регистрация|зарегистрироваться|registrarse|crear\\s*(una\\s*)?cuenta').test(text),
+    reset: word('(reset|forgot|recover)\\s*(your\\s*)?password').test(text),
+    change: word('(change|update)\\s*(your\\s*)?password').test(text),
+    challenge: word('verification|verify|authentication|one\\s*time|otp|security\\s*code').test(text),
+    negative: word('newsletter|subscribe|contact\\s*us|checkout|payment|shipping|search').test(text),
   };
 }
 
@@ -54,16 +75,23 @@ export function classifyField(features: FieldFeatures, group: GroupFeatures = { 
     scores[role] = (scores[role] ?? 0) + score;
     codes.push(code);
   };
-  for (const [source, values, weight] of [['label', features.labels, 35], ['identifier', features.identifiers, 25], ['hint', features.hints, 10]] as const) {
+  for (const [source, values, weight] of [['label', features.labels, 35], ['row-label', features.rowLabels ?? [], 25], ['identifier', features.identifiers, 25], ['hint', features.hints, 10]] as const) {
     // One vote per evidence source avoids amplifying duplicate labels.
+    const voted = new Set<FieldRole>();
     for (const [role, pattern] of Object.entries(patterns) as [FieldRole, RegExp][]) {
-      if (values.some((value) => matches(value, pattern))) add(role, weight, `${source}-${role}`);
+      if (values.some((value) => matches(value, pattern))) { add(role, weight, `${source}-${role}`); voted.add(role); }
     }
     const local = new Map<FieldRole, string>();
     for (const value of values) for (const evidence of localizedRoleEvidence(value)) local.set(evidence.role, evidence.featureId);
     for (const [role, code] of local) {
       // Localization augments the source vote; it does not double its weight.
-      if (!codes.includes(`${source}-${role}`)) add(role, weight, code);
+      if (!codes.includes(`${source}-${role}`)) { add(role, weight, code); voted.add(role); }
+    }
+    if (source === 'identifier') {
+      // Same weight, one vote per source: skip a role that another rule already voted for.
+      for (const role of new Set(values.map(compoundIdentifierRole))) {
+        if (role && !voted.has(role)) add(role, weight, `identifier-compound-${role}`);
+      }
     }
   }
   const detail = features.autocomplete.valid ? features.autocomplete.detail : null;

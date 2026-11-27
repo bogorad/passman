@@ -38,6 +38,17 @@ export const LOCALIZED_PATTERNS: readonly LocalizedPattern[] = [
   { id: "ru.new", language: "ru", role: "new-password", phrase: "новый пароль", positive: "Введите новый пароль", negative: "Новый адрес" },
   { id: "ru.confirm", language: "ru", role: "confirm-new-password", phrase: "подтвердите пароль", positive: "Подтвердите пароль", negative: "Подтвердите адрес" },
   { id: "ru.otp", language: "ru", role: "otp", phrase: "код подтверждения", positive: "Введите код подтверждения", negative: "Почтовый код" },
+  { id: "ru.login", language: "ru", role: "username", phrase: "логин", positive: "Введите логин", negative: "Логины сервера" },
+  { id: "ru.user", language: "ru", role: "username", phrase: "пользователь", positive: "Пользователь", negative: "Пользовательское соглашение" },
+  { id: "ru.nick", language: "ru", role: "username", phrase: "ник", positive: "Ваш ник", negative: "Никита" },
+  { id: "ru.nickname", language: "ru", role: "username", phrase: "никнейм", positive: "Введите никнейм", negative: "Никнеймы участников" },
+  { id: "ru.email", language: "ru", role: "email-identifier", phrase: "почта", positive: "Ваша почта", negative: "Почтальон" },
+  { id: "ru.email-short", language: "ru", role: "email-identifier", phrase: "эл почта", positive: "Эл. почта", negative: "Эл почтальон" },
+  { id: "ru.email-full", language: "ru", role: "email-identifier", phrase: "электронная почта", positive: "Электронная почта", negative: "Электронная подпись" },
+  { id: "ru.repeat", language: "ru", role: "confirm-new-password", phrase: "повторите пароль", positive: "Повторите пароль", negative: "Повторите адрес" },
+  { id: "es.email", language: "es", role: "email-identifier", phrase: "correo", positive: "Correo", negative: "Correos enviados" },
+  { id: "es.email-full", language: "es", role: "email-identifier", phrase: "correo electrónico", positive: "Correo electrónico", negative: "Correo electrónicos" },
+  { id: "es.password-plain", language: "es", role: "current-password", phrase: "contrasena", positive: "Introduzca su contrasena", negative: "Contrasenas guardadas" },
 ];
 
 export function normalizeLocalizedText(text: string): string {
