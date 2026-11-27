@@ -10,7 +10,9 @@ Shell. Chrome starts only a small relay, `passsman-bridge`. The relay checks the
 extension origin and copies messages to `native.sock`. It holds no vault data.
 
 Version 1 is fill only. Generation and save, save or update of typed
-credentials, one-time codes, and passkeys are out of scope. Dux Shell also
+credentials, filling a one-time code into a page field, and passkeys are out of
+scope. After a fill of an item with TOTP, the broker copies the current code to
+the clipboard through Dux Shell. Dux Shell also
 gets a read-only vault explorer. See the
 [vault explorer ADR](docs/adr/vault-explorer.md).
 
@@ -35,12 +37,19 @@ what the code supports today.
    broker. The broker approves only an ID that matches that URL. The form
    stays unchanged.
 3. The broker asks Dux Shell to open a popup below the Passman icon. The popup
-   shows the item name and the site. If the icon is yellow, enter
+   shows the item name and the site. When the item has TOTP, it also says "The
+   one-time code goes to the clipboard." If the icon is yellow, enter
    the separate six-digit vault PIN.
 4. Check the site and name. Approve or deny. Each fill needs approval,
    even if there is only one match.
 5. After approval, the broker reads the login values with `rbw`. The extension
    fills the selected form once and leaves submission to you.
+6. When the item has TOTP and the extension reports that the password field
+   was written, the broker runs `rbw code` and sends only the current code to
+   Dux Shell. Dux copies it to the clipboard and clears it after the
+   `clipboardClear` time of the plugin. Chrome never gets the code, and no
+   page field is filled with it. If the code cannot be read or copied, the
+   broker writes one line to its log and Dux shows "One-time code not copied."
 
 ## Vault icon
 

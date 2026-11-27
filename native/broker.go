@@ -5,13 +5,19 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"os"
 	"sync"
 	"time"
 )
 
 // Item contains metadata only. Revision changes when item access or values
 // change; a selected item must still match this metadata before extraction.
-type Item struct{ ID, Label, Origin, Revision string }
+type Item struct {
+	ID, Label, Origin, Revision string
+	// HasTOTP is true when the item has a TOTP secret. Metadata only.
+	HasTOTP bool
+}
 
 // Backend reads the vault. rbw and its agent own the lock: the broker never
 // locks or unlocks the vault. Ready reports whether the vault is unlocked.
@@ -39,6 +45,11 @@ type DuxUI interface {
 	Prompt(context.Context, DuxPrompt) (DuxAnswer, error)
 	SetPINState(bool)
 	Connected() bool
+	// SendTOTP sends one one-time code to Dux for the clipboard. The caller
+	// clears its buffer. NotifyTOTPFailed makes Dux show that the
+	// code was not copied. Both fail when Dux is not connected.
+	SendTOTP(code []byte) error
+	NotifyTOTPFailed() error
 }
 type Approval struct {
 	ItemID         string
@@ -61,6 +72,9 @@ type Config struct {
 	// RequireSleepWatch makes PIN authorization refuse until RunSleepWatch
 	// reports a running sleep watcher. Real hosts set it.
 	RequireSleepWatch bool
+	// Logf writes one broker log line. Nil prints to stderr. A line never holds
+	// a secret, a one-time code or an item name.
+	Logf func(format string, args ...any)
 	// Nil disables generation/capture/save wire operations. A configured flow
 	// service requires protected storage and explicit host approval adapters.
 	Flows *FlowConfig
@@ -83,6 +97,8 @@ type Broker struct {
 	sessions    map[*Session]bool
 	// notifyMu orders PIN-state notifications to Dux.
 	notifyMu sync.Mutex
+	// totpWG counts the one-time code deliveries that run after a fill report.
+	totpWG sync.WaitGroup
 }
 type Session struct {
 	broker     *Broker
@@ -104,6 +120,8 @@ type operation struct {
 	epoch   uint64
 	opCtx   context.Context
 	cancel  context.CancelFunc
+	// reported is true after the extension reported the fill result.
+	reported bool
 }
 
 func New(config Config, backend Backend, pin PINAuthority, dux DuxUI) (*Broker, error) {
@@ -113,6 +131,9 @@ func New(config Config, backend Backend, pin PINAuthority, dux DuxUI) (*Broker, 
 	verifier, ok := pin.(PINVerifier)
 	if !ok {
 		return nil, errors.New("missing vault PIN verifier")
+	}
+	if config.Logf == nil {
+		config.Logf = func(format string, args ...any) { fmt.Fprintf(os.Stderr, "passsman-host: "+format+"\n", args...) }
 	}
 	if config.Now == nil {
 		config.Now = time.Now
@@ -229,6 +250,11 @@ func (s *Session) Handle(ctx context.Context, r Request) Response {
 		result.Type = "native-released"
 		result.Grant = grant
 		result.Values = values
+	case "native-filled":
+		if code := s.filled(r.GrantID, r.Status, r.CompletedHandles); code != "" {
+			return reject(code)
+		}
+		result.Type = "native-filled"
 	case "native-cancel":
 		b.mu.Lock()
 		op := s.grants[r.GrantID]

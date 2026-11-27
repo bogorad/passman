@@ -216,6 +216,11 @@ func TestSourceADecodesNoSecrets(t *testing.T) {
 			f := rt.Field(i)
 			name := strings.ToLower(strings.Split(f.Tag.Get("json"), ",")[0])
 			for _, b := range banned {
+				// A TOTP field is allowed only as a bool: a presence flag that
+				// keeps no part of the secret.
+				if b == "totp" && f.Type.Kind() == reflect.Bool {
+					continue
+				}
 				if strings.Contains(name, b) {
 					t.Errorf("%s.%s may hold a secret", path, f.Name)
 				}
@@ -428,7 +433,7 @@ func TestFrameURLNeverLoggedStoredOrReturned(t *testing.T) {
 	if _, err := r.Matches(context.Background(), fixtureOrigin, "https://other.example.test/"+secret); err == nil || strings.Contains(err.Error(), secret) {
 		t.Fatal("error names the URL")
 	}
-	if _, err := decodeRequest([]byte(`{"version":"passsman/2","type":"native-match","requestId":"r","frameUrl":"`+frameURL+`#`+secret+`","context":{}}`), true); err == nil || strings.Contains(err.Error(), secret) {
+	if _, err := decodeRequest([]byte(`{"version":"passsman/3","type":"native-match","requestId":"r","frameUrl":"`+frameURL+`#`+secret+`","context":{}}`), true); err == nil || strings.Contains(err.Error(), secret) {
 		t.Fatal("decode error names the URL")
 	}
 	setRBWUnlocked(t, command, false)
@@ -531,7 +536,7 @@ func TestCacheWithNoteCardAndIdentityEntriesUsesSourceB(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.dropIndex()
-	if _, ok := r.cacheMatchTypes(map[string]int{idN(1): 1, idN(2): 1}); ok {
+	if _, _, ok := r.cacheEntries(map[string]int{idN(1): 1, idN(2): 1}); ok {
 		t.Fatal("malformed Login accepted")
 	}
 }

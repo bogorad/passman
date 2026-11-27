@@ -65,6 +65,27 @@ that executable passes the check and can send browser requests. It still
 cannot give a PIN or an approval through that socket, because browser
 requests carry none and only Dux approves.
 
+After a fill of an item with TOTP, the broker runs `rbw code -- <id>` and sends
+the current one-time code to Dux. Dux copies it to the clipboard and clears it
+after the `clipboardClear` time of the plugin. The broker does this only when
+the extension reports that the password field was written. The code never goes
+to Chrome, and Passman fills no page field with it. Risks that remain:
+
+- The code stays in the clipboard until the clear time. A program of the
+  desktop user can read it there, and the clipboard manager of the desktop may
+  keep it (Dux skips `wl-copy --sensitive` values).
+- A TOTP secret in the same vault as the password makes the two factors into
+  one if the vault leaks. Bitwarden allows this too.
+- The extension is trusted to report the fill result. A wrong report can only
+  cause a code copy or no code copy for an approved item. It cannot select an
+  item or a value.
+- The broker never receives or keeps the TOTP secret in the match index. The
+  index holds only a flag from the `rbw` cache (the `totp` field is null or
+  not; the value stays encrypted and unread).
+- A failure to read or copy the code is not hidden. The broker writes one log
+  line (no code, no item name, no ID) and Dux shows "One-time code not
+  copied." There is no silent retry.
+
 Both sockets are mode `0600` in a `0700` directory under `%t/passman/`. The
 service runs with `NoNewPrivileges` and `ProtectSystem=strict`. This hardening
 is not tested on a live system yet.

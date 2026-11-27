@@ -13,6 +13,7 @@ import (
 )
 
 // The match index holds metadata only: the item ID, name, user name, folder,
+// a flag that tells if the item has TOTP,
 // custom field names, and each saved URI with its match type. It never holds a
 // password, notes, a TOTP secret, a passkey or a custom field value. It lives
 // in memory. Revoke deletes it. It is valid for one cache revision.
@@ -25,12 +26,33 @@ type indexURI struct {
 }
 
 type indexItem struct {
-	ID         string     `json:"id"`
-	Name       string     `json:"name"`
-	User       string     `json:"user"`
-	Folder     string     `json:"folder"`
-	FieldNames []string   `json:"fieldNames"`
-	URIs       []indexURI `json:"uris"`
+	ID         string   `json:"id"`
+	Name       string   `json:"name"`
+	User       string   `json:"user"`
+	Folder     string   `json:"folder"`
+	FieldNames []string `json:"fieldNames"`
+	// HasTOTP is true when the item has a TOTP secret. Only this flag is kept.
+	HasTOTP bool       `json:"hasTotp"`
+	URIs    []indexURI `json:"uris"`
+}
+
+// totpPresence is a bool that is true when the JSON value is not null. It
+// keeps no part of the value, which is a secret (encrypted in the rbw cache,
+// plain in `rbw get --raw`). Only a JSON string or null is accepted: any other
+// type is a format the broker does not know.
+type totpPresence bool
+
+func (p *totpPresence) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	switch {
+	case bytes.Equal(trimmed, []byte("null")):
+		*p = false
+	case len(trimmed) >= 2 && trimmed[0] == '"':
+		*p = true
+	default:
+		return errInvalid
+	}
+	return nil
 }
 
 type matchIndex struct {
@@ -139,7 +161,7 @@ func (r *RBWBackend) Matches(ctx context.Context, origin, frameURL string) ([]It
 	for _, item := range found {
 		encoded, _ := json.Marshal(item)
 		digest := sha256.Sum256(append(encoded, []byte(revision)...))
-		items = append(items, Item{ID: item.ID, Label: item.Name, Origin: origin, Revision: hex.EncodeToString(digest[:])})
+		items = append(items, Item{ID: item.ID, Label: item.Name, Origin: origin, Revision: hex.EncodeToString(digest[:]), HasTOTP: item.HasTOTP})
 	}
 	return items, nil
 }
@@ -191,8 +213,9 @@ func (r *RBWBackend) buildIndex(ctx context.Context, revision string) (*matchInd
 		}
 		idx.items = append(idx.items, item)
 	}
-	if types, ok := r.cacheMatchTypes(listed); ok {
+	if types, totp, ok := r.cacheEntries(listed); ok {
 		for i := range idx.items {
+			idx.items[i].HasTOTP = totp[idx.items[i].ID]
 			for j := range idx.items[i].URIs {
 				idx.items[i].URIs[j].setType(types[idx.items[i].ID][j], r.DefaultMatch)
 			}
@@ -236,6 +259,7 @@ type cacheData struct {
 		URIs []struct {
 			MatchType *int `json:"match_type"`
 		} `json:"uris"`
+		TOTP totpPresence `json:"totp"`
 	}
 }
 
@@ -249,6 +273,7 @@ func (d *cacheData) UnmarshalJSON(data []byte) error {
 			URIs []struct {
 				MatchType *int `json:"match_type"`
 			} `json:"uris"`
+			TOTP totpPresence `json:"totp"`
 		} `json:"Login"`
 	}
 	if err := json.Unmarshal(data, &object); err != nil {
@@ -260,33 +285,36 @@ func (d *cacheData) UnmarshalJSON(data []byte) error {
 
 const maxCacheBytes = 128 << 20
 
-// cacheMatchTypes returns the match type of each URI of each item, joined by
+// cacheEntries returns the match type of each URI of each item, joined by
 // item ID and URI position. It reports false when the file cannot be read,
 // the format is not known, or it does not agree with `rbw list --raw`: the
 // same item IDs with URIs, and the same URI count for each. The caller then
-// reads each item with `rbw get --raw`.
-func (r *RBWBackend) cacheMatchTypes(listed map[string]int) (map[string][]uriMatchType, bool) {
+// reads each item with `rbw get --raw`. It also returns, for each item, whether
+// the encrypted totp field is not null. The value is never kept or decrypted.
+func (r *RBWBackend) cacheEntries(listed map[string]int) (map[string][]uriMatchType, map[string]bool, bool) {
 	file, err := os.Open(r.CachePath)
 	if err != nil {
-		return nil, false
+		return nil, nil, false
 	}
 	defer file.Close()
 	data, err := io.ReadAll(io.LimitReader(file, maxCacheBytes+1))
 	defer clear(data)
 	if err != nil || len(data) > maxCacheBytes {
-		return nil, false
+		return nil, nil, false
 	}
 	var doc rbwCacheDoc
 	if json.Unmarshal(data, &doc) != nil || doc.Entries == nil {
-		return nil, false
+		return nil, nil, false
 	}
 	types := map[string][]uriMatchType{}
+	totp := map[string]bool{} // item ID to "has TOTP"; the secret itself is never read
 	for _, entry := range *doc.Entries {
 		if entry.Data.Login == nil || len(entry.Data.Login.URIs) == 0 {
 			continue
 		}
+		totp[entry.ID] = bool(entry.Data.Login.TOTP)
 		if _, dup := types[entry.ID]; dup {
-			return nil, false
+			return nil, nil, false
 		}
 		for _, u := range entry.Data.Login.URIs {
 			// The cache has the type as an integer 0 to 5, or null. Nothing else.
@@ -296,29 +324,31 @@ func (r *RBWBackend) cacheMatchTypes(listed map[string]int) (map[string][]uriMat
 			case *u.MatchType >= 0 && *u.MatchType <= 5:
 				types[entry.ID] = append(types[entry.ID], uriMatchType{set: true, t: MatchType(*u.MatchType)})
 			default:
-				return nil, false
+				return nil, nil, false
 			}
 		}
 	}
 	if len(types) != len(listed) {
-		return nil, false
+		return nil, nil, false
 	}
 	for id, n := range listed {
 		if len(types[id]) != n {
-			return nil, false
+			return nil, nil, false
 		}
 	}
-	return types, true
+	return types, totp, true
 }
 
 // rbwGetDoc is all that the fallback decodes from `rbw get --raw`. It has no
-// field for the password, the notes, the TOTP, the history or a field value.
+// field for the password, the notes, the history or a field value. For the TOTP
+// it has only a presence flag: the secret is never kept.
 type rbwGetDoc struct {
 	Data struct {
 		URIs []struct {
 			URI       string       `json:"uri"`
 			MatchType uriMatchType `json:"match_type"`
 		} `json:"uris"`
+		TOTP totpPresence `json:"totp"`
 	} `json:"data"`
 	Fields []struct {
 		Name *string `json:"name"`
@@ -344,6 +374,7 @@ func (r *RBWBackend) fillFromGet(ctx context.Context, idx *matchIndex) error {
 		if err != nil {
 			return errInvalid
 		}
+		item.HasTOTP = bool(doc.Data.TOTP)
 		item.URIs = item.URIs[:0]
 		for _, u := range doc.Data.URIs {
 			uri := indexURI{URI: u.URI}

@@ -20,11 +20,11 @@ func (b *Broker) matchedItems(ctx context.Context, origin, frameURL string) ([]I
 	return allowed, ""
 }
 
-func (b *Broker) duxPromptFor(label string, c BrowserContext, overwrite bool) DuxPrompt {
+func (b *Broker) duxPromptFor(label string, c BrowserContext, overwrite, totp bool) DuxPrompt {
 	b.mu.Lock()
 	required := !b.pinAuthorized
 	b.mu.Unlock()
-	prompt := DuxPrompt{Item: label, Site: c.FrameOrigin, PINRequired: required, Overwrite: overwrite}
+	prompt := DuxPrompt{Item: label, Site: c.FrameOrigin, PINRequired: required, Overwrite: overwrite, TOTP: totp}
 	if c.TopOrigin != c.FrameOrigin {
 		// The prompt shows both origins; the answer approves the embedding.
 		prompt.EmbeddedIn = c.TopOrigin
@@ -55,7 +55,7 @@ func (b *Broker) approveFill(ctx context.Context, c BrowserContext, plan FillPla
 	if selected == nil {
 		return nil, "item-not-found"
 	}
-	if code = b.duxApprove(ctx, b.duxPromptFor(selected.Label, c, plan.Overwrite == "explicitly-approved")); code != "" {
+	if code = b.duxApprove(ctx, b.duxPromptFor(selected.Label, c, plan.Overwrite == "explicitly-approved", wantsTOTP(*selected, plan))); code != "" {
 		return nil, code
 	}
 	if ctx.Err() != nil {
@@ -86,7 +86,7 @@ func (b *Broker) approveFlow(ctx context.Context, p Principal, c BrowserContext,
 		if len(allowed) == 1 {
 			label = allowed[0].Label
 		}
-		if code = b.duxApprove(ctx, b.duxPromptFor(label, c, false)); code != "" {
+		if code = b.duxApprove(ctx, b.duxPromptFor(label, c, false, false)); code != "" {
 			return Approval{}, nil, code
 		}
 		first = true

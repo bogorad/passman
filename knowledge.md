@@ -31,7 +31,7 @@ covers both components.
 - [Extension manifest](packaging/manifest.json) owns browser permissions.
   [Packaging](packaging/README.md) explains how to build and load it.
 - [Native README](native/README.md) describes the broker service, the relay,
-  the native protocol, the `passman-dux/1` Dux socket wire format, adapters,
+  the native protocol, the `passman-dux/2` Dux socket wire format, adapters,
   and synthetic hosts.
 - [Test README](tests/README.md) explains how to run the unit and browser
   suites. The [corpus](tests/corpus.ts) owns variant coverage.

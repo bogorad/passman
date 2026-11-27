@@ -25,7 +25,8 @@ regular expression, Never). A URI with no match type uses the default, Base
 domain. Only `http` and `https` URIs can match. For Base domain and Host, the
 scheme must be the same, or the saved URI is `http` and the frame is `https`
 (upgrade). A saved `https` URI never matches an `http` frame. The broker keeps a match index
-in memory: ID, name, user name, folder, custom field names, and each URI with
+in memory: ID, name, user name, folder, custom field names, a flag that tells if
+the item has TOTP, and each URI with
 its match type. It never holds a password, notes, a TOTP secret, a passkey, or
 a custom field value. The index comes from `rbw list --raw` joined with the
 `match_type` values in the `rbw` cache file. If the two disagree, or the cache
@@ -120,6 +121,18 @@ metadata (name, username, folder, URIs). It receives one password only when
 the user picks Reveal or Copy. See the [vault explorer ADR](docs/adr/vault-explorer.md). Credentials do not enter browser storage, attributes, clipboard,
 diagnostics, or durable queues. Keep item names in memory for the current
 site. Only reviewed mapping metadata can persist.
+
+After a login fill of an item with TOTP, the extension reports the result to
+the broker (`native-filled`). When the status is `filled`, or `partial` with the
+password handle among the written handles, the broker runs `rbw code -- <id>`.
+It checks that the output is 6 to 10 digits, sends only the code to Dux on
+`dux.sock` (`clipboard-totp`), and clears its buffer. Dux copies the code with
+the explorer copy path (`wl-copy --sensitive`) and clears the clipboard after
+the `clipboardClear` time. The approval popup says "The one-time code goes to
+the clipboard." when the item has TOTP. If `rbw code` fails, the output is
+invalid, or Dux is not connected, the broker logs one line and Dux shows
+"One-time code not copied." Chrome never gets the code and no page field is
+filled with it.
 
 Version 1 trusts all programs of the desktop user. They can act as the Dux
 peer and approve fills. They can already read an unlocked `rbw`. Issue
@@ -248,7 +261,7 @@ Remote executable rules and DOM inference are excluded.
 
 Native messaging uses UTF-8 JSON with a four-byte little-endian length prefix
 on Linux. The [TypeScript contract](src/contracts/broker.ts) and
-[Go protocol](native/protocol.go) use literal version `passsman/2` and a
+[Go protocol](native/protocol.go) use literal version `passsman/3` and a
 64,000-byte limit. Validate fields, types, enums, origins, duplicate keys, and
 unknown keys before host operations. Malformed transport ends the connection.
 Reserve stdout for frames.
@@ -264,6 +277,7 @@ lists the message types and error codes.
 | Match (`native-match`) | Validated current browser context and the frame URL without fragment. | `native-matches`: a list of `{id, name}` for items that match the frame URL, or an error such as `vault-locked`. |
 | Approve (`native-approve`) | Context, frame URL without fragment, selected `itemId`, operation, and plan without values. The broker approves only an ID that matches the URL. | `native-approved` with an origin-bound one-use grant, or an error such as `item-not-found`, `dux-unavailable`, or `denied`. |
 | Release (`native-release`) | Exact context, frame URL without fragment, operation ID, plan digest, and grant ID. | Approved handle/value pairs once, or a fixed error code. |
+| Filled (`native-filled`) | Grant ID, the fill status (`filled`, `partial`, `cancelled`, `abstained`), and the handles that were written. No value. Sent after the page reports the result. | An empty acknowledgement, or a fixed error code. The broker runs `rbw code` only when the item has TOTP and the password handle was written. The reply never holds the code. |
 | Cancel (`native-cancel`) | Grant identity. | Cancellation result. |
 | Active origin | Broker to extension: `native-active-origin-query`. | Extension to broker: `native-active-origin` with the origin and focus time, or `null`. Used for the explorer filter hint. |
 

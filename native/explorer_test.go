@@ -50,7 +50,7 @@ func exItems(n int) []ExplorerItem {
 }
 
 func openLine(id string) string {
-	return `{"version":"passman-dux/1","type":"explorer-open","id":"` + id + `"}`
+	return `{"version":"passman-dux/2","type":"explorer-open","id":"` + id + `"}`
 }
 
 func strp(s string) *string { return &s }
@@ -110,7 +110,7 @@ func TestExplorerNullHintAndItemShape(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"version":"passman-dux/1","type":"explorer-items","id":"` + exID1 + `","items":[{"id":"` + exUID + `","name":"n","user":"u","folder":null,"uris":[],"type":"note"}],"done":true,"hint":null}` + "\n"
+	want := `{"version":"passman-dux/2","type":"explorer-items","id":"` + exID1 + `","items":[{"id":"` + exUID + `","name":"n","user":"u","folder":null,"uris":[],"type":"note"}],"done":true,"hint":null}` + "\n"
 	if line != want {
 		t.Fatalf("line %q", line)
 	}
@@ -153,7 +153,7 @@ func TestExplorerNotSetIsUnavailable(t *testing.T) {
 	if m := c.read(); m["type"] != "explorer-error" || m["code"] != "unavailable" {
 		t.Fatalf("got %v", m)
 	}
-	c.send(`{"version":"passman-dux/1","type":"password","id":"` + exID2 + `","itemId":"` + exUID + `"}`)
+	c.send(`{"version":"passman-dux/2","type":"password","id":"` + exID2 + `","itemId":"` + exUID + `"}`)
 	if m := c.read(); m["type"] != "explorer-error" || m["code"] != "unavailable" || m["id"] != exID2 {
 		t.Fatalf("got %v", m)
 	}
@@ -187,16 +187,16 @@ func TestExplorerBusy(t *testing.T) {
 
 func TestExplorerStrictDecode(t *testing.T) {
 	bad := []string{
-		`{"version":"passman-dux/1","type":"explorer-open","id":"` + exID1 + `","extra":1}`,
-		`{"version":"passman-dux/1","type":"explorer-open","id":"` + exID1 + `","id":"` + exID1 + `"}`,
-		`{"version":"passman-dux/1","type":"explorer-open","id":"ABC"}`,
-		`{"version":"passman-dux/1","type":"explorer-open","id":1}`,
-		`{"version":"passman-dux/2","type":"explorer-open","id":"` + exID1 + `"}`,
-		`{"version":"passman-dux/1","type":"explorer-open"}`,
-		`{"version":"passman-dux/1","type":"password","id":"` + exID1 + `"}`,
-		`{"version":"passman-dux/1","type":"password","id":"` + exID1 + `","itemId":"not-a-uuid"}`,
-		`{"version":"passman-dux/1","type":"password","id":"` + exID1 + `","itemId":"` + exUID + `","x":1}`,
-		`{"version":"passman-dux/1","type":"explorer-open","id":"` + exID1 + `","pad":"` + strings.Repeat("a", 4100) + `"}`,
+		`{"version":"passman-dux/2","type":"explorer-open","id":"` + exID1 + `","extra":1}`,
+		`{"version":"passman-dux/2","type":"explorer-open","id":"` + exID1 + `","id":"` + exID1 + `"}`,
+		`{"version":"passman-dux/2","type":"explorer-open","id":"ABC"}`,
+		`{"version":"passman-dux/2","type":"explorer-open","id":1}`,
+		`{"version":"passman-dux/1","type":"explorer-open","id":"` + exID1 + `"}`,
+		`{"version":"passman-dux/2","type":"explorer-open"}`,
+		`{"version":"passman-dux/2","type":"password","id":"` + exID1 + `"}`,
+		`{"version":"passman-dux/2","type":"password","id":"` + exID1 + `","itemId":"not-a-uuid"}`,
+		`{"version":"passman-dux/2","type":"password","id":"` + exID1 + `","itemId":"` + exUID + `","x":1}`,
+		`{"version":"passman-dux/2","type":"explorer-open","id":"` + exID1 + `","pad":"` + strings.Repeat("a", 4100) + `"}`,
 	}
 	for _, line := range bad {
 		h := newDuxHarness(t)
@@ -218,16 +218,16 @@ func TestExplorerPassword(t *testing.T) {
 		return nil, "vault-locked"
 	}})
 	c := h.connect()
-	c.send(`{"version":"passman-dux/1","type":"password","id":"` + exID1 + `","itemId":"` + exUID + `"}`)
+	c.send(`{"version":"passman-dux/2","type":"password","id":"` + exID1 + `","itemId":"` + exUID + `"}`)
 	m := c.read()
 	if m["type"] != "password" || m["id"] != exID1 || m["itemId"] != exUID || m["password"] != "p\"w\\\n é<" {
 		t.Fatalf("got %v", m)
 	}
-	c.send(`{"version":"passman-dux/1","type":"password","id":"` + exID2 + `","itemId":"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"}`)
+	c.send(`{"version":"passman-dux/2","type":"password","id":"` + exID2 + `","itemId":"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"}`)
 	if m := c.read(); m["code"] != "item-not-found" || m["id"] != exID2 {
 		t.Fatalf("got %v", m)
 	}
-	c.send(`{"version":"passman-dux/1","type":"password","id":"` + exID3 + `","itemId":"cccccccc-cccc-cccc-cccc-cccccccccccc"}`)
+	c.send(`{"version":"passman-dux/2","type":"password","id":"` + exID3 + `","itemId":"cccccccc-cccc-cccc-cccc-cccccccccccc"}`)
 	if m := c.read(); m["code"] != "vault-locked" {
 		t.Fatalf("got %v", m)
 	}
@@ -413,7 +413,7 @@ func TestAttachExplorerEndToEnd(t *testing.T) {
 	if n, _, hint := c.readItemsAll(exID1); n != 1 || hint != nil {
 		t.Fatal("open", n, hint)
 	}
-	c.send(`{"version":"passman-dux/1","type":"password","id":"` + exID2 + `","itemId":"` + exUID + `"}`)
+	c.send(`{"version":"passman-dux/2","type":"password","id":"` + exID2 + `","itemId":"` + exUID + `"}`)
 	if m := c.read(); m["password"] != "secret" {
 		t.Fatalf("got %v", m)
 	}

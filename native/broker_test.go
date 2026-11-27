@@ -39,6 +39,10 @@ type testBackend struct {
 	mu      sync.Mutex
 	revoked bool
 	fail    bool
+	// Fake `rbw code`: the output or the error, and the item IDs asked for.
+	codeOut   string
+	codeErr   error
+	codeCalls []string
 }
 
 func (b *testBackend) Matches(ctx context.Context, origin, frameURL string) ([]Item, error) {
@@ -446,4 +450,20 @@ func TestRoleSourceRestrictions(t *testing.T) {
 			t.Fatalf("saved password accepted for %s", role)
 		}
 	}
+}
+
+// Code is the fake `rbw code`. A test sets codeOut and reads codeCalls.
+func (b *testBackend) Code(_ context.Context, id string) ([]byte, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.codeCalls = append(b.codeCalls, id)
+	if b.codeErr != nil {
+		return nil, b.codeErr
+	}
+	return []byte(b.codeOut), nil
+}
+func (b *testBackend) calls() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]string(nil), b.codeCalls...)
 }

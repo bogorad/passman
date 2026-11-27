@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { CONTRACT_VERSION, MATCH_ERROR_CODES } from './index.js';
-import { approveRequest, countRequest, countResponse, matchRequest, matchesResponse, parseBrokerRequest, parseBrokerResponse } from './broker.js';
+import { approveRequest, filledRequest, countRequest, countResponse, matchRequest, matchesResponse, parseBrokerRequest, parseBrokerResponse } from './broker.js';
 
 const context = {
   tabId: 1, frameId: 0, documentId: 'doc-1', registeredNonce: 'nonce-1', navigationEpoch: 1,
@@ -145,4 +145,32 @@ test('the frame URL has no fragment, no user info and the origin of the context'
   for (const bad of ['', 7, null, 'https://example.invalid/#top', 'https://example.invalid/#', 'https://user@example.invalid/',
     'http://example.invalid/', 'https://other.invalid/', 'https://example.invalid:8443/', 'ftp://example.invalid/', 'https://example.invalid/a b',
     'https://example.invalid/\n', 'https://example.invalid/' + 'a'.repeat(2048)]) assert.throws(() => ok(bad));
+});
+
+test('native-filled carries only the grant, the status and the written handles', () => {
+  const base = { version: CONTRACT_VERSION, requestId: 'request-1', type: 'native-filled', grantId: 'g' };
+  assert.deepEqual(parseBrokerRequest({ ...base, status: 'filled', completedHandles: ['a', 'b'] }), { ...base, status: 'filled', completedHandles: ['a', 'b'] });
+  assert.deepEqual(filledRequest('request-1', 'g', 'partial', ['b']), { ...base, status: 'partial', completedHandles: ['b'] });
+  assert.deepEqual(parseBrokerRequest({ ...base, status: 'cancelled', completedHandles: [] }), { ...base, status: 'cancelled', completedHandles: [] });
+  assert.throws(() => parseBrokerRequest(base));
+  assert.throws(() => parseBrokerRequest({ ...base, status: 'filled' }));
+  assert.throws(() => parseBrokerRequest({ ...base, status: 'filled', completedHandles: [] }));
+  assert.throws(() => parseBrokerRequest({ ...base, status: 'partial', completedHandles: [] }));
+  assert.throws(() => parseBrokerRequest({ ...base, status: 'cancelled', completedHandles: ['a'] }));
+  assert.throws(() => parseBrokerRequest({ ...base, status: 'done', completedHandles: ['a'] }));
+  assert.throws(() => parseBrokerRequest({ ...base, status: 'filled', completedHandles: ['a', 'a'] }));
+  assert.throws(() => parseBrokerRequest({ ...base, status: 'filled', completedHandles: [1] }));
+  assert.throws(() => parseBrokerRequest({ ...base, status: 'filled', completedHandles: Array.from({ length: 33 }, (_, i) => `h${i}`) }));
+  assert.throws(() => parseBrokerRequest({ ...base, status: 'filled', completedHandles: ['a'], code: '123456' }));
+  assert.throws(() => parseBrokerRequest({ ...base, status: 'filled', completedHandles: ['a'], context, frameUrl }));
+  assert.throws(() => parseBrokerRequest({ ...base, grantId: '', status: 'filled', completedHandles: ['a'] }));
+  // The fields belong to native-filled only.
+  assert.throws(() => parseBrokerRequest({ version: CONTRACT_VERSION, requestId: 'r', type: 'native-cancel', grantId: 'g', status: 'filled', completedHandles: ['a'] }));
+});
+
+test('the native-filled reply has no payload', () => {
+  const ok = { version: CONTRACT_VERSION, requestId: 'request-1', type: 'native-filled' };
+  assert.deepEqual(parseBrokerResponse(ok), ok);
+  assert.throws(() => parseBrokerResponse({ ...ok, code: '123456' }));
+  assert.throws(() => parseBrokerResponse({ ...ok, values: { a: 'b' } }));
 });

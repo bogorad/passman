@@ -13,7 +13,8 @@ import (
 	"unicode/utf8"
 )
 
-const Version = "passsman/2"
+// Version 3 added native-filled.
+const Version = "passsman/3"
 const MaxMessageBytes = 64_000
 
 type DocumentIdentity struct {
@@ -73,6 +74,9 @@ type Request struct {
 	// FrameURL is the recipient frame URL without the fragment. It is used for
 	// one lookup only: never logged, never stored.
 	FrameURL string `json:"frameUrl,omitempty"`
+	// Status and CompletedHandles are the fill result. Only native-filled has them.
+	Status           string   `json:"status,omitempty"`
+	CompletedHandles []string `json:"completedHandles,omitempty"`
 }
 
 // MatchItem is the only item metadata a native-match reply discloses.
@@ -192,6 +196,9 @@ func validateRequest(r Request, fixtureIDs bool) error {
 	if r.ItemID != "" && r.Type != "native-approve" {
 		return errInvalid
 	}
+	if (r.Status != "" || r.CompletedHandles != nil) && r.Type != "native-filled" {
+		return errInvalid
+	}
 	// The four lookup and fill requests carry the frame URL. No other request may.
 	switch r.Type {
 	case "native-match", "native-count", "native-approve", "native-release":
@@ -228,6 +235,39 @@ func validateRequest(r Request, fixtureIDs bool) error {
 		}
 	case "native-cancel":
 		if !validText(r.GrantID, 512) || r.Plan != nil || r.Operation != nil || r.Context != nil {
+			return errInvalid
+		}
+	case "native-filled":
+		if !validText(r.GrantID, 512) || r.Plan != nil || r.Operation != nil || r.Context != nil || validFillReport(r.Status, r.CompletedHandles) != nil {
+			return errInvalid
+		}
+	default:
+		return errInvalid
+	}
+	return nil
+}
+
+// validFillReport checks the fill result that the extension reports. A fill
+// that wrote something (filled, partial) lists the written handles. A fill that
+// wrote nothing (cancelled, abstained) lists none.
+func validFillReport(status string, handles []string) error {
+	if len(handles) > 32 {
+		return errInvalid
+	}
+	seen := map[string]bool{}
+	for _, h := range handles {
+		if !validText(h, 512) || seen[h] {
+			return errInvalid
+		}
+		seen[h] = true
+	}
+	switch status {
+	case "filled", "partial":
+		if len(handles) == 0 {
+			return errInvalid
+		}
+	case "cancelled", "abstained":
+		if len(handles) != 0 {
 			return errInvalid
 		}
 	default:
@@ -397,6 +437,10 @@ func decodeRequest(data []byte, fixtureIDs bool) (Request, error) {
 		allowed["frameUrl"] = true
 	case "native-cancel":
 		allowed["grantId"] = true
+	case "native-filled":
+		allowed["grantId"] = true
+		allowed["status"] = true
+		allowed["completedHandles"] = true
 	case "native-associate", "native-status", "native-lock", "native-unlock":
 	default:
 		return r, errInvalid

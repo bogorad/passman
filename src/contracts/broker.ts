@@ -5,6 +5,9 @@ import { canonicalWebOrigin } from '../chrome/frames.js';
  * string only. It is never a password and the browser never persists it. */
 export interface MatchItem { readonly id: string; readonly name: string }
 export const MAX_MATCH_ITEMS = 64;
+/** The status of a fill that the extension reports with native-filled. */
+export type FillReportStatus = 'filled' | 'partial' | 'cancelled' | 'abstained';
+export const MAX_REPORT_HANDLES = 32;
 /** Upper bound of a native-count answer. The host sends a number only. */
 export const MAX_MATCH_COUNT = 10_000;
 /** Codes the host adds for the pick-then-approve flow. Other codes stay opaque. */
@@ -22,6 +25,8 @@ export type BrokerRequest = {
   | { readonly type: 'native-approve'; readonly context: BrowserContext; readonly plan: FillPlan; readonly itemId: string; readonly frameUrl: string }
   | { readonly type: 'native-release'; readonly context: BrowserContext; readonly operation: OperationIdentity; readonly grantId: string; readonly frameUrl: string }
   | { readonly type: 'native-cancel'; readonly grantId: string }
+  /** The final fill result. The host copies the one-time code only when the password was written. */
+  | { readonly type: 'native-filled'; readonly grantId: string; readonly status: FillReportStatus; readonly completedHandles: readonly string[] }
 );
 
 export type BrokerResponse = {
@@ -34,6 +39,7 @@ export type BrokerResponse = {
   | { readonly type: 'native-released'; readonly grant: FillGrant; readonly values: Readonly<Record<string, string>> }
   | { readonly type: 'native-status'; readonly lock: LockStateMessage }
   | { readonly type: 'native-cancelled' }
+  | { readonly type: 'native-filled' }
   | { readonly type: 'native-error'; readonly code: string }
 );
 
@@ -76,8 +82,21 @@ function operation(value: unknown): OperationIdentity {
   return { operationId: text(item.operationId), planDigest: text(item.planDigest, 128) };
 }
 
+/** Mirrors the Go validFillReport rule. A fill that wrote something (filled,
+ * partial) lists the written handles, each once. A fill that wrote nothing
+ * (cancelled, abstained) lists none. The report holds no value and no code. */
+export function parseFillReport(status: unknown, handles: unknown): { readonly status: FillReportStatus; readonly completedHandles: readonly string[] } {
+  if (status !== 'filled' && status !== 'partial' && status !== 'cancelled' && status !== 'abstained') throw new TypeError('invalid fill status');
+  if (!Array.isArray(handles) || handles.length > MAX_REPORT_HANDLES) throw new TypeError('invalid completed handles');
+  const completedHandles = handles.map((handle) => itemText(handle));
+  if (new Set(completedHandles).size !== completedHandles.length) throw new TypeError('duplicate completed handle');
+  const wrote = status === 'filled' || status === 'partial';
+  if (wrote !== (completedHandles.length > 0)) throw new TypeError('invalid completed handles');
+  return { status, completedHandles };
+}
+
 export function parseBrokerRequest(value: unknown): BrokerRequest {
-  const header = record(value, ['version', 'requestId', 'type', 'context', 'operation', 'plan', 'grantId', 'itemId', 'frameUrl']);
+  const header = record(value, ['version', 'requestId', 'type', 'context', 'operation', 'plan', 'grantId', 'itemId', 'frameUrl', 'status', 'completedHandles']);
   if (header.version !== CONTRACT_VERSION) throw new TypeError('invalid native version');
   const base = { version: CONTRACT_VERSION, requestId: text(header.requestId) };
   const simple = ['native-associate', 'native-status', 'native-lock', 'native-unlock'] as const;
@@ -98,6 +117,11 @@ export function parseBrokerRequest(value: unknown): BrokerRequest {
     case 'native-cancel':
       record(value, ['version', 'requestId', 'type', 'grantId']);
       return { ...base, type: header.type, grantId: text(header.grantId) };
+    case 'native-filled': {
+      record(value, ['version', 'requestId', 'type', 'grantId', 'status', 'completedHandles']);
+      const { status, completedHandles } = parseFillReport(header.status, header.completedHandles);
+      return { ...base, type: header.type, grantId: text(header.grantId), status, completedHandles };
+    }
     default: throw new TypeError('unknown native operation');
   }
 }
@@ -135,6 +159,7 @@ export function parseBrokerResponse(value: unknown): BrokerResponse {
       return { ...base, type: header.type, lock: { version: CONTRACT_VERSION, type: 'lock-state', locked: lock.locked, expiresAt: lock.expiresAt as number | null } };
     }
     case 'native-cancelled':
+    case 'native-filled':
       record(value, ['version', 'requestId', 'type']);
       return { ...base, type: header.type };
     case 'native-error':
@@ -202,4 +227,8 @@ export function parseActiveOriginAnswer(value: unknown): ActiveOriginAnswer {
  * doubt must call this with null. */
 export function activeOriginAnswer(requestId: string, hint: { readonly origin: string; readonly focusedAt: number } | null): ActiveOriginAnswer {
   return parseActiveOriginAnswer({ version: CONTRACT_VERSION, type: 'native-active-origin', requestId, origin: hint?.origin ?? null, focusedAt: hint?.focusedAt ?? null });
+}
+
+export function filledRequest(requestId: string, grantId: string, status: FillReportStatus, completedHandles: readonly string[]): BrokerRequest {
+  return parseBrokerRequest({ version: CONTRACT_VERSION, type: 'native-filled', requestId, grantId, status, completedHandles });
 }

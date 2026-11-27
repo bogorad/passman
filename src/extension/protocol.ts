@@ -176,3 +176,17 @@ export function explain(code: string): string {
   };
   return copy[code] ?? `No fields were filled (${code}). Refresh the form or select it again.`;
 }
+
+/** The body of native-filled for a commit result. It names the written handles
+ * only. It has no value. The host copies the one-time code only when the report
+ * says the password was written. */
+export function fillReport(grantId: string, outcome: FillOutcome): { readonly type: 'native-filled'; readonly grantId: string; readonly status: FillOutcome['status']; readonly completedHandles: readonly string[] } {
+  const completedHandles = outcome.status === 'filled' || outcome.status === 'partial' ? outcome.completedHandles : [];
+  return { type: 'native-filled', grantId, status: outcome.status, completedHandles };
+}
+
+/** Send the fill result to the host. A failure is ignored: the fill is done and
+ * the host then copies no code. It never throws. */
+export async function reportFill(send: (body: ReturnType<typeof fillReport>) => Promise<unknown>, grantId: string, outcome: FillOutcome): Promise<void> {
+  try { await send(fillReport(grantId, outcome)); } catch { /* No report: the host copies no code. */ }
+}

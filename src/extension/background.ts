@@ -6,7 +6,7 @@ import { BADGE_COLOR, BadgeScheduler, badgeText } from './badge.js';
 import { NativeClient, token } from './native.js';
 import { Reconnector, startKeepAlive } from './reconnect.js';
 import {
-  EXTENSION_VERSION, UNAVAILABLE, assertFillable, assertListed, parseContentActivate, parseContentCount, parseContentMatches, parseOutcome, parseManualConfirm, parseManualPreview, parsePopupActivate, parsePopupMatches, planReply, record, text,
+  EXTENSION_VERSION, UNAVAILABLE, assertFillable, assertListed, parseContentActivate, parseContentCount, parseContentMatches, parseOutcome, parseManualConfirm, parseManualPreview, parsePopupActivate, parsePopupMatches, planReply, record, reportFill, text,
   type CountReply, type FrameSummary,type GroupSummary, type MatchesReply, type PopupSnapshot, type Status,
 } from './protocol.js';
 
@@ -249,7 +249,11 @@ async function activate(context: BrowserContext, groupHandle: string, itemId: st
     if (released.type !== 'native-released') throw new Error(released.type === 'native-error' ? released.code : 'approval-declined');
     if (!grantMatches(released.grant, context, plan) || released.grant.state !== 'reserved') throw new Error('stale-document');
     // The only secret-bearing browser message has one exact document target.
-    return parseOutcome(await send(context, { type: 'commit', grant: released.grant, values: released.values }));
+    const outcome = parseOutcome(await send(context, { type: 'commit', grant: released.grant, values: released.values }));
+    // Tell the host what was written. It copies the one-time code only after a
+    // written password. The report is sent before the grant is cancelled below.
+    await reportFill((body) => native.request(body), approval.grantId, outcome);
+    return outcome;
   } catch (error) {
     return { status: 'abstained', reason: error instanceof Error && SAFE_CODE.test(error.message) ? error.message : 'native-unavailable' };
   } finally {

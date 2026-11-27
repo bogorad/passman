@@ -375,3 +375,52 @@ func NonSecretEnvironment(env []string) []string {
 	}
 	return out
 }
+
+// Code returns the current one-time code of one item from `rbw code`, as a
+// buffer that the caller clears. It runs `rbw code -- <id>`. rbw prints the code
+// and one LF. The code must be 6 to 10 ASCII digits, else the call fails. The
+// code is never logged and never enters a browser reply.
+func (r *RBWBackend) Code(ctx context.Context, id string) ([]byte, error) {
+	if !rbwID.MatchString(id) {
+		return nil, errInvalid
+	}
+	guard, cancel, err := r.guarded(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer cancel()
+	if _, err = r.Command.Run(guard, []string{"unlocked"}, nil, 4096); err != nil {
+		return nil, err
+	}
+	data, err := r.Command.Run(guard, []string{"code", "--", id}, nil, 64)
+	if err != nil {
+		return nil, err
+	}
+	code, ok := parseTOTPCode(data)
+	if !ok {
+		clear(data)
+		return nil, errInvalid
+	}
+	if guard.Err() != nil {
+		clear(data)
+		return nil, guard.Err()
+	}
+	return code, nil
+}
+
+// parseTOTPCode removes the one LF that rbw prints and checks that 6 to 10
+// ASCII digits remain. The result is a sub-slice of data.
+func parseTOTPCode(data []byte) ([]byte, bool) {
+	if len(data) > 0 && data[len(data)-1] == '\n' {
+		data = data[:len(data)-1]
+	}
+	if len(data) < 6 || len(data) > 10 {
+		return nil, false
+	}
+	for _, b := range data {
+		if b < '0' || b > '9' {
+			return nil, false
+		}
+	}
+	return data, true
+}

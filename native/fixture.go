@@ -14,6 +14,8 @@ type FixtureBackend struct {
 	Origin string
 	locked bool
 	Reads  int
+	// HasTOTP makes the synthetic login report a TOTP secret.
+	HasTOTP bool
 }
 
 // SetLocked changes the synthetic rbw state. It is not part of Backend: the
@@ -30,7 +32,7 @@ func (f *FixtureBackend) Matches(_ context.Context, origin, _ string) ([]Item, e
 	if origin != f.Origin || f.locked {
 		return nil, nil
 	}
-	return []Item{{ID: "fixture-account", Label: "Synthetic account", Origin: f.Origin, Revision: "fixture-1"}}, nil
+	return []Item{{ID: "fixture-account", Label: "Synthetic account", Origin: f.Origin, Revision: "fixture-1", HasTOTP: f.HasTOTP}}, nil
 }
 
 // Count matches Matches: one synthetic login for the fixture origin.

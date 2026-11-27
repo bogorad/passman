@@ -18,10 +18,12 @@ import (
 	"unicode/utf8"
 )
 
-// Dux socket: broker side of the passman-dux/1 protocol. Dux is UI only. It
-// shows approval prompts and returns the vault PIN. It never receives secrets.
+// Dux socket: broker side of the passman-dux/2 protocol. Dux is UI only. It
+// shows approval prompts and returns the vault PIN. For a fill it receives no
+// login value. After a fill of an item with TOTP it receives the current
+// one-time code, to copy it. It never receives the TOTP secret.
 
-const duxVersion = "passman-dux/1"
+const duxVersion = "passman-dux/2"
 const duxMaxLine = 4096
 const duxWriteTimeout = 5 * time.Second
 
@@ -31,6 +33,8 @@ var ErrDuxBusy = errors.New("dux-busy")
 type DuxPrompt struct {
 	Item, Site, EmbeddedIn string
 	PINRequired, Overwrite bool
+	// TOTP is true when the one-time code goes to the clipboard after the fill.
+	TOTP bool
 }
 
 // DuxAnswer carries the approval decision. The caller clears PIN after use.
@@ -119,6 +123,7 @@ type duxPromptMsg struct {
 	EmbeddedIn  string `json:"embeddedIn,omitempty"`
 	PINRequired bool   `json:"pinRequired"`
 	Overwrite   bool   `json:"overwrite"`
+	TOTP        bool   `json:"totp"`
 }
 type duxCancelMsg struct {
 	Version string `json:"version"`
@@ -363,7 +368,7 @@ func (d *DuxServer) Prompt(ctx context.Context, p DuxPrompt) (DuxAnswer, error) 
 	d.pending = pp
 	c.wmu.Lock()
 	d.mu.Unlock()
-	err := c.write(duxPromptMsg{duxVersion, "prompt", id, p.Item, p.Site, p.EmbeddedIn, p.PINRequired, p.Overwrite})
+	err := c.write(duxPromptMsg{duxVersion, "prompt", id, p.Item, p.Site, p.EmbeddedIn, p.PINRequired, p.Overwrite, p.TOTP})
 	c.wmu.Unlock()
 	if err != nil {
 		d.clearPending(pp)
@@ -723,4 +728,48 @@ func (d *DuxServer) clearPending(p *duxPending) {
 		d.pending = nil
 	}
 	d.mu.Unlock()
+}
+
+// One-time code messages. After a fill of an item with TOTP the broker sends
+// clipboard-totp with the current code. Dux copies it with the explorer copy
+// path. When the code cannot be read or sent, the broker sends totp-failed and
+// Dux shows a fixed notice. Dux never receives the TOTP secret.
+
+// SendTOTP sends the code (6 to 10 ASCII digits) in one clipboard-totp line.
+// The caller clears code. The line buffer is cleared after the write.
+func (d *DuxServer) SendTOTP(code []byte) error {
+	if len(code) < 6 || len(code) > 10 {
+		return errInvalid
+	}
+	for _, b := range code {
+		if b < '0' || b > '9' {
+			return errInvalid
+		}
+	}
+	line := make([]byte, 0, 96)
+	line = append(line, `{"version":"`+duxVersion+`","type":"clipboard-totp","code":"`...)
+	line = append(line, code...)
+	line = append(line, '"', '}', '\n')
+	defer clear(line)
+	return d.writeCurrent(line)
+}
+
+// NotifyTOTPFailed tells Dux to show that the one-time code was not copied.
+func (d *DuxServer) NotifyTOTPFailed() error {
+	return d.writeCurrent([]byte(`{"version":"` + duxVersion + `","type":"totp-failed"}` + "\n"))
+}
+
+// writeCurrent writes one complete line to the connected Dux, or fails with
+// ErrDuxUnavailable.
+func (d *DuxServer) writeCurrent(line []byte) error {
+	d.mu.Lock()
+	c := d.cur
+	if c == nil {
+		d.mu.Unlock()
+		return ErrDuxUnavailable
+	}
+	c.wmu.Lock() // taken before mu is released: keeps wire order
+	d.mu.Unlock()
+	defer c.wmu.Unlock()
+	return c.writeLine(line)
 }

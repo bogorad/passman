@@ -65,7 +65,7 @@ The `rbwCache` file is also the source of the URI match types. See
 
 The [Go protocol](protocol.go) and [TypeScript contract](../src/contracts/broker.ts)
 define bounded UTF-8 JSON with a four-byte little-endian length prefix. The
-maximum frame is 64,000 bytes. The version string is `passsman/2`. Version 2 added `frameUrl`. The broker
+maximum frame is 64,000 bytes. The version string is `passsman/3`. Version 2 added `frameUrl`. Version 3 added `native-filled`. The broker
 rejects duplicate keys and unknown fields. It closes the connection on a
 malformed frame. Requests cannot carry a PIN, a command, a socket path, an
 approval flag, or credential values.
@@ -81,14 +81,15 @@ Request types from the extension:
 | `native-approve` | Needs `context`, `frameUrl`, `plan`, and `itemId`. The reply is `native-approved` with `grantId` and `grant`. |
 | `native-release` | Needs `context`, `frameUrl`, `operation`, and `grantId`. The reply is `native-released` with `values`. |
 | `native-cancel` | Needs `grantId`. The reply is `native-cancelled`. |
+| `native-filled` | Needs `grantId`, `status` (`filled`, `partial`, `cancelled` or `abstained`), and `completedHandles`: the plan handles that the page wrote. `filled` and `partial` list at least one handle. `cancelled` and `abstained` list none. The extension sends it after the commit reply and before `native-cancel`. The grant must be consumed, and one report is accepted for each grant (a second one gets `replayed`; a handle that is not in the plan gets `invalid-request`). The reply is `native-filled` with no other field. See [One-time code](#one-time-code-after-a-fill). |
 | `native-lock` | Changes nothing. The reply is a `native-status`. Kept for old extensions. |
 | `native-unlock` | Rejected with `unsupported-operation`. |
 
 Example `native-match` exchange:
 
 ```json
-{"version":"passsman/2","type":"native-match","requestId":"1","context":{"...":"..."},"frameUrl":"https://www.example.com/login?next=1"}
-{"version":"passsman/2","type":"native-matches","requestId":"1","items":[{"id":"<item UUID>","name":"Example"}]}
+{"version":"passsman/3","type":"native-match","requestId":"1","context":{"...":"..."},"frameUrl":"https://www.example.com/login?next=1"}
+{"version":"passsman/3","type":"native-matches","requestId":"1","items":[{"id":"<item UUID>","name":"Example"}]}
 ```
 
 A reply has at most 64 items. A name is the `.name` of the item in
@@ -124,8 +125,8 @@ The broker also sends one request of its own on the same port. The extension
 answers it. The answer is a filter hint for the explorer. It grants nothing.
 
 ```json
-{"version":"passsman/2","type":"native-active-origin-query","requestId":"h-<hex>"}
-{"version":"passsman/2","type":"native-active-origin","requestId":"h-<hex>","origin":"https://example.com","focusedAt":1790000000000}
+{"version":"passsman/3","type":"native-active-origin-query","requestId":"h-<hex>"}
+{"version":"passsman/3","type":"native-active-origin","requestId":"h-<hex>","origin":"https://example.com","focusedAt":1790000000000}
 ```
 
 The extension answers with `"origin":null,"focusedAt":null` when it has no
@@ -139,10 +140,10 @@ release. The worker delivers once to the prepared document. A distinct
 embedding origin shows both origins in the Dux prompt. A new connection
 needs association and fresh approval.
 
-## Dux socket (`passman-dux/1`)
+## Dux socket (`passman-dux/2`)
 
 The Dux plugin connects to `dux.sock`. Each message is one JSON object on one
-line, ended by LF, in UTF-8. The version is `passman-dux/1`. Dux sends lines of
+line, ended by LF, in UTF-8. The version is `passman-dux/2`. Dux sends lines of
 at most 4,096 bytes. The broker sends lines of at most 65,536 bytes. The broker
 rejects duplicate keys and unknown fields in a line from Dux. A bad line from
 Dux ends the connection. The `id` is 32 lowercase hex characters. The broker makes it for a
@@ -156,24 +157,48 @@ The broker sends `state` when Dux connects, and after each change.
 `pin` is `"needed"` or `"given"`.
 
 ```json
-{"version":"passman-dux/1","type":"state","pin":"needed"}
+{"version":"passman-dux/2","type":"state","pin":"needed"}
 ```
 
 `prompt` asks for one approval. `embeddedIn` is present only for an embedded
 frame, and then `site` is the frame origin. `pinRequired` is true when the
 PIN is not authorized. `overwrite` is true when the fill may replace existing
-field values. `item` is the item name.
+field values. `totp` is true when the one-time code goes to the clipboard after
+the fill (see below). `item` is the item name.
 
 ```json
-{"version":"passman-dux/1","type":"prompt","id":"0123456789abcdef0123456789abcdef","item":"Example","site":"https://example.com","pinRequired":true,"overwrite":false}
+{"version":"passman-dux/2","type":"prompt","id":"0123456789abcdef0123456789abcdef","item":"Example","site":"https://example.com","pinRequired":true,"overwrite":false,"totp":true}
 ```
 
 `cancel` withdraws a prompt, for example when Chrome cancels or the PIN
 expires.
 
 ```json
-{"version":"passman-dux/1","type":"cancel","id":"0123456789abcdef0123456789abcdef"}
+{"version":"passman-dux/2","type":"cancel","id":"0123456789abcdef0123456789abcdef"}
 ```
+
+### Broker to Dux: one-time code
+
+After a fill of an item with TOTP, the broker sends the current code in one
+line. `code` is 6 to 10 ASCII digits. Dux copies it with the same path as the
+explorer copy (`wl-copy --sensitive`, text on stdin) and clears it after the
+`clipboardClear` time of the plugin, if the clipboard still holds it. The
+broker clears its own buffer after the write.
+
+```json
+{"version":"passman-dux/2","type":"clipboard-totp","code":"123456"}
+```
+
+When the broker cannot read or send the code, it sends `totp-failed`. It has
+no field. Dux shows the fixed text "One-time code not copied."
+
+```json
+{"version":"passman-dux/2","type":"totp-failed"}
+```
+
+`prompt` has a `totp` field (always present). It is true when the item has
+TOTP and the plan fills the saved password. Then the popup also says: "The
+one-time code goes to the clipboard."
 
 ### Dux to broker: answer
 
@@ -183,8 +208,8 @@ otherwise. A mismatch ends the connection. An answer with an old `id` is
 ignored. After use the broker clears the PIN buffer.
 
 ```json
-{"version":"passman-dux/1","type":"answer","id":"0123456789abcdef0123456789abcdef","approved":true,"pin":"123456"}
-{"version":"passman-dux/1","type":"answer","id":"0123456789abcdef0123456789abcdef","approved":false}
+{"version":"passman-dux/2","type":"answer","id":"0123456789abcdef0123456789abcdef","approved":true,"pin":"123456"}
+{"version":"passman-dux/2","type":"answer","id":"0123456789abcdef0123456789abcdef","approved":false}
 ```
 
 The broker shows one prompt at a time. A second fill gets `dux-busy`. A
@@ -196,7 +221,7 @@ Dux sends `explorer-open` to get the items. It needs `rbw` unlocked and no PIN.
 Only one `explorer-open` runs at a time.
 
 ```json
-{"version":"passman-dux/1","type":"explorer-open","id":"<hex>"}
+{"version":"passman-dux/2","type":"explorer-open","id":"<hex>"}
 ```
 
 The broker answers with one or more `explorer-items` lines, in chunks of at
@@ -208,8 +233,8 @@ or `"note"`. Cards and identities are not listed. An item has `user` and
 The broker skips an item whose JSON is over 16 KiB.
 
 ```json
-{"version":"passman-dux/1","type":"explorer-items","id":"<hex>","items":[{"id":"<UUID>","name":"Example","user":"me","folder":null,"uris":["https://example.com"],"type":"login"}],"done":false}
-{"version":"passman-dux/1","type":"explorer-items","id":"<hex>","items":[],"done":true,"hint":"https://example.com"}
+{"version":"passman-dux/2","type":"explorer-items","id":"<hex>","items":[{"id":"<UUID>","name":"Example","user":"me","folder":null,"uris":["https://example.com"],"type":"login"}],"done":false}
+{"version":"passman-dux/2","type":"explorer-items","id":"<hex>","items":[],"done":true,"hint":"https://example.com"}
 ```
 
 Dux sends `password` to reveal or copy one password. It works only for a
@@ -218,8 +243,8 @@ Dux sends `password` to reveal or copy one password. It works only for a
 in all.
 
 ```json
-{"version":"passman-dux/1","type":"password","id":"<hex>","itemId":"<UUID>"}
-{"version":"passman-dux/1","type":"password","id":"<hex>","itemId":"<UUID>","password":"..."}
+{"version":"passman-dux/2","type":"password","id":"<hex>","itemId":"<UUID>"}
+{"version":"passman-dux/2","type":"password","id":"<hex>","itemId":"<UUID>","password":"..."}
 ```
 
 The broker reads only the password field of that ID with `rbw`, after it checks
@@ -234,8 +259,8 @@ password, the TOTP, or the history. Notes over 24 KiB give `too-large`. A reply
 line that would be over 64 KiB also gives `too-large`.
 
 ```json
-{"version":"passman-dux/1","type":"item-details","id":"<hex>","itemId":"<UUID>"}
-{"version":"passman-dux/1","type":"item-details","id":"<hex>","itemId":"<UUID>","notes":"text","fields":[{"index":0,"name":"Question"},{"index":1,"name":null}]}
+{"version":"passman-dux/2","type":"item-details","id":"<hex>","itemId":"<UUID>"}
+{"version":"passman-dux/2","type":"item-details","id":"<hex>","itemId":"<UUID>","notes":"text","fields":[{"index":0,"name":"Question"},{"index":1,"name":null}]}
 ```
 
 Dux sends `field` to get the value of one custom field. `index` is an integer
@@ -245,15 +270,15 @@ value over 4096 bytes gives `too-large`. The broker clears the value buffer
 after it writes the reply.
 
 ```json
-{"version":"passman-dux/1","type":"field","id":"<hex>","itemId":"<UUID>","index":0}
-{"version":"passman-dux/1","type":"field","id":"<hex>","itemId":"<UUID>","index":0,"value":"..."}
+{"version":"passman-dux/2","type":"field","id":"<hex>","itemId":"<UUID>","index":0}
+{"version":"passman-dux/2","type":"field","id":"<hex>","itemId":"<UUID>","index":0,"value":"..."}
 ```
 
 A failure gives `explorer-error`. The `code` is `vault-locked`, `unavailable`,
 `busy`, `item-not-found`, `field-not-found`, or `too-large`.
 
 ```json
-{"version":"passman-dux/1","type":"explorer-error","id":"<hex>","code":"vault-locked"}
+{"version":"passman-dux/2","type":"explorer-error","id":"<hex>","code":"vault-locked"}
 ```
 
 ## Lock and PIN model
@@ -312,7 +337,8 @@ the helper path and `vaultPinStore` to the store path.
 ## Matching
 
 The broker keeps a match index in memory. For each Login item it holds the ID,
-name, user name, folder, custom field names, and each saved URI with its
+name, user name, folder, custom field names, a flag that tells if it has TOTP,
+and each saved URI with its
 Bitwarden match type. It never holds a password, notes, a TOTP secret, a
 passkey, or a custom field value.
 
@@ -352,6 +378,31 @@ types 2 and 3 the saved URI must start with `http://` or `https://`. A saved URI
 with no scheme, for example `example.com`, is read as a host. For types 0 and 1
 it has no scheme to compare, so it matches both `http` and `https` frames.
 Bitwarden equivalent domains are not used.
+
+## One-time code after a fill
+
+The index holds a "has TOTP" flag per item. Source B reads it from the cache
+file: `.entries[].data.Login.totp` is JSON null or an encrypted string. The
+broker records only "not null". It never keeps or decrypts the value, and a
+value that is neither null nor a string makes the cache format unknown (source
+A). Source A reads `.data.totp` of `rbw get --raw` the same way. The reply
+buffer is cleared as before.
+
+After the extension reports a fill (`native-filled`), the broker runs
+`rbw code -- <id>` when all of these hold: the item has TOTP, the status is
+`filled` or `partial`, the plan has a saved-password assignment, and the
+completed handles include its handle. The grant must be consumed and the PIN
+authorization must still stand. The output must be one line of 6 to 10 ASCII
+digits (the broker removes one LF). The broker sends only the code to Dux
+(`clipboard-totp`) and clears its buffers. It never gives the code to Chrome and
+never logs it. The run happens in the background: the `native-filled` reply does
+not wait for it.
+
+A failure is loud. One line goes to the broker log (standard error, the
+journal) with a fixed reason: `rbw-code-failed`, `dux-unavailable`,
+`approval-ended`, or `unsupported`. The line has no code, no item name, and no
+item ID (the broker logs no IDs elsewhere). Dux gets `totp-failed` when it is
+connected. The broker does not retry.
 
 ## Current host adapters
 

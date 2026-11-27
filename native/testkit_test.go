@@ -31,6 +31,9 @@ type fakeDux struct {
 	before    func()
 	prompts   []DuxPrompt
 	pinStates []bool
+	codes     []string // one-time codes sent to Dux
+	failures  int      // totp-failed notices
+	sendErr   error    // makes SendTOTP and NotifyTOTPFailed fail
 }
 
 func (d *fakeDux) Connected() bool {
@@ -88,6 +91,7 @@ type rig struct {
 	pin     *testPIN
 	dux     *fakeDux
 	clock   *clock
+	logs    *logSink
 }
 
 func setup(t *testing.T) *rig {
@@ -96,7 +100,8 @@ func setup(t *testing.T) *rig {
 	p := &testPIN{version: "v1", allow: true}
 	backend := &testBackend{FixtureBackend: &FixtureBackend{Origin: fixtureOrigin}}
 	d := &fakeDux{allow: true, pin: "123456"}
-	b, err := New(Config{AllowedExtensions: map[string]bool{extension: true}, Now: c.now, GrantLifetime: 10 * time.Second, Attempts: &MemoryAttempts{}, FixtureItemIDs: true}, backend, p, d)
+	logs := &logSink{}
+	b, err := New(Config{AllowedExtensions: map[string]bool{extension: true}, Now: c.now, GrantLifetime: 10 * time.Second, Attempts: &MemoryAttempts{}, FixtureItemIDs: true, Logf: logs.logf}, backend, p, d)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +109,7 @@ func setup(t *testing.T) *rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &rig{b: b, s: s, backend: backend, pin: p, dux: d, clock: c}
+	r := &rig{b: b, s: s, backend: backend, pin: p, dux: d, clock: c, logs: logs}
 	t.Cleanup(s.Close)
 	if s.Handle(context.Background(), request("native-associate")).Type != "native-status" {
 		t.Fatal("association")
@@ -197,3 +202,49 @@ func syntheticCache(t *testing.T, list string, types map[string][]string) []byte
 }
 
 func jsonUnmarshal(s string, v any) error { return json.Unmarshal([]byte(s), v) }
+
+func (d *fakeDux) SendTOTP(code []byte) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.sendErr != nil {
+		return d.sendErr
+	}
+	d.codes = append(d.codes, string(code))
+	return nil
+}
+func (d *fakeDux) NotifyTOTPFailed() error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.sendErr != nil {
+		return d.sendErr
+	}
+	d.failures++
+	return nil
+}
+func (d *fakeDux) sentCodes() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]string(nil), d.codes...)
+}
+func (d *fakeDux) failureCount() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.failures
+}
+
+// logSink collects broker log lines.
+type logSink struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (l *logSink) logf(format string, args ...any) {
+	l.mu.Lock()
+	l.lines = append(l.lines, fmt.Sprintf(format, args...))
+	l.mu.Unlock()
+}
+func (l *logSink) all() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]string(nil), l.lines...)
+}

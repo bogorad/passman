@@ -103,8 +103,10 @@ func (f *fixtureAccount) Prompt(ctx context.Context, p broker.DuxPrompt) (broker
 	}
 	return ans, nil
 }
-func (f *fixtureAccount) SetPINState(bool) {}
-func (f *fixtureAccount) Connected() bool  { return true }
+func (f *fixtureAccount) SetPINState(bool)        {}
+func (f *fixtureAccount) Connected() bool         { return true }
+func (f *fixtureAccount) SendTOTP([]byte) error   { return nil }
+func (f *fixtureAccount) NotifyTOTPFailed() error { return nil }
 
 func (f *fixtureAccount) Matches(ctx context.Context, origin, _ string) ([]broker.Item, error) {
 	f.mu.Lock()

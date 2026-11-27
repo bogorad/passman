@@ -11,7 +11,9 @@ The [Passman ADRs](docs/adr/README.md) record the accepted design.
   keyboard focus for PIN entry and approval.
 - **Native host installation.** Choose a stable Chrome extension ID and the
   native host manifest install path.
-- **Explorer TOTP.** Decide if the explorer shows TOTP codes. Notes and custom
+- **Explorer TOTP.** Decide if the explorer shows TOTP codes. This stays open.
+  After a fill, the broker already copies the code to the clipboard (see the
+  [host ADR](docs/adr/host-owns-the-vault.md)). Notes and custom
   fields are decided. See the [vault explorer ADR](docs/adr/vault-explorer.md).
 - **Explorer editing.** Editing is not in version 1. Decide the model later.
 - **Default URI match type.** An item URI with no match type uses Base domain,

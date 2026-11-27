@@ -129,6 +129,19 @@ func commandFixture() int {
 			return 96
 		}
 		return 0
+	case "code":
+		// The broker must run `rbw code -- <id>` and nothing else.
+		if len(args) != 3 || args[1] != "--" {
+			return 99
+		}
+		if _, err := os.Stat(state); err != nil {
+			return 1
+		}
+		if os.Getenv("PASSSMAN_COMMAND_CODE_FAIL") != "" {
+			return 1
+		}
+		fmt.Fprint(os.Stdout, os.Getenv("PASSSMAN_COMMAND_CODE"))
+		return 0
 	case "block":
 		time.Sleep(30 * time.Second)
 		return 0
