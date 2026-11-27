@@ -45,7 +45,7 @@ passkey or a custom field value.
 **Vault reads (operator order, 2026-11-27).** The broker reads item data
 from `rbw` only with `rbw get --raw -- <UUID>`. It never uses
 `rbw get --field` or the content of the `rbw` cache file. It uses
-`rbw list --raw` only to list the items (decision pending). Exception: the
+`rbw list --raw` to list the items (operator decision, 2026-11-27). Exception: the
 one-time code comes from `rbw code -- <UUID>`; the broker never computes
 TOTP itself.
 

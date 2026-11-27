@@ -7,9 +7,9 @@ Rules for work in this repository. Start at the [knowledge catalog](knowledge.md
 - Read item data from `rbw` only with `rbw get --raw -- <UUID>`. Parse the
   JSON (Go decoder in the broker, `jq` in shell). Operator order,
   2026-11-27.
+- To list the items, use `rbw list --raw` (operator decision, 2026-11-27).
 - Never use `rbw get --field=...`, plain `rbw get`, or a direct read of the
-  `rbw` cache file content. `rbw list --raw` is used only to list the item
-  IDs (operator decision pending).
+  `rbw` cache file content.
 - Exception: `rbw code -- <UUID>` computes the one-time code. The broker
   never computes TOTP itself.
 - `rbw unlocked` and `rbw unlock` read no item data. They stay.
