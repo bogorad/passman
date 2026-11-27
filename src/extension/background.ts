@@ -72,6 +72,7 @@ chrome.runtime.onConnect.addListener((port) => {
     } catch { port.disconnect(); }
   });
   port.onDisconnect.addListener(() => {
+    void chrome.runtime.lastError;
     if (!nonce) return;
     registry.cancelRegistration(sender, nonce);
     const context = sender.frameId === undefined ? null : registry.get(sender.tab!.id!, sender.frameId);
