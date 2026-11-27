@@ -137,6 +137,72 @@ function fieldFeatures(element: Element, rootControls: ReadonlyMap<Document | Sh
   };
 }
 
+/** Order of the accessible name of a submit control for group context:
+ * value (input) or own text (button), then aria-label, then the joined
+ * text of aria-labelledby references, then title. Each part is capped at
+ * 128 characters. Returns '' when every part is empty. Pure for unit tests. */
+export function pickAccessibleSubmitName(primary: string, ariaLabel: string | null, labelledbyTexts: readonly string[], title: string | null): string {
+  const cap = (value: string): string => value.slice(0, 128);
+  if (primary.trim()) return cap(primary);
+  if (ariaLabel !== null && ariaLabel.trim()) return cap(ariaLabel);
+  const combined = labelledbyTexts.map((part) => part.trim()).filter((part) => part !== '').join(' ');
+  if (combined.trim()) return cap(combined);
+  if (title !== null && title.trim()) return cap(title);
+  return '';
+}
+
+/** Accessible name of one submit control. Never reads the value of a
+ * non-submit control: only <input type="submit"> contributes its value. */
+function submitAccessibleName(element: Element): string {
+  const primary = element.tagName === 'INPUT'
+    ? (element as HTMLInputElement).value.slice(0, 128)
+    : shortText(element).slice(0, 128);
+  const ariaLabel = element.getAttribute('aria-label')?.slice(0, 128) ?? null;
+  const scope = scopeFor(element);
+  const labelledby: string[] = [];
+  for (const id of (element.getAttribute('aria-labelledby') ?? '').trim().split(/\s+/).slice(0, 8)) {
+    if (!id) continue;
+    const referenced = scope.getElementById(id);
+    if (referenced) {
+      const text = shortText(referenced).slice(0, 128);
+      if (text.trim()) labelledby.push(text);
+    }
+  }
+  const title = element.getAttribute('title')?.slice(0, 128) ?? null;
+  return pickAccessibleSubmitName(primary, ariaLabel, labelledby, title);
+}
+
+/** Text of the nearest h1-h4 before the container, inside the closest
+ * ancestor at most 3 levels up that holds no other form. At most one
+ * heading, capped at 128. A heading inside another form never counts. */
+function nearbyHeading(container: Element): string | null {
+  if (container.querySelector('h1,h2,h3,h4,legend')) return null;
+  const containerForm = container.tagName === 'FORM' ? container as HTMLFormElement : container.closest('form');
+  let ancestor = container.parentElement;
+  for (let level = 0; level < 3 && ancestor; level++, ancestor = ancestor.parentElement) {
+    let other = false;
+    for (const form of Array.from(ancestor.querySelectorAll('form'))) {
+      if (form === container || container.contains(form) || form.contains(container)) continue;
+      other = true;
+      break;
+    }
+    if (other) break;
+    const before: Element[] = [];
+    for (const heading of Array.from(ancestor.querySelectorAll('h1,h2,h3,h4'))) {
+      if (container.contains(heading)) continue;
+      if ((heading.compareDocumentPosition(container) & Node.DOCUMENT_POSITION_FOLLOWING) === 0) continue;
+      const headingForm = heading.closest('form');
+      if (headingForm && headingForm !== containerForm) continue;
+      before.push(heading);
+    }
+    for (let index = before.length - 1; index >= 0; index--) {
+      const text = shortText(before[index]!).slice(0, 128);
+      if (text.trim()) return text;
+    }
+  }
+  return null;
+}
+
 function groupFeatures(container: Element | Document | ShadowRoot): GroupFeatures {
   const text: string[] = [];
   if (container.nodeType === 1) {
@@ -147,7 +213,10 @@ function groupFeatures(container: Element | Document | ShadowRoot): GroupFeature
     if (element.tagName === 'BUTTON' && (element as HTMLButtonElement).type !== 'submit') continue;
     // No unrelated native form may supply a subgroup's context.
     if (container.nodeType === 1 && (container as Element).tagName !== 'FORM' && element.closest('form') && !(container as Element).closest('form')) continue;
-    text.push(element.tagName === 'INPUT' ? (element as HTMLInputElement).value.slice(0, 128) : element.getAttribute('role') === 'button' ? shortText(element).slice(0, 128) : shortText(element));
+    if (element.tagName === 'INPUT' || element.tagName === 'BUTTON' || element.getAttribute('role') === 'button') {
+      const name = submitAccessibleName(element);
+      if (name.trim()) text.push(name);
+    } else text.push(shortText(element));
   }
   if (container.nodeType === 1 && (container as Element).tagName === 'FORM') {
     // form.elements includes externally associated submitters. Read their
@@ -156,9 +225,16 @@ function groupFeatures(container: Element | Document | ShadowRoot): GroupFeature
     for (const element of (container as HTMLFormElement).elements) {
       if (examined++ >= 512 || text.length >= 32) break;
       if (container.contains(element)) continue;
-      if (element.tagName === 'BUTTON' && (element as HTMLButtonElement).type === 'submit') text.push(shortText(element));
-      else if (element.tagName === 'INPUT' && (element as HTMLInputElement).type === 'submit') text.push((element as HTMLInputElement).value.slice(0, 128));
+      if ((element.tagName === 'BUTTON' && (element as HTMLButtonElement).type === 'submit')
+        || (element.tagName === 'INPUT' && (element as HTMLInputElement).type === 'submit')) {
+        const name = submitAccessibleName(element);
+        if (name.trim()) text.push(name);
+      }
     }
+  }
+  if (container.nodeType === 1) {
+    const heading = nearbyHeading(container as Element);
+    if (heading) text.push(heading);
   }
   if (container.nodeType === 11) text.push(...naming((container as ShadowRoot).host));
   return { text };

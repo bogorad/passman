@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { FieldObservation, FieldRole } from '../contracts/index.js';
-import { assignFields, classifyField, classifyGroup, compoundIdentifierRole, normalizeText, parseAutocomplete, selectGroup } from './index.js';
+import { assignFields, classifyField, classifyGroup, compoundIdentifierRole, normalizeText, parseAutocomplete, pickAccessibleSubmitName, selectGroup } from './index.js';
 
 test('autocomplete respects ordering, contact grammar and WebAuthn position', () => {
   assert.deepEqual(parseAutocomplete('section-login username webauthn'), { valid: true, section: 'section-login', detail: 'username', webauthn: true });
@@ -282,4 +282,23 @@ test('search-only page and real registration are never turned into a sign-in fil
   );
   assert.equal(registration.selectedFlow, 'registration');
   assert.equal(registration.need, 'new-secret-requested');
+});
+
+test('submit accessible name uses value or own text, then aria-label, then labelledby, then title', () => {
+  assert.equal(pickAccessibleSubmitName('Continue', 'Sign in', ['Labelled'], 'Titled'), 'Continue');
+  assert.equal(pickAccessibleSubmitName('', 'Sign in', ['Labelled'], 'Titled'), 'Sign in');
+  assert.equal(pickAccessibleSubmitName('   ', '  ', ['Continue'], 'Titled'), 'Continue');
+  assert.equal(pickAccessibleSubmitName('', null, [], 'Continue'), 'Continue');
+  assert.equal(pickAccessibleSubmitName('', null, [], null), '');
+  assert.equal(pickAccessibleSubmitName('  ', ' ', [' ', ''], '  '), '');
+  // Several labelledby references join with a space; empty parts are skipped.
+  assert.equal(pickAccessibleSubmitName('', null, ['  ', 'Sign', '', 'in'], null), 'Sign in');
+});
+
+test('submit accessible name caps each part at 128 characters', () => {
+  assert.equal(pickAccessibleSubmitName('x'.repeat(200), null, [], null).length, 128);
+  assert.equal(pickAccessibleSubmitName('', 'y'.repeat(200), [], null).length, 128);
+  assert.equal(pickAccessibleSubmitName('', null, ['z'.repeat(200)], null).length, 128);
+  assert.equal(pickAccessibleSubmitName('', null, [], 'w'.repeat(200)).length, 128);
+  assert.equal(pickAccessibleSubmitName('', null, ['a'.repeat(100), 'b'.repeat(100)], null).length, 128);
 });

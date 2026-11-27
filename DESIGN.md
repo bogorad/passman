@@ -252,6 +252,20 @@ button is still a group. Group context also reads the text of `[role=button]`
 elements (128 characters), like a submit button, so a `div` "ENTRAR" counts as
 a login word.
 
+Submit context: for `<input type="submit">`, `<button type="submit">` (and
+`<button>` with no type), and `[role="button"]` inside the group, the context
+text is the accessible name in this order: `value` (input only) or own text
+(button), then `aria-label`, then the joined text of the elements that
+`aria-labelledby` references (same document or same shadow root, at most 8),
+then `title`. Each name is capped at 128 characters. The value of a non-submit
+control is never read.
+
+Nearby heading: when the container holds no `h1`–`h4`/`legend`, group context
+adds the text of the nearest heading (`h1`–`h4`) that comes before the
+container in document order, inside the closest ancestor of the container that
+is at most 3 levels up and holds no other form. At most one heading, capped at
+128 characters. A heading inside another form never counts.
+
 Word boundaries: JavaScript `\b` is ASCII only. It never matches next to
 Cyrillic or accented letters. Match whole words with the Unicode lookarounds
 `(?<![\p{L}\p{N}])` and `(?![\p{L}\p{N}])` and the `u` flag. Do not use `\b`

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Passman",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "description": "Fills saved logins after approval in Dux Shell.",
   "minimum_chrome_version": "106",
   "permissions": [
