@@ -161,11 +161,11 @@ needs a normal Dux approval. The popup then says "Fill one-time code".
 Dux Shell is UI only. It shows the icon, the fill popup, the Lock action and the vault
 explorer. It never runs `rbw get` or `rbw unlocked`. For a fill, it returns
 the user's answer and the PIN. It never receives the values that a fill
-releases to Chrome, the one-time code or the TOTP secret.
-In the explorer, it may receive item metadata (name, username, URIs, folder),
-the notes and custom field names of an opened item, and, on a reveal action,
-one password or one custom field value (see
-[vault-explorer](vault-explorer.md)).
+releases to Chrome, the one-time code of a fill, or any TOTP secret.
+In the explorer, it may receive item metadata (name, username, URIs, folder,
+flags), the notes and custom field names of an opened item, on a reveal
+action one password or one custom field value, and the current one-time code
+of an opened login with its period (see [vault-explorer](vault-explorer.md)).
 
 **State.** The broker is the one source of the vault state. It checks
 `rbw unlocked` and pushes the state (locked or unlocked, PIN needed or
