@@ -120,7 +120,9 @@ test('behavior: submit-disabled/password-disabled a disabled change on the passw
   } finally { await page.close(); }
 });
 
-test('behavior: submit-disabled/aria-disabled an aria-disabled change on a button submit does not cancel', async () => {
+// `aria-disabled` is not in the lifecycle attribute filter, so this guards that
+// it is never observed. It passes with or without the submit-control branch.
+test('behavior: submit-disabled/aria-disabled-unobserved toggling aria-disabled on a button submit does not cancel', async () => {
   const html = `<!doctype html><body><form id="login"><h2>Sign in</h2>
     <label for="user">Username</label><input id="user" name="username" type="text" autocomplete="username">
     <label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password">
@@ -141,5 +143,51 @@ test('behavior: submit-disabled/aria-disabled an aria-disabled change on a butto
     expect(outcome.completedHandles).toHaveLength(2);
     await expect(page.locator('#user')).toHaveValue('fixture-person@example.invalid');
     await expect(page.locator('#password')).toHaveValue('fixture-password-NOT-A-CREDENTIAL');
+  } finally { await page.close(); }
+});
+
+test('behavior: submit-disabled/button-disabled a toggled disabled on a button submit does not cancel a login fill', async () => {
+  const html = `<!doctype html><body><form id="login"><h2>Sign in</h2>
+    <label for="user">Username</label><input id="user" name="username" type="text" autocomplete="username">
+    <label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password">
+    <button id="submit" type="submit">Sign in</button></form>
+    <script>
+      const validate = () => {
+        const ready = document.getElementById('user').value && document.getElementById('password').value;
+        const submit = document.getElementById('submit');
+        if (ready) submit.removeAttribute('disabled');
+        else submit.setAttribute('disabled', 'disabled');
+      };
+      document.getElementById('user').addEventListener('change', validate);
+      document.getElementById('password').addEventListener('change', validate);
+    </script></body>`;
+  const page = await pageWith(html);
+  try {
+    const outcome = await page.evaluate(() => window.SubmitDisabledFixture.fill());
+    expect(outcome.status).toBe('filled');
+    expect(outcome.completedHandles).toHaveLength(2);
+    await expect(page.locator('#user')).toHaveValue('fixture-person@example.invalid');
+    await expect(page.locator('#password')).toHaveValue('fixture-password-NOT-A-CREDENTIAL');
+    await expect(page.locator('#submit')).not.toHaveAttribute('disabled');
+  } finally { await page.close(); }
+});
+
+test('behavior: submit-disabled/fieldset-role-button a disabled fieldset that wraps the password stops the fill', async () => {
+  const html = `<!doctype html><body><form id="login"><h2>Sign in</h2>
+    <label for="user">Username</label><input id="user" name="username" type="text" autocomplete="username">
+    <fieldset role="button"><legend>Password</legend>
+      <label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password">
+    </fieldset>
+    <input id="submit" type="submit" value="Sign in"></form>
+    <script>
+      document.getElementById('user').addEventListener('change', () => {
+        document.querySelector('fieldset[role=button]').setAttribute('disabled', 'disabled');
+      });
+    </script></body>`;
+  const page = await pageWith(html);
+  try {
+    const outcome = await page.evaluate(() => window.SubmitDisabledFixture.fill());
+    expect(outcome.status).not.toBe('filled');
+    await expect(page.locator('#password')).toHaveValue('');
   } finally { await page.close(); }
 });

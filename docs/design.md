@@ -413,10 +413,11 @@ with the old value of each record. For the text attributes `placeholder`, `title
 and `aria-label`, an empty value and a missing attribute are equal. State
 attributes (`disabled`, `hidden`, `inert`, `readonly`, `required`, `type`, `name`,
 `autocomplete`, `form`) are compared exactly. A real change still cancels the fill,
-except a `disabled` or `aria-disabled` change on a submit-like control (a `button`,
-an `input` of type submit, image, button or reset, or `[role=button]`): it only
-causes a rescan, because a site toggles its submit control while the user types and
-that control is never a fill target.
+except a `disabled` change on a submit-like control (a native `button`, an `input`
+of type submit, image, button or reset, or a `[role=button]` element that is not a
+fieldset or a form field): it only causes a rescan, because a site toggles its submit
+control while the user types and that control is never a fill target. `aria-disabled`
+is not observed, so it never cancels a fill.
 
 Use bounded discovery slices, hydration revisits, and focus repair. Clean up
 detached roots, listeners, timers, and targets. Closed-root access needs the

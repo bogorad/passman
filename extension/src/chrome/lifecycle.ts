@@ -19,12 +19,12 @@ export interface LifecycleOptions {
 }
 
 const ATTRIBUTES = ["type", "name", "id", "autocomplete", "form", "disabled", "readonly", "hidden", "inert",
-  "aria-hidden", "aria-disabled", "aria-label", "aria-labelledby", "aria-describedby", "role", "class", "style", "for", "slot",
+  "aria-hidden", "aria-label", "aria-labelledby", "aria-describedby", "role", "class", "style", "for", "slot",
   "placeholder", "title", "required", "maxlength", "minlength", "pattern", "inputmode", "action", "formaction"];
 const CONTROL = "input,textarea,select,form,label,[role=form],[role=group],[role=dialog],[aria-labelledby]";
 /** A control that submits a form and is never a fill target. */
 const isSubmitLike = (element: Element): boolean => {
-  if (element.matches("button,[role=button]")) return true;
+  if (element.matches("button,[role=button]:not(fieldset,input,textarea,select)")) return true;
   if (element.localName !== "input") return false;
   return ["submit", "image", "button", "reset"].includes((element.getAttribute("type") ?? "text").toLowerCase());
 };
@@ -220,7 +220,7 @@ export class DocumentLifecycle {
         // Rescan so newly shown fields are found.
         this.registry.enqueue(element);
         rescan = true;
-      } else if (record.type === "attributes" && element && (record.attributeName === "disabled" || record.attributeName === "aria-disabled") && isSubmitLike(element)) {
+      } else if (record.type === "attributes" && element && record.attributeName === "disabled" && isSubmitLike(element)) {
         // A site turns its submit control on and off while the user types; it is never a fill target.
         // Rescan so a newly enabled affordance is seen, but do not cancel the fill.
         this.registry.enqueue(element);

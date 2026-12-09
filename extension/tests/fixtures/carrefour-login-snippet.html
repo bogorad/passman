@@ -16,8 +16,8 @@
   fill: Gigya validates the form on 'change' and toggles the DISABLED attribute
   of the submit input (null -> "disabled" while the password is empty,
   "disabled" -> null when both fields are valid). That attribute change inside
-  the form is a "relevant" mutation in chrome/lifecycle.ts, bumps the revision
-  and cancels the fill after the e-mail write: result
+  the form was a "relevant" mutation in chrome/lifecycle.ts before the fix, which
+  bumped the revision and cancelled the fill after the e-mail write: result
   {status:"partial", completedHandles:[email], reason:"changed-group"}.
 -->
 <html lang="es">
