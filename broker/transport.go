@@ -2,6 +2,7 @@ package broker
 
 import (
 	"context"
+	"errors"
 	"io"
 	"sync"
 	"time"
@@ -60,9 +61,14 @@ func Serve(ctx context.Context, conn io.ReadWriteCloser, s *Session) error {
 	for {
 		data, err := ReadFrame(conn)
 		if err != nil {
+			// A read that fails after the link cancelled the context or closed
+			// the connection is a normal end, not a protocol error. The broker
+			// starts the close when an async state push fails to write, and the
+			// blocked read then returns io.ErrClosedPipe.
+			cancelled := ctx.Err() != nil
 			cancel()
 			s.Close()
-			if err == io.EOF {
+			if cancelled || errors.Is(err, io.EOF) || errors.Is(err, io.ErrClosedPipe) {
 				return nil
 			}
 			return err

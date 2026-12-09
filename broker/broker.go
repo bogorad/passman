@@ -434,9 +434,9 @@ func (b *Broker) publishPINState() {
 
 // Lock runs the Dux lock action. It expires the PIN authorization at once
 // (which cancels open prompts, grants and continuations, drops the explorer
-// session and the match index, and revokes in-flight rbw calls), checks the
-// rbw lock state through the normal state sync, pushes vault and native-state,
-// and tells Dux the vault is locked. It never runs rbw lock: Dux does that.
+// session and the match index, and revokes in-flight rbw calls), optimistically
+// pushes locked=true to Dux and native-state, and tells Dux the vault is locked.
+// The next real check corrects a lock that failed.
 func (b *Broker) Lock() {
 	b.mu.Lock()
 	b.expireLocked()
@@ -447,12 +447,18 @@ func (b *Broker) Lock() {
 	if b.explorer != nil {
 		b.explorer.Close()
 	}
-	// Force the push even when the recorded state did not change, so Dux and
-	// every extension session see the lock action's result.
+	// Push locked=true at once instead of checking `rbw unlocked` here: Dux
+	// runs `rbw lock` next, so a check now would still see unlocked and flip
+	// the icon green before it turns red. The next real check corrects a lock
+	// that actually failed. Always push, even when the record looks the same.
 	b.stateMu.Lock()
-	b.stateSet = false
+	b.lastLocked, b.lastPin, b.stateSet = true, false, true
+	b.stateSeq++
+	seq := b.stateSeq
+	b.dux.SetVaultState(true, false)
+	links := b.nativeLinks()
 	b.stateMu.Unlock()
-	b.syncState(context.Background())
+	b.sendNativeState(links, seq, true, false)
 	_ = b.dux.Notice(DuxNotice{Code: "locked"})
 }
 

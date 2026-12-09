@@ -93,13 +93,15 @@ Item {
     }
 
     Keys.onPressed: event => {
+        // In text mode the focused box owns the keys: Escape leaves text mode
+        // (DetailField handles it); b/q/Backspace must not go back.
+        if (root.anyTextMode())
+            return;
         if (event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace || event.key === Qt.Key_B || event.key === Qt.Key_Q) {
             root.backRequested();
             event.accepted = true;
             return;
         }
-        if (root.anyTextMode())
-            return;
         if ((event.key === Qt.Key_Y || event.key === Qt.Key_P) && root.item) {
             root.copyPassword(root.item.id);
             event.accepted = true;

@@ -38,9 +38,10 @@ type ExplorerFlags struct {
 }
 
 // explorerFlagsBackend is implemented by backends that can report the flags of
-// every login from the match index. *RBWBackend does.
+// every login from an already-built match index. *RBWBackend does. The ready
+// form never builds or waits; explorer-open stays off the index path.
 type explorerFlagsBackend interface {
-	ExplorerFlags(context.Context) (map[string]ExplorerFlags, error)
+	ExplorerFlagsReady() (map[string]ExplorerFlags, bool)
 }
 
 // totpPeriodBackend reads the TOTP period of one item without keeping the
@@ -68,6 +69,9 @@ type explorerAdapter struct {
 	b       *Broker
 	mu      sync.Mutex
 	session map[string]string
+	// periods caches the TOTP period per item for this open, so a refresh
+	// runs only `rbw code`, not another `rbw get --raw`.
+	periods map[string]int
 	// gen tags the current open. A close or a newer open bumps it, so an older
 	// open that finishes late cannot install its list.
 	gen uint64
@@ -78,6 +82,7 @@ func (a *explorerAdapter) beginOpen() uint64 {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.gen++
+	a.periods = nil
 	return a.gen
 }
 
@@ -95,6 +100,7 @@ func (a *explorerAdapter) Close() {
 	a.mu.Lock()
 	a.gen++
 	a.session = nil
+	a.periods = nil
 	a.mu.Unlock()
 }
 
@@ -145,10 +151,11 @@ func (a *explorerAdapter) Open(ctx context.Context) ([]ExplorerItem, *string, st
 		a.setSession(gen, nil)
 		return nil, nil, a.failCode(ctx, err)
 	}
-	// Flags come from the match index. A Note always reports false. When the
-	// index is not available the list stays usable; the flags are best effort.
+	// Flags come from the match index, but only when it is already built: an
+	// explorer open must never wait for the index. A Note always reports false.
+	// When the index is not ready the list still opens, with the flags false.
 	if fb, ok := a.b.backend.(explorerFlagsBackend); ok {
-		if flags, ferr := fb.ExplorerFlags(ctx); ferr == nil {
+		if flags, ready := fb.ExplorerFlagsReady(); ready {
 			for i := range items {
 				if flags[items[i].ID].HasPassword {
 					items[i].HasPassword = true
@@ -344,16 +351,30 @@ func (a *explorerAdapter) TOTP(ctx context.Context, itemID string) ([]byte, int,
 	if !ok {
 		return nil, 0, 0, "unavailable"
 	}
-	pb, ok := a.b.backend.(totpPeriodBackend)
-	if !ok {
-		return nil, 0, 0, "unavailable"
-	}
-	period, err := pb.TOTPPeriod(ctx, itemID)
-	if err != nil {
-		if errors.Is(err, errNoTOTP) {
-			return nil, 0, 0, "no-totp"
+	a.mu.Lock()
+	period := a.periods[itemID]
+	a.mu.Unlock()
+	if period <= 0 {
+		pb, ok := a.b.backend.(totpPeriodBackend)
+		if !ok {
+			return nil, 0, 0, "unavailable"
 		}
-		return nil, 0, 0, a.failCode(ctx, err)
+		p, err := pb.TOTPPeriod(ctx, itemID)
+		if err != nil {
+			if errors.Is(err, errNoTOTP) {
+				return nil, 0, 0, "no-totp"
+			}
+			return nil, 0, 0, a.failCode(ctx, err)
+		}
+		period = p
+		if period > 0 {
+			a.mu.Lock()
+			if a.periods == nil {
+				a.periods = map[string]int{}
+			}
+			a.periods[itemID] = period
+			a.mu.Unlock()
+		}
 	}
 	code, err := tb.Code(ctx, itemID)
 	if err != nil {

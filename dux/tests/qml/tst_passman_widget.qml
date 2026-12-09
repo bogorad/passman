@@ -462,12 +462,35 @@ TestCase {
         tryVerify(() => daemon.calls.some(c => c[0] === "text" && c[1] === "ua"))
         key(Qt.Key_M)
         tryVerify(() => daemon.calls.some(c => c[0] === "copyTotp" && c[1] === "a"))
-        key(Qt.Key_L)
+        // Lock and sync need Alt from the list.
+        key(Qt.Key_L, Qt.AltModifier)
         tryVerify(() => daemon.calls.some(c => c[0] === "lock"))
-        key(Qt.Key_R)
+        key(Qt.Key_R, Qt.AltModifier)
         tryVerify(() => daemon.calls.some(c => c[0] === "sync"))
     }
 
+    function test_explorer_printable_key_goes_to_search() {
+        // y/u/m/e are the only single-letter shortcuts on the list. Any other
+        // printable key returns to the search box and is typed there.
+        key(Qt.Key_Down)
+        compare(screen().filterText, "")
+        key(Qt.Key_Z)
+        tryVerify(() => where() === "filter")
+        compare(screen().filterText, "z")
+    }
+
+    function test_explorer_plain_l_and_r_do_not_lock_or_sync() {
+        key(Qt.Key_Down)
+        daemon.calls = []
+        // Plain l is text: it goes to the search box, not the Lock action.
+        key(Qt.Key_L)
+        tryVerify(() => where() === "filter")
+        compare(daemon.calls.some(c => c[0] === "lock"), false)
+        // From the search box a plain r is text too.
+        key(Qt.Key_R)
+        compare(daemon.calls.some(c => c[0] === "sync"), false)
+        compare(screen().filterText, "lr")
+    }
     function test_explorer_folder_drawer_filters() {
         compare(screen().filtered.length, 4)
         // `f` opens the Folders drawer; it lists All folders and Work.
@@ -599,6 +622,23 @@ TestCase {
         compare(where(), "row:Password")
         key(Qt.Key_F2)
         compare(where(), "row:Password")
+    }
+
+    function test_detail_text_mode_b_q_backspace_do_not_go_back() {
+        openItem(0)
+        compare(where(), "row:Username / Email")
+        key(Qt.Key_Space)
+        tryVerify(() => where() === "text:Username / Email")
+        // In text mode b, q and Backspace belong to the box; they must not go
+        // back. Escape leaves the text mode and stays on the item.
+        key(Qt.Key_B)
+        key(Qt.Key_Q)
+        key(Qt.Key_Backspace)
+        compare(daemon.selectedId, "a", "text-mode b/q/Backspace went back")
+        compare(where(), "text:Username / Email")
+        key(Qt.Key_Escape)
+        compare(where(), "row:Username / Email")
+        compare(daemon.selectedId, "a", "Escape left text mode, not the item")
     }
 
     // The detail fields are the original boxes: an uppercase section header

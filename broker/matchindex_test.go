@@ -116,8 +116,8 @@ func TestIndexReadsMatchTypesFromGet(t *testing.T) {
 	if n, err := r.Count(context.Background(), "https://www.paypal.com", frame); err != nil || n != len(want) {
 		t.Fatal(n, err)
 	}
-	// One `get --raw` for each Login item that has URIs: 8 of 9.
-	if got := countCalls(t, command, "get"); got != 8 {
+	// One `get --raw` for each Login item, with or without URIs: all 9.
+	if got := countCalls(t, command, "get"); got != 9 {
 		t.Fatal("get calls", got)
 	}
 	if got := countCalls(t, command, "list"); got != 1 {

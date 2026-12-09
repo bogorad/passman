@@ -6,10 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"regexp"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -594,12 +592,37 @@ func (r *RBWBackend) ExplorerFlags(ctx context.Context) (map[string]ExplorerFlag
 	}
 	out := make(map[string]ExplorerFlags, len(idx.items))
 	for _, it := range idx.items {
-		if len(it.URIs) == 0 {
+		if !it.flagsRead {
 			continue
 		}
 		out[it.ID] = ExplorerFlags{HasPassword: !it.NoPassword, HasTotp: it.HasTOTP}
 	}
 	return out, nil
+}
+
+// ExplorerFlagsReady returns the copy flags only when the current match index
+// is already built. It never starts or waits for a build, so explorer-open
+// stays off the index path. ready is false when the index is missing or stale.
+func (r *RBWBackend) ExplorerFlagsReady() (map[string]ExplorerFlags, bool) {
+	revision, err := r.cacheRevision()
+	if err != nil {
+		return nil, false
+	}
+	r.imu.Lock()
+	idx := r.index
+	ready := idx != nil && idx.revision == revision
+	r.imu.Unlock()
+	if !ready {
+		return nil, false
+	}
+	out := make(map[string]ExplorerFlags, len(idx.items))
+	for _, it := range idx.items {
+		if !it.flagsRead {
+			continue
+		}
+		out[it.ID] = ExplorerFlags{HasPassword: !it.NoPassword, HasTotp: it.HasTOTP}
+	}
+	return out, true
 }
 
 // totpPeriodValue parses data.totp of `rbw get --raw` and keeps only the
@@ -615,23 +638,40 @@ func (t *totpPeriodValue) UnmarshalJSON(data []byte) error {
 	if bytes.Equal(trimmed, []byte("null")) {
 		return nil
 	}
-	if len(trimmed) < 2 || trimmed[0] != '"' {
-		return errInvalid
-	}
-	var s string
-	if json.Unmarshal(trimmed, &s) != nil {
+	if len(trimmed) < 2 || trimmed[0] != '"' || trimmed[len(trimmed)-1] != '"' {
 		return errInvalid
 	}
 	t.present = true
-	t.period = 30
-	if u, err := url.Parse(s); err == nil && u.Scheme == "otpauth" {
-		if v := u.Query().Get("period"); v != "" {
-			if n, err := strconv.Atoi(v); err == nil && n > 0 && n <= 86400 {
-				t.period = n
-			}
-		}
-	}
+	t.period = periodFromRawTOTP(trimmed[1 : len(trimmed)-1])
 	return nil
+}
+
+// periodFromRawTOTP scans the raw JSON-string bytes of the totp value for a
+// period= parameter without unquoting the secret into a Go string. A bare
+// secret, or a value without a valid period, is 30.
+func periodFromRawTOTP(raw []byte) int {
+	const key = "period="
+	i := bytes.Index(raw, []byte(key))
+	if i < 0 {
+		return 30
+	}
+	j := i + len(key)
+	n, digits := 0, 0
+	for ; j < len(raw); j++ {
+		c := raw[j]
+		if c < '0' || c > '9' {
+			break
+		}
+		digits++
+		if digits > 6 {
+			return 30
+		}
+		n = n*10 + int(c-'0')
+	}
+	if digits == 0 || n <= 0 || n > 86400 {
+		return 30
+	}
+	return n
 }
 
 // TOTPPeriod reads the period of one item's TOTP from `rbw get --raw` and drops
@@ -659,8 +699,8 @@ func (r *RBWBackend) TOTPPeriod(ctx context.Context, id string) (int, error) {
 	return wire.Data.TOTP.period, nil
 }
 
-// Sync runs `rbw sync` with a bounded timeout, then drops and rebuilds the match
-// index. The new index is ready when Sync returns nil.
+// Sync runs `rbw sync` with a bounded timeout, then drops the match index and
+// rebuilds it in the background. Sync returns nil as soon as rbw sync succeeds.
 func (r *RBWBackend) Sync(ctx context.Context) error {
 	guard, cancel, err := r.guarded(ctx)
 	if err != nil {
@@ -675,11 +715,9 @@ func (r *RBWBackend) Sync(ctx context.Context) error {
 	if _, err := r.run(syncCtx, []string{"sync"}, nil, 4096); err != nil {
 		return err
 	}
+	// Success is rbw sync alone. Rebuild the index in the background so the
+	// explorer reopens at once; a slow or failed rebuild is not a sync failure.
 	r.dropIndex()
-	revision, err := r.cacheRevision()
-	if err != nil {
-		return err
-	}
-	_, err = r.indexFor(guard, revision)
-	return err
+	r.startBackgroundBuild()
+	return nil
 }

@@ -140,7 +140,7 @@ the pick-then-approve flow are:
 | `jev-no-fields` | Jev answered, and no choice passed the checks. |
 | `mappings-unavailable`, `mappings-full` | The mappings file cannot be read or written (a corrupt file is never reset), or a bound is reached. |
 | `denied` | The user denied the fill, or the PIN was wrong. |
-| `rate-limited` | The PIN attempt delay is active, or another PIN prompt runs. |
+| `rate-limited` | The PIN attempt delay is active, another PIN prompt runs, or the identifier release limit (30 per session per minute) is reached. |
 | `sleep-watch-unavailable` | The sleep watcher does not hold its inhibitor lock yet, so PIN approval is refused. |
 | `stale-context`, `replayed`, `expired`, `cancelled` | The operation, grant, or document is no longer valid. |
 | `invalid-request`, `not-associated`, `unsupported-operation`, `unavailable` | Bad input, a missing association, a refused operation, or a backend failure. |
@@ -424,9 +424,10 @@ modulo the period. An item without TOTP gives `no-totp`.
 ```
 
 Dux sends `sync` to run `rbw sync`. The broker runs it with a bounded timeout,
-drops and rebuilds the match index, then replies `synced`. Dux sends
-`explorer-open` again to load the new list. A failed sync gives
-`sync-failed`; a locked vault gives `vault-locked`.
+then replies `synced`; the match index is dropped and rebuilt in the background
+so the reply never waits for it. Only one sync runs per connection at a time: a
+second gets `busy`. Dux sends `explorer-open` again to load the new list. A
+failed `rbw sync` gives `sync-failed`; a locked vault gives `vault-locked`.
 
 ```json
 {"version":"passman-dux/7","type":"sync","id":"<hex>"}

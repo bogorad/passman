@@ -437,4 +437,53 @@ TestCase {
         svc.selectItem("")
         svc.dropExplorer()
     }
+
+    function test_totp_no_second_request_while_in_flight() {
+        waitConnected()
+        openWith([itemRecord("a", true)])
+        const totpWrites = () => sock().writes.filter(function (w) { return JSON.parse(w).type === "totp" }).length
+        svc.selectItem("a")
+        tryVerify(() => svc.totpRequestId !== "")
+        const before = totpWrites()
+        // A second request while the first is pending is ignored.
+        svc.requestTotp("a")
+        compare(totpWrites(), before)
+        svc.selectItem("")
+        svc.dropExplorer()
+    }
+
+    function test_totp_error_stops_renewal() {
+        waitConnected()
+        openWith([itemRecord("a", true)])
+        const totpWrites = () => sock().writes.filter(function (w) { return JSON.parse(w).type === "totp" }).length
+        svc.selectItem("a")
+        tryVerify(() => svc.totpRequestId !== "")
+        const before = totpWrites()
+        feed({ version: "passman-dux/7", type: "explorer-error", id: svc.totpRequestId, code: "no-totp" })
+        // The period loop is stopped: no new request appears on later ticks.
+        wait(1400)
+        compare(totpWrites(), before)
+        svc.selectItem("")
+        svc.dropExplorer()
+    }
+
+    function test_totp_watch_backs_off() {
+        waitConnected()
+        openWith([itemRecord("a", true)])
+        svc.totpWatchMs = 100
+        svc.totpBackoffFirstMs = 300
+        svc.totpBackoffMaxMs = 600
+        svc.selectItem("a")
+        tryVerify(() => svc.totpRequestId !== "")
+        // No reply: the watch drops the request and waits the first backoff.
+        tryVerify(() => svc.totpBackoffMs === 300, 2000)
+        compare(svc.totpRequestId, "")
+        // After the retry and another watch the backoff grows to the cap.
+        tryVerify(() => svc.totpBackoffMs === 600, 3000)
+        svc.selectItem("")
+        svc.totpWatchMs = 3000
+        svc.totpBackoffFirstMs = 5000
+        svc.totpBackoffMaxMs = 10000
+        svc.dropExplorer()
+    }
 }

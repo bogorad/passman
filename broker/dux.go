@@ -66,6 +66,9 @@ type duxConn struct {
 	exploreGen    uint64
 	exploreCancel context.CancelFunc
 	inflight      atomic.Int32
+	// syncActive allows one `rbw sync` in flight per connection; a second
+	// sync request gets busy until the first replies.
+	syncActive atomic.Bool
 }
 
 // beginOpen supersedes any explorer open in flight and returns the new one.
@@ -467,7 +470,7 @@ func (d *DuxServer) handleLine(c *duxConn, line []byte) bool {
 	case "refresh":
 		return d.handleRefresh(c, line)
 	case "lock":
-		return d.handleLock(line)
+		return d.handleLock(c, line)
 	case "explorer-open", "explorer-close", "item-details", "password", "field", "copy", "totp", "sync":
 		req, ok := parseDuxExplorerRequest(line)
 		if !ok {
@@ -530,14 +533,19 @@ func (d *DuxServer) handleRefresh(c *duxConn, line []byte) bool {
 	return true
 }
 
-// handleLock strictly decodes a lock line and runs the broker lock. The broker
-// expires the PIN and drops state; it never runs rbw lock itself.
-func (d *DuxServer) handleLock(line []byte) bool {
+// handleLock strictly decodes a lock line and runs the broker lock on its own
+// goroutine, like refresh, so the read loop stays free. The broker expires the
+// PIN and drops state; it never runs rbw lock itself.
+func (d *DuxServer) handleLock(c *duxConn, line []byte) bool {
 	if !parseDuxLock(line) {
 		return false
 	}
 	if d.Lock != nil {
-		d.Lock()
+		c.wg.Add(1)
+		go func() {
+			defer c.wg.Done()
+			d.Lock()
+		}()
 	}
 	return true
 }
@@ -965,9 +973,14 @@ func (d *DuxServer) startExplorer(c *duxConn, req duxExplorerReq) {
 		return
 	}
 	if kind == "sync" {
+		if !c.syncActive.CompareAndSwap(false, true) {
+			d.writeExplorerErr(c, id, "busy")
+			return
+		}
 		c.wg.Add(1)
 		go func() {
 			defer c.wg.Done()
+			defer c.syncActive.Store(false)
 			d.runSync(c, e, id)
 		}()
 		return

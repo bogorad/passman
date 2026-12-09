@@ -83,6 +83,12 @@ Item {
     property string totpItemId: ""
     property string totpRequestId: ""
     property string syncId: ""
+    // One-time-code retry timing. The defaults are the spec: watch a
+    // request for 3 s, then back off 5 s, then 10 s.
+    property int totpWatchMs: 3000
+    property int totpBackoffFirstMs: 5000
+    property int totpBackoffMaxMs: 10000
+    property int totpBackoffMs: 0
     property var pending: ({})
     property int retryMs: 1000
     property string _lastClear: ""
@@ -605,6 +611,11 @@ Item {
             svc.totpRequestId = "";
             svc.totpCode = "";
             svc.totpRemaining = 0;
+            svc.totpBackoffMs = 0;
+            // A TOTP error stops the period loop; do not hammer the broker.
+            totpTick.stop();
+            totpWatch.stop();
+            totpRetry.stop();
             svc.setStatus(Logic.errorText(msg.code), true, 0);
             return;
         }
@@ -661,21 +672,30 @@ Item {
         svc.totpRemaining = 0;
         svc.totpItemId = "";
         svc.totpRequestId = "";
+        svc.totpBackoffMs = 0;
         totpTick.stop();
+        totpWatch.stop();
+        totpRetry.stop();
     }
 
-    // Ask the broker for the current code of itemId. Only one request runs at
-    // a time; a new one replaces the old.
+    // Ask the broker for the current code of itemId. Only one request is in
+    // flight at a time: a request that arrives while another is pending is
+    // ignored. The watch timer backs off when the broker does not reply.
     function requestTotp(itemId) {
         if (svc.explorerId === "" || svc.selectedId !== itemId)
+            return;
+        if (svc.totpRequestId !== "")
             return;
         const id = Logic.newId();
         svc.totpRequestId = id;
         svc.totpItemId = itemId;
+        totpRetry.stop();
         if (!svc.send(Logic.buildTotp(id, itemId))) {
             svc.totpRequestId = "";
             svc.setStatus(Logic.errorText("unavailable"), true, 0);
+            return;
         }
+        totpWatch.restart();
     }
 
     function onTotp(msg) {
@@ -686,6 +706,9 @@ Item {
         svc.totpCode = msg.code;
         svc.totpPeriod = msg.period;
         svc.totpRemaining = msg.remaining;
+        svc.totpBackoffMs = 0;
+        totpWatch.stop();
+        totpRetry.stop();
         totpTick.restart();
     }
 
@@ -696,7 +719,37 @@ Item {
         onTriggered: {
             if (svc.totpRemaining > 0)
                 svc.totpRemaining--;
-            if (svc.totpRemaining <= 0)
+            // Ask once at the end of a period. The watch and retry timers own
+            // the retry, so do not fire while a request or a backoff is live.
+            if (svc.totpRemaining <= 0 && svc.totpRequestId === "" && !totpWatch.running && !totpRetry.running)
+                svc.requestTotp(svc.totpItemId);
+        }
+    }
+
+    // No reply within the watch window: drop the request and back off before
+    // asking again. The first miss waits 5 s, the next 10 s, then 10 s stays.
+    Timer {
+        id: totpWatch
+        interval: svc.totpWatchMs
+        repeat: false
+        onTriggered: {
+            if (svc.totpRequestId === "")
+                return;
+            svc.totpRequestId = "";
+            svc.totpBackoffMs = svc.totpBackoffMs <= 0 ? svc.totpBackoffFirstMs : svc.totpBackoffMaxMs;
+            if (svc.selectedId !== "" && svc.totpItemId !== "") {
+                totpRetry.interval = svc.totpBackoffMs;
+                totpRetry.restart();
+            }
+        }
+    }
+
+    Timer {
+        id: totpRetry
+        interval: svc.totpBackoffFirstMs
+        repeat: false
+        onTriggered: {
+            if (svc.selectedId !== "" && svc.totpItemId !== "")
                 svc.requestTotp(svc.totpItemId);
         }
     }

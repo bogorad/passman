@@ -20,7 +20,7 @@ import (
 // in memory. Revoke deletes it. It is valid for one cache revision.
 //
 // The index is built from `rbw list --raw` and one `rbw get --raw -- <id>` for
-// each Login item with URIs. The broker never reads the content of the rbw
+// every Login item. The broker never reads the content of the rbw
 // cache file: cacheRevision only calls Lstat. Each reply of `get --raw` holds a
 // password. It is decoded into rbwGetDoc, which has no field for a secret, and
 // then cleared.
@@ -45,6 +45,9 @@ type indexItem struct {
 	NoUsername bool       `json:"noUsername"`
 	NoPassword bool       `json:"noPassword"`
 	URIs       []indexURI `json:"uris"`
+	// flagsRead is true once readItem filled the flags from `rbw get --raw`.
+	// It stays out of JSON: an unread item has unknown flags, not false.
+	flagsRead bool
 }
 
 // valuePresence is a bool that is true when the JSON value is a non-empty
@@ -186,6 +189,25 @@ func (r *RBWBackend) warm() {
 		return
 	}
 	if r.buildFailed == revision && time.Since(r.buildFailedAt) < warmRetry {
+		return
+	}
+	if r.build != nil {
+		r.build.cancel()
+	}
+	r.startBuildLocked(revision)
+}
+
+// startBackgroundBuild drops nothing itself: it starts a build for the current
+// cache revision when none is current, and never waits. Sync uses it after
+// dropping the index; warm uses it behind its WarmIndex and retry gates.
+func (r *RBWBackend) startBackgroundBuild() {
+	revision, err := r.cacheRevision()
+	if err != nil {
+		return
+	}
+	r.imu.Lock()
+	defer r.imu.Unlock()
+	if (r.index != nil && r.index.revision == revision) || (r.build != nil && r.build.revision == revision) {
 		return
 	}
 	if r.build != nil {
@@ -391,6 +413,7 @@ func (r *RBWBackend) readItem(ctx context.Context, item *indexItem) error {
 		return errInvalid
 	}
 	item.HasTOTP = bool(doc.Data.TOTP)
+	item.flagsRead = true
 	item.NoUsername = !bool(doc.Data.Username)
 	item.NoPassword = !bool(doc.Data.Password)
 	item.URIs = item.URIs[:0]
@@ -407,7 +430,7 @@ func (r *RBWBackend) readItem(ctx context.Context, item *indexItem) error {
 	return nil
 }
 
-// fillFromGet reads each Login item that has URIs, with at most indexParallel
+// fillFromGet reads every Login item, with at most indexParallel
 // calls at once. The first failure cancels the rest.
 func (r *RBWBackend) fillFromGet(parent context.Context, idx *matchIndex) error {
 	ctx, cancel := context.WithCancel(parent)
@@ -419,9 +442,6 @@ func (r *RBWBackend) fillFromGet(parent context.Context, idx *matchIndex) error 
 loop:
 	for i := range idx.items {
 		item := &idx.items[i]
-		if len(item.URIs) == 0 {
-			continue
-		}
 		select {
 		case sem <- struct{}{}:
 		case <-ctx.Done():

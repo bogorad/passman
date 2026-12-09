@@ -100,10 +100,18 @@ func TestLockCancelsOpenPrompt(t *testing.T) {
 }
 
 // TestLockPushesNativeState checks that the lock pushes a native-state message
-// to an associated extension session, even when the recorded state reprised.
+// to an associated extension session even when the recorded state already has
+// the pushed values: the push must be forced, not diffed.
 func TestLockPushesNativeState(t *testing.T) {
 	r := setup(t)
-	r.green(t)
+	// Record the state that the lock will push (locked, no PIN) so an ordinary
+	// "did it change?" check would skip the push.
+	r.b.mu.Lock()
+	r.b.pinAuthorized = false
+	r.b.mu.Unlock()
+	r.b.stateMu.Lock()
+	r.b.lastLocked, r.b.lastPin, r.b.stateSet = true, false, true
+	r.b.stateMu.Unlock()
 	var mu sync.Mutex
 	var got []nativeStateMsg
 	link := newSessionLink(func(v any) error {
@@ -153,25 +161,37 @@ func TestLockDropsExplorerSession(t *testing.T) {
 	}
 }
 
-// TestDuxLockMessage checks that a lock line reaches the Lock callback and that
-// the broker can send the locked notice Dux expects.
+// TestDuxLockMessage checks that a lock line runs the real broker Lock and that
+// Dux receives the vault push and the locked notice.
 func TestDuxLockMessage(t *testing.T) {
 	h := newDuxHarness(t)
-	called := make(chan struct{}, 1)
-	h.d.Lock = func() {
-		called <- struct{}{}
-		_ = h.d.Notice(DuxNotice{Code: "locked"})
+	be := &testBackend{FixtureBackend: &FixtureBackend{Origin: fixtureOrigin}}
+	pin := &testPIN{version: "v1", allow: true}
+	b, err := New(Config{AllowedExtensions: map[string]bool{extension: true}, Attempts: &MemoryAttempts{}, FixtureItemIDs: true}, be, pin, h.d)
+	if err != nil {
+		t.Fatal(err)
 	}
+	h.d.Vault = b.currentVaultState
+	h.d.Lock = b.Lock
 	c := h.connect()
 	c.send(fmt.Sprintf(`{"version":%q,"type":"lock"}`, duxVersion))
-	select {
-	case <-called:
-	case <-time.After(5 * time.Second):
-		t.Fatal("lock callback not called")
+	// Lock pushes the vault state, then the locked notice.
+	if m := c.read(); m["type"] != "vault" || m["locked"] != true {
+		t.Fatalf("vault push after lock %v", m)
 	}
-	m := c.read()
-	if m["type"] != "notice" || m["code"] != "locked" {
-		t.Fatalf("notice %v", m)
+	if m := c.read(); m["type"] != "notice" || m["code"] != "locked" {
+		t.Fatalf("notice after lock %v", m)
+	}
+}
+
+// TestLockRefusesReservedGrant checks that a grant reserved before Lock is
+// refused afterwards: the lock ends the PIN authorization and cancels grants.
+func TestLockRefusesReservedGrant(t *testing.T) {
+	r := setup(t)
+	a := r.approveFill(t)
+	r.b.Lock()
+	if out := r.s.Handle(context.Background(), releaseRequest(a)); out.Type == "native-released" || r.backend.Reads != 0 {
+		t.Fatalf("grant survived the lock: %+v", out)
 	}
 }
 

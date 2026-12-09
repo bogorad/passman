@@ -3,6 +3,7 @@ package broker
 import (
 	"context"
 	"errors"
+	"io"
 	"os/exec"
 	"strings"
 	"sync/atomic"
@@ -250,4 +251,20 @@ func countLog(lines []string, want string) int {
 		}
 	}
 	return n
+}
+
+// ---- fix 8: a read that fails after the link closed returns a clean end ----
+
+type closedPipeConn struct{}
+
+func (closedPipeConn) Read([]byte) (int, error)  { return 0, io.ErrClosedPipe }
+func (closedPipeConn) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+func (closedPipeConn) Close() error              { return nil }
+
+// A read that returns io.ErrClosedPipe is a normal end, not a protocol error.
+func TestServeReturnsNilOnClosedPipe(t *testing.T) {
+	r := setup(t)
+	if err := Serve(context.Background(), closedPipeConn{}, r.s); err != nil {
+		t.Fatalf("Serve on closed pipe: %v", err)
+	}
 }

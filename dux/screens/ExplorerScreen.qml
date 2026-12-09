@@ -162,6 +162,24 @@ Item {
             root.itemOpened(item.id);
     }
 
+    // A printable character typed while the list has the focus has no list
+    // action, so it goes to the search box instead. Chords and control keys
+    // never count.
+    function isPrintable(event) {
+        if ((event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) !== 0)
+            return false;
+        const s = event.text ? String(event.text) : "";
+        return s.length === 1 && s.charCodeAt(0) >= 0x20;
+    }
+
+    // Move the focus to the search box and append the typed character there.
+    function typeIntoSearch(text) {
+        root.filterText = root.filterText + text;
+        root.hiIndex = 0;
+        root.cursorActive = false;
+        filterField.forceActiveFocus();
+    }
+
     // Single dispatcher for the list keys. `listActive` is true when the
     // key catcher has the focus, so plain letters are shortcuts; otherwise the
     // search box is typing and only Alt+letter runs a shortcut.
@@ -201,22 +219,25 @@ Item {
             root.copyPassword();
         } else if ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_U) {
             root.copyUser();
+        } else if ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_L) {
+            root.lockRequested();
         } else if (event.key === Qt.Key_Backspace && root.filterText === "" && root.siteEnabled) {
             root.removeSite();
         } else if (listActive || alt) {
             const t = event.text ? String(event.text).toLowerCase() : "";
-            if (t === "y" || t === "p") root.copyPassword();
-            else if (t === "u" || t === "c") root.copyUser();
-            else if (t === "m") root.copyTotp();
-            else if (t === "e") root.openCurrent();
-            else if (t === "l") root.lockRequested();
-            else if (t === "r") root.syncRequested();
+            // Copy shortcuts are single keys only while the list has the
+            // focus; from the search box a printable key is text.
+            if (listActive && (t === "y" || t === "p")) root.copyPassword();
+            else if (listActive && (t === "u" || t === "c")) root.copyUser();
+            else if (listActive && t === "m") root.copyTotp();
+            else if (listActive && t === "e") root.openCurrent();
+            else if (alt && t === "l") root.lockRequested();
+            else if (alt && t === "r") root.syncRequested();
             else if (t === "f") root.toggleGroup("folders");
             else if (t === "t") root.toggleGroup("types");
             else if (t === "/") filterField.forceActiveFocus();
+            else if (listActive && !alt && root.isPrintable(event)) root.typeIntoSearch(event.text);
             else return false;
-        } else {
-            return false;
         }
         return true;
     }
