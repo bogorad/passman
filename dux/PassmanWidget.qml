@@ -97,7 +97,7 @@ PluginComponent {
 
             Text {
                 anchors.centerIn: parent
-                text: "\uF0780"
+                text: "\u{F0780}"
                 color: root.tone === "green" ? Theme.success : root.tone === "yellow" ? Theme.warning : root.tone === "red" ? Theme.error : Theme.surfaceVariantText
                 font.family: "Symbols Nerd Font"
                 font.pixelSize: root.iconSize
@@ -113,7 +113,7 @@ PluginComponent {
 
                 Text {
                     anchors.centerIn: parent
-                    text: root.tone === "red" ? "\uF033E" : root.tone === "yellow" ? "\uF0306" : root.tone === "green" ? "\uF012C" : "\uF0319"
+                    text: root.tone === "red" ? "\u{F033E}" : root.tone === "yellow" ? "\u{F0306}" : root.tone === "green" ? "\u{F012C}" : "\u{F0319}"
                     color: Theme.surface
                     font.family: "Symbols Nerd Font"
                     font.pixelSize: Math.round(root.iconSize * 0.45)

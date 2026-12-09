@@ -44,7 +44,7 @@ Item {
             Text {
                 id: glyph
                 anchors.top: parent.top
-                text: notice.isError ? "\uF015A" : "\uF02FC"
+                text: notice.isError ? "\u{F015A}" : "\u{F02FC}"
                 color: notice.tone
                 font.family: "Symbols Nerd Font"
                 font.pixelSize: Style.space(14)
@@ -79,7 +79,7 @@ Item {
                 id: dismiss
                 anchors.top: parent.top
                 visible: notice.isError
-                iconText: "\uF0156"
+                iconText: "\u{F0156}"
                 fontSize: Style.space(12)
                 onClicked: notice.dismissed()
             }

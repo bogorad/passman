@@ -53,18 +53,18 @@ Item {
     }
 
     function folderOptions() {
-        var out = [{ id: "", label: "All folders", icon: "\uF024B", active: root.filterFolder === "" }];
+        var out = [{ id: "", label: "All folders", icon: "\u{F024B}", active: root.filterFolder === "" }];
         var names = Logic.folderList(root.items);
         for (var i = 0; i < names.length; i++)
-            out.push({ id: names[i], label: names[i], icon: "\uF024B", active: root.filterFolder === names[i] });
+            out.push({ id: names[i], label: names[i], icon: "\u{F024B}", active: root.filterFolder === names[i] });
         return out;
     }
 
     function typeOptions() {
         return [
-            { id: "", label: "All types", icon: "\uF003B", active: root.filterType === "" },
-            { id: "login", label: "Login", icon: "\uF030B", active: root.filterType === "login" },
-            { id: "note", label: "Secure Note", icon: "\uF0219", active: root.filterType === "note" }
+            { id: "", label: "All types", icon: "\u{F003B}", active: root.filterType === "" },
+            { id: "login", label: "Login", icon: "\u{F030B}", active: root.filterType === "login" },
+            { id: "note", label: "Secure Note", icon: "\u{F0219}", active: root.filterType === "note" }
         ];
     }
 
@@ -298,7 +298,7 @@ Item {
                 anchors.rightMargin: Style.space(6)
                 anchors.verticalCenter: parent.verticalCenter
                 visible: filterField.text !== ""
-                iconText: "\uF0156"
+                iconText: "\u{F0156}"
                 fontSize: Style.space(14)
                 size: Style.space(24)
                 onClicked: root.filterText = ""
@@ -363,7 +363,7 @@ Item {
 
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
-                    text: "\uF0320"
+                    text: "\u{F0320}"
                     color: Theme.primary
                     font.family: "Symbols Nerd Font"
                     font.pixelSize: Style.font.caption
@@ -384,7 +384,7 @@ Item {
                 PanelActionButton {
                     id: siteDismiss
                     anchors.verticalCenter: parent.verticalCenter
-                    iconText: "\uF0156"
+                    iconText: "\u{F0156}"
                     fontSize: Style.font.caption
                     size: Style.space(18)
                     onClicked: root.removeSite()
@@ -437,8 +437,8 @@ Item {
                 Text {
                     anchors.horizontalCenter: parent.horizontalCenter
                     textFormat: Text.PlainText
-                    text: root.loading ? "\uF0450"
-                        : root.items.length === 0 ? "\uF0780" : "\uF0361"
+                    text: root.loading ? "\u{F0450}"
+                        : root.items.length === 0 ? "\u{F0780}" : "\u{F0361}"
                     color: Theme.surfaceVariantText
                     font.family: "Symbols Nerd Font"
                     font.pixelSize: Style.space(36)
@@ -507,7 +507,7 @@ Item {
 
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
-                    text: root.openGroup === "folders" ? "\uF024B" : "\uF003B"
+                    text: root.openGroup === "folders" ? "\u{F024B}" : "\u{F003B}"
                     color: Theme.primary
                     font.family: "Symbols Nerd Font"
                     font.pixelSize: Style.font.caption
@@ -611,7 +611,7 @@ Item {
                                 Text {
                                     anchors.verticalCenter: parent.verticalCenter
                                     visible: modelData.active
-                                    text: "\uF012C"
+                                    text: "\u{F012C}"
                                     color: Theme.primary
                                     font.family: "Symbols Nerd Font"
                                     font.pixelSize: Style.font.bodySmall
@@ -631,7 +631,7 @@ Item {
             Components.FilterTile {
                 objectName: "passmanFolderFilter"
                 width: (parent.width - Style.space(8)) / 2
-                glyph: "\uF024B"
+                glyph: "\u{F024B}"
                 name: "Folders"
                 value: root.folderValue
                 open: root.openGroup === "folders"
@@ -641,7 +641,7 @@ Item {
             Components.FilterTile {
                 objectName: "passmanTypeFilter"
                 width: (parent.width - Style.space(8)) / 2
-                glyph: "\uF003B"
+                glyph: "\u{F003B}"
                 name: "Types"
                 value: root.typeValue
                 open: root.openGroup === "types"

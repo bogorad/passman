@@ -120,39 +120,33 @@ Item {
         const d = root.details;
         const uris = s && s.uris ? s.uris : [];
         switch (row.kind) {
-        case "name":
-            return { label: "Name", text: s ? s.name : "", copyEnabled: true };
         case "user":
-            return { label: "Username", text: s && s.user ? s.user : "", emptyText: "No username", copyEnabled: !!(s && s.user) };
+            return { label: "Username / Email", text: s && s.user ? s.user : "", emptyText: "No username", copyGlyph: "\uF007", copyEnabled: !!(s && s.user) };
         case "password": {
             const shown = s !== null && root.revealedId === s.id;
-            return { label: "Password", text: shown ? root.revealedPassword : "", secret: true, monospace: true, canReveal: true, revealed: shown, copyEnabled: true };
+            return { label: "Password", text: shown ? root.revealedPassword : "", secret: true, monospace: true, canReveal: true, revealed: shown, copyGlyph: "\u{F0306}", copyEnabled: true };
         }
         case "totp":
-            return { label: "Verification Code", text: root.totpItemId === (s ? s.id : "") ? Logic.formatCode(root.totpCode) : "", emptyText: "Loading code…", monospace: true, countdownPeriod: root.totpPeriod, countdownRemaining: root.totpRemaining, copyEnabled: true };
+            return { label: "Verification Code (TOTP)", text: root.totpItemId === (s ? s.id : "") ? Logic.formatCode(root.totpCode) : "", emptyText: "Loading code…", monospace: true, countdownPeriod: root.totpPeriod, countdownRemaining: root.totpRemaining, copyGlyph: "\u{F0954}", copyEnabled: true };
         case "uri":
-            return { label: uris.length > 1 ? "URI " + (row.index + 1) : "URI", text: uris[row.index] ?? "", copyEnabled: true };
+            return { label: uris.length > 1 ? "Website " + (row.index + 1) : "Website", text: uris[row.index] ?? "", copyGlyph: "\u{F0219}", copyEnabled: true };
         case "folder":
-            return { label: "Folder", text: s && s.folder ? s.folder : "", emptyText: "No folder", copyEnabled: !!(s && s.folder) };
+            return { label: "Folder", text: s && s.folder ? s.folder : "", emptyText: "No folder", copyGlyph: "\u{F0219}", copyEnabled: !!(s && s.folder) };
         case "notes":
-            return { label: "Notes", text: d && d.notes ? d.notes : "", emptyText: "No notes", maxBodyHeight: 130, copyEnabled: !!(d && d.notes) };
+            return { label: "Notes", text: d && d.notes ? d.notes : "", emptyText: "No notes", maxBodyHeight: 130, copyGlyph: "\u{F0219}", copyEnabled: !!(d && d.notes) };
         case "field": {
             const f = d && d.fields ? d.fields[row.index] : null;
             const value = f ? root.revealedFields[f.index] : undefined;
-            return { label: f ? Logic.fieldLabel(f) : "", text: value ?? "", secret: true, monospace: true, canReveal: true, revealed: value !== undefined, copyEnabled: true };
+            return { label: f ? Logic.fieldLabel(f) : "", text: value ?? "", secret: true, monospace: true, canReveal: true, revealed: value !== undefined, copyGlyph: "\u{F0219}", copyEnabled: true };
         }
         }
         return { label: "", text: "", copyEnabled: false };
     }
-
     function rowCopy(row) {
         const s = root.item;
         if (s === null)
             return;
         switch (row.kind) {
-        case "name":
-            root.copyPlain(root.rowSpec(row).text, "name");
-            break;
         case "user":
             root.copyPlain(root.rowSpec(row).text, "user");
             break;
@@ -207,7 +201,7 @@ Item {
             id: backButton
             objectName: "passmanBack"
             text: "Back (Esc)"
-            iconText: "\uF004D"
+            iconText: "\u{F004D}"
             fontFamily: "Symbols Nerd Font"
             fontSize: Style.font.caption
             iconSize: Style.space(14)
@@ -256,7 +250,7 @@ Item {
                         if (!root.item)
                             return "";
                         const kind = Logic.typeLabel(root.item.type);
-                        return root.item.folder ? kind + " • \uF024B " + root.item.folder : kind;
+                        return root.item.folder ? kind + " • \u{F024B} " + root.item.folder : kind;
                     }
                 }
             }
@@ -303,6 +297,7 @@ Item {
                         canReveal: detailRow.spec.canReveal ?? false
                         revealed: detailRow.spec.revealed ?? false
                         copyEnabled: detailRow.spec.copyEnabled
+                        copyGlyph: detailRow.spec.copyGlyph ?? "\u{F0219}"
                         countdownPeriod: detailRow.spec.countdownPeriod ?? 0
                         countdownRemaining: detailRow.spec.countdownRemaining ?? 0
                         maxBodyHeight: detailRow.spec.maxBodyHeight ?? 56

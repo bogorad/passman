@@ -61,7 +61,7 @@ Rectangle {
 
             Text {
                 anchors.verticalCenter: parent.verticalCenter
-                text: root.open ? "\uF0143" : "\uF0140"
+                text: root.open ? "\u{F0143}" : "\u{F0140}"
                 color: Theme.surfaceVariantText
                 font.family: "Symbols Nerd Font"
                 font.pixelSize: Style.font.caption

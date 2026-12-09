@@ -37,7 +37,7 @@ Item {
 
             Text {
                 anchors.centerIn: parent
-                text: "\uF0780"
+                text: "\u{F0780}"
                 color: Theme.primary
                 font.family: header.glyphFont
                 font.pixelSize: Style.space(20)
@@ -109,7 +109,7 @@ Item {
                 id: lockButton
                 objectName: "passmanLock"
                 visible: header.canLock
-                iconText: "\uF033E"
+                iconText: "\u{F033E}"
                 tooltipText: "Lock vault"
                 fontSize: Style.space(16)
                 onClicked: header.lockRequested()
@@ -118,7 +118,7 @@ Item {
             PanelActionButton {
                 id: closeButton
                 objectName: "passmanClose"
-                iconText: "\uF0156"
+                iconText: "\u{F0156}"
                 tooltipText: "Close"
                 fontSize: Style.space(16)
                 onClicked: header.closeRequested()

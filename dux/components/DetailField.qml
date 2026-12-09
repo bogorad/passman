@@ -1,22 +1,15 @@
 // Derived from coldi1337/dms-bitwarden-cli@fae8cc8 DetailField.qml and SecretField.qml (MIT). See dux/THIRD-PARTY-NOTICES.md.
-// One row of the detail screen: a label, optional Reveal and Copy buttons,
-// and a read-only, selectable value. Adapted from the previous Passman field
-// component and the upstream DetailField/SecretField.
+// One field of the detail screen, as the original draws it: an uppercase
+// section header, then a box with an accent-tinted fill and a thin border that
+// holds the selectable value on the left and the icon buttons on the right.
+// A secret box shows bullets until revealed; a one-time code box is taller and
+// carries the countdown bar. Keyboard: the box is a focus row (Up/Down move,
+// Enter copies, V reveals, Space or F2 enters the text mode).
 import QtQuick
 import qs.Common
 import qs.DCommon.Widgets
+import "./kit"
 
-// One row of the details view: a label, optional Reveal and Copy buttons, and
-// the value in a read-only TextEdit. The user selects any part of the text by
-// mouse and copies it with Ctrl+C (the text control copies by itself). Secret
-// values show bullets in a plain text until `revealed`. The component holds no
-// state about the vault; PassmanWidget feeds it.
-//
-// Keyboard: the row has a focus item (`rowItem`). Up and Down emit `navigate`;
-// Enter copies like the Copy button; Space or F2 enters text mode (the TextEdit
-// takes the focus: arrows move the caret, Shift+arrows select, Ctrl+A selects
-// all, Ctrl+C copies, PageUp and PageDown scroll, Escape leaves). Tab order in
-// the row: text, Copy, Reveal.
 Item {
     id: field
 
@@ -28,36 +21,43 @@ Item {
     property bool revealed: false
     property bool canReveal: false
     property bool copyEnabled: true
+    // Glyph of the Copy button, chosen by the caller per field kind.
+    property string copyGlyph: "\u{F0219}"
     // One-time code countdown. Zero means no countdown.
     property int countdownPeriod: 0
     property int countdownRemaining: 0
-    // Tallest the value box grows before it scrolls.
-    property int maxBodyHeight: 56
+    // Tallest the value box grows before it scrolls inside.
+    property int maxBodyHeight: 34
     // Shown instead of the value (for example "No notes").
     property string emptyText: ""
 
     signal revealClicked
     signal copyClicked
-    // Up (-1) or Down (+1) pressed on the row or on one of its buttons.
+    // Up (-1) or Down (+1) pressed on the row.
     signal navigate(int delta)
-    // The row (or one of its controls) got the keyboard focus.
+    // The row got the keyboard focus.
     signal rowFocused
 
     readonly property bool showValue: !field.secret || field.revealed
     readonly property bool isEmpty: field.showValue && field.text === "" && field.emptyText !== ""
     readonly property bool textMode: edit.activeFocus
-    readonly property bool rowActive: rowItem.activeFocus || edit.activeFocus || copyButton.activeFocus || revealButton.activeFocus
-    // The real selection and the TextEdit, for the caller and tests.
+    readonly property bool rowActive: rowItem.activeFocus || edit.activeFocus
     readonly property var editor: edit
+    readonly property string headText: field.label.toUpperCase() + (field.countdownRemaining > 0 ? "  " + field.countdownRemaining + "s" : "")
+    readonly property real boxHeight: {
+        if (field.countdownPeriod > 0)
+            return Style.space(44);
+        const inner = Math.min(edit.contentHeight + Style.space(12), field.maxBodyHeight);
+        return Math.max(Style.space(34), inner);
+    }
 
     width: parent ? parent.width : 0
-    implicitHeight: head.height + body.height + 4
+    implicitHeight: content.implicitHeight
 
     function focusRow() {
         rowItem.forceActiveFocus();
     }
 
-    // Enter on the row (also from the details scope): same as Copy.
     function copyNow() {
         if (field.copyEnabled)
             field.copyClicked();
@@ -75,7 +75,6 @@ Item {
         rowItem.forceActiveFocus();
     }
 
-    // Move the caret one box height up or down (PageUp, PageDown).
     function pageMove(direction, extend) {
         const r = edit.cursorRectangle;
         const step = Math.max(flick.height, r.height);
@@ -100,8 +99,6 @@ Item {
             field.rowFocused();
     }
 
-    // Up and Down move between rows, except inside text mode, where they move
-    // the caret. A key the row handles is accepted, so it goes no further.
     Keys.onPressed: event => {
         if (edit.activeFocus)
             return;
@@ -114,7 +111,7 @@ Item {
         }
     }
 
-    // Focus item of the row. First child, so Tab reaches the text first.
+    // Focus target, behind the content so the text still takes the mouse.
     Item {
         id: rowItem
         objectName: "passmanRow"
@@ -132,203 +129,174 @@ Item {
             } else if (event.key === Qt.Key_V && field.canReveal) {
                 field.revealClicked();
                 event.accepted = true;
+            } else if (event.key === Qt.Key_Up) {
+                field.navigate(-1);
+                event.accepted = true;
+            } else if (event.key === Qt.Key_Down) {
+                field.navigate(1);
+                event.accepted = true;
             }
         }
     }
 
-    // Highlight of the row that has the focus.
-    Rectangle {
-        anchors.fill: parent
-        radius: Theme.cornerRadius
-        color: field.rowActive ? Theme.withAlpha(Theme.primary, 0.12) : "transparent"
-        border.width: field.rowActive ? 2 : 0
-        border.color: Theme.primary
-    }
-
-    Row {
-        id: head
+    Column {
+        id: content
         width: parent.width
-        height: Math.max(labelText.implicitHeight, buttons.implicitHeight)
-        spacing: Theme.spacingS
+        spacing: Style.space(4)
 
-        StyledText {
-            id: labelText
-            anchors.verticalCenter: parent.verticalCenter
-            width: parent.width - buttons.width - Theme.spacingS
-            leftPadding: Theme.spacingS
-            elide: Text.ElideRight
-            textFormat: Text.PlainText
-            font.pixelSize: Theme.fontSizeSmall
-            font.bold: true
-            color: Theme.surfaceVariantText
-            text: field.label.toUpperCase() + (field.countdownRemaining > 0 ? "  " + field.countdownRemaining + "s" : "")
-        }
-
-        // Copy comes first in the tree (Tab order); right-to-left layout keeps
-        // Reveal on its left on screen.
-        Row {
-            id: buttons
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: Theme.spacingXS
-            layoutDirection: Qt.RightToLeft
-
-            DButton {
-                id: copyButton
-                objectName: "passmanCopy"
-                visible: field.copyEnabled
-                text: "Copy"
-                variant: "tonal"
-                onClicked: field.copyClicked()
-            }
-
-            DButton {
-                id: revealButton
-                objectName: "passmanReveal"
-                visible: field.canReveal
-                text: field.revealed ? "Hide" : "Reveal"
-                variant: "tonal"
-                onClicked: field.revealClicked()
-            }
-        }
-    }
-
-    Item {
-        id: body
-        anchors.top: head.bottom
-        width: parent.width
-        height: field.showValue ? Math.min(edit.contentHeight, field.maxBodyHeight) + 6 : bullets.implicitHeight + 6
-
-        // Hidden secret: bullets, not selectable.
-        StyledText {
-            id: bullets
-            visible: !field.showValue
+        PanelSectionHeader {
+            id: header
             width: parent.width
-            leftPadding: Theme.spacingS
-            textFormat: Text.PlainText
-            color: Theme.surfaceText
-            text: "••••••••"
+            wrapMode: Text.Wrap
+            text: field.headText
         }
 
-        Flickable {
-            id: flick
-            visible: field.showValue
-            anchors.fill: parent
-            anchors.leftMargin: Theme.spacingS
-            anchors.rightMargin: Theme.spacingS
-            clip: true
-            contentWidth: width
-            contentHeight: edit.contentHeight
-            // Mouse drag in the text selects. The wheel scrolls (WheelHandler).
-            interactive: false
-            boundsBehavior: Flickable.StopAtBounds
+        Rectangle {
+            id: box
+            width: parent.width
+            height: field.boxHeight
+            radius: Style.cornerRadius
+            color: Theme.withAlpha(Theme.primary, 0.12)
+            border.width: 1
+            border.color: (field.rowActive || field.textMode)
+                ? Theme.primary : Theme.withAlpha(Theme.surfaceText, 0.25)
 
-            readonly property real maxY: Math.max(0, flick.contentHeight - flick.height)
+            // Right-side icon buttons, inside the box.
+            Row {
+                id: actions
+                anchors.right: parent.right
+                anchors.rightMargin: Style.space(6)
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: Style.space(4)
 
-            WheelHandler {
-                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-                onWheel: event => {
-                    if (flick.maxY <= 0) {
-                        event.accepted = false;
-                        return;
-                    }
-                    flick.contentY = Math.max(0, Math.min(flick.maxY, flick.contentY - event.angleDelta.y / 2));
-                    event.accepted = true;
+                PanelActionButton {
+                    objectName: "passmanReveal"
+                    visible: field.canReveal
+                    iconText: field.revealed ? "\u{F0209}" : "\u{F0208}"
+                    size: Style.space(28)
+                    fontSize: Style.space(14)
+                    onClicked: field.revealClicked()
+                }
+
+                PanelActionButton {
+                    objectName: "passmanCopy"
+                    visible: field.copyEnabled
+                    iconText: field.copyGlyph
+                    size: Style.space(28)
+                    fontSize: Style.space(14)
+                    onClicked: field.copyClicked()
                 }
             }
 
-            TextEdit {
-                id: edit
-                objectName: "passmanText"
-                width: flick.width
-                readOnly: true
-                selectByMouse: true
-                // A read-only TextEdit selects by keyboard only when told.
-                selectByKeyboard: true
-                persistentSelection: true
-                activeFocusOnPress: true
-                textFormat: TextEdit.PlainText
-                wrapMode: TextEdit.WrapAnywhere
-                color: field.isEmpty ? Theme.surfaceVariantText : Theme.surfaceText
-                selectionColor: Theme.primary
-                selectedTextColor: Theme.primaryText
-                font.pixelSize: Theme.fontSizeMedium
-                font.family: field.monospace ? "monospace" : Qt.application.font.family
-                text: field.isEmpty ? field.emptyText : field.text
+            // Hidden secret: bullets on the left, not selectable.
+            StyledText {
+                id: bullets
+                visible: !field.showValue
+                anchors.left: parent.left
+                anchors.leftMargin: Style.space(10)
+                anchors.verticalCenter: parent.verticalCenter
+                textFormat: Text.PlainText
+                color: Theme.surfaceText
+                font.pixelSize: Style.font.body
+                text: "••••••••"
+            }
 
-                cursorDelegate: Rectangle {
-                    width: 2
-                    color: Theme.primary
+            Flickable {
+                id: flick
+                visible: field.showValue
+                anchors.left: parent.left
+                anchors.leftMargin: Style.space(10)
+                anchors.right: actions.left
+                anchors.rightMargin: Style.space(6)
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.topMargin: Style.space(6)
+                anchors.bottomMargin: Style.space(6)
+                clip: true
+                contentWidth: width
+                contentHeight: edit.contentHeight
+                interactive: false
+                boundsBehavior: Flickable.StopAtBounds
+
+                readonly property real maxY: Math.max(0, flick.contentHeight - flick.height)
+
+                WheelHandler {
+                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                    onWheel: event => {
+                        if (flick.maxY <= 0) {
+                            event.accepted = false;
+                            return;
+                        }
+                        flick.contentY = Math.max(0, Math.min(flick.maxY, flick.contentY - event.angleDelta.y / 2));
+                        event.accepted = true;
+                    }
                 }
 
-                onCursorRectangleChanged: field.ensureCaretVisible()
+                TextEdit {
+                    id: edit
+                    objectName: "passmanText"
+                    width: flick.width
+                    readOnly: true
+                    selectByMouse: true
+                    selectByKeyboard: true
+                    persistentSelection: true
+                    activeFocusOnPress: true
+                    textFormat: TextEdit.PlainText
+                    wrapMode: TextEdit.WrapAnywhere
+                    color: field.isEmpty ? Theme.surfaceVariantText
+                        : field.countdownPeriod > 0 ? Theme.primary : Theme.surfaceText
+                    selectionColor: Theme.primary
+                    selectedTextColor: Theme.primaryText
+                    font.pixelSize: field.countdownPeriod > 0 ? Style.font.subtitle : Style.font.body
+                    font.family: field.monospace ? "monospace" : Theme.fontFamily
+                    text: field.isEmpty ? field.emptyText : field.text
 
-                // Text mode keys. Up, Down, Left, Right, Shift+arrows, Ctrl+A,
-                // Home and End are the text control's own. Other keys, such as
-                // Tab, go on.
-                Keys.onPressed: event => {
-                    if (event.matches(StandardKey.Copy) && edit.selectedText !== "") {
-                        edit.copy();
-                        event.accepted = true;
-                    } else if (event.key === Qt.Key_Escape) {
-                        field.leaveTextMode();
-                        event.accepted = true;
-                    } else if (event.key === Qt.Key_PageUp || event.key === Qt.Key_PageDown) {
-                        field.pageMove(event.key === Qt.Key_PageUp ? -1 : 1, (event.modifiers & Qt.ShiftModifier) !== 0);
-                        event.accepted = true;
-                    } else if ((event.key === Qt.Key_Up || event.key === Qt.Key_Down) && (event.modifiers & ~Qt.ShiftModifier) === 0) {
-                        // On the first line Up goes to the start, on the last
-                        // line Down goes to the end. The text control does not
-                        // accept the key there, so do it here and keep the key
-                        // from going further.
-                        const r = edit.cursorRectangle;
-                        const extend = (event.modifiers & Qt.ShiftModifier) !== 0;
-                        const target = event.key === Qt.Key_Up ? (r.y < r.height / 2 ? 0 : -1) : (r.y + r.height > edit.contentHeight - r.height / 2 ? edit.length : -1);
-                        if (target >= 0) {
-                            if (extend)
-                                edit.moveCursorSelection(target, TextEdit.SelectCharacters);
-                            else
-                                edit.cursorPosition = target;
+                    cursorDelegate: Rectangle {
+                        width: 2
+                        color: Theme.primary
+                    }
+
+                    onCursorRectangleChanged: field.ensureCaretVisible()
+
+                    Keys.onPressed: event => {
+                        if (event.matches(StandardKey.Copy) && edit.selectedText !== "") {
+                            edit.copy();
                             event.accepted = true;
+                        } else if (event.key === Qt.Key_Escape) {
+                            field.leaveTextMode();
+                            event.accepted = true;
+                        } else if (event.key === Qt.Key_PageUp || event.key === Qt.Key_PageDown) {
+                            field.pageMove(event.key === Qt.Key_PageUp ? -1 : 1, (event.modifiers & Qt.ShiftModifier) !== 0);
+                            event.accepted = true;
+                        } else if ((event.key === Qt.Key_Up || event.key === Qt.Key_Down) && (event.modifiers & ~Qt.ShiftModifier) === 0) {
+                            const r = edit.cursorRectangle;
+                            const extend = (event.modifiers & Qt.ShiftModifier) !== 0;
+                            const target = event.key === Qt.Key_Up ? (r.y < r.height / 2 ? 0 : -1) : (r.y + r.height > edit.contentHeight - r.height / 2 ? edit.length : -1);
+                            if (target >= 0) {
+                                if (extend)
+                                    edit.moveCursorSelection(target, TextEdit.SelectCharacters);
+                                else
+                                    edit.cursorPosition = target;
+                                event.accepted = true;
+                            }
                         }
                     }
                 }
             }
-        }
 
-        // Outline of the value box in text mode.
-        Rectangle {
-            visible: edit.activeFocus
-            anchors.fill: parent
-            anchors.leftMargin: Theme.spacingS - 2
-            anchors.rightMargin: Theme.spacingS - 2
-            radius: 3
-            color: "transparent"
-            border.width: 1
-            border.color: Theme.primary
+            // Countdown bar inside the one-time code box.
+            Rectangle {
+                visible: field.countdownPeriod > 0
+                anchors.left: parent.left
+                anchors.leftMargin: Style.space(10)
+                anchors.bottom: parent.bottom
+                height: 3
+                width: field.countdownPeriod > 0
+                    ? (parent.width - Style.space(20)) * field.countdownRemaining / field.countdownPeriod
+                    : 0
+                radius: 1
+                color: Theme.primary
+            }
         }
-
-        // Thin scroll indicator for a value taller than its box.
-        Rectangle {
-            visible: field.showValue && flick.maxY > 0
-            anchors.right: parent.right
-            width: 3
-            radius: 1
-            color: Theme.surfaceVariantText
-            opacity: 0.5
-            y: flick.maxY > 0 ? (flick.contentY / flick.contentHeight) * flick.height : 0
-            height: flick.contentHeight > 0 ? flick.height * flick.height / flick.contentHeight : 0
-        }
-    }
-
-    // Countdown bar of a one-time code.
-    Rectangle {
-        visible: field.countdownPeriod > 0
-        anchors.left: parent.left
-        anchors.leftMargin: Theme.spacingS
-        anchors.bottom: parent.bottom
-        height: 3
-        width: field.countdownPeriod > 0 ? (parent.width - Theme.spacingS * 2) * field.countdownRemaining / field.countdownPeriod : 0
-        radius: 1
-        color: Theme.primary
     }
 }

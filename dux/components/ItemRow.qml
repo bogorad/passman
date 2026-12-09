@@ -84,7 +84,7 @@ Item {
             Text {
                 visible: row.item && row.item.hintMatch === true
                 textFormat: Text.PlainText
-                text: "\uF0320 Suggested"
+                text: "\u{F0320} Suggested"
                 color: Theme.primary
                 font.family: row.glyphFont
                 font.pixelSize: Style.font.caption
@@ -102,7 +102,7 @@ Item {
 
             Text {
                 visible: row.item && typeof row.item.folder === "string" && row.item.folder !== ""
-                text: "\uF024B " + (row.item && row.item.folder ? row.item.folder : "")
+                text: "\u{F024B} " + (row.item && row.item.folder ? row.item.folder : "")
                 elide: Text.ElideRight
                 maximumLineCount: 1
                 width: Math.min(implicitWidth, Style.space(90))
@@ -124,7 +124,7 @@ Item {
         PanelActionButton {
             objectName: "passmanRowCopyPassword"
             visible: row.item && row.item.hasPassword === true
-            iconText: "\uF0306"
+            iconText: "\u{F0306}"
             fontSize: Style.space(14)
             size: Style.space(28)
             onClicked: row.copyPassword()
@@ -142,7 +142,7 @@ Item {
         PanelActionButton {
             objectName: "passmanRowCopyTotp"
             visible: row.item && row.item.hasTotp === true
-            iconText: "\uF0954"
+            iconText: "\u{F0954}"
             fontSize: Style.space(14)
             size: Style.space(28)
             onClicked: row.copyTotp()

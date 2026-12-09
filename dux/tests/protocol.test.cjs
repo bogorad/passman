@@ -294,8 +294,8 @@ check("hintText, subtitle, glyphs and tags", () => {
   assert.strictEqual(L.itemSubtitle({ user: null, uris: ["https://x.example/a"], folder: "F" }), "x.example");
   assert.strictEqual(L.itemSubtitle({ user: null, uris: [], folder: "F" }), "F");
   assert.strictEqual(L.itemSubtitle({ user: null, uris: [], folder: null }), "");
-  assert.strictEqual(L.typeGlyph("login"), "\uF030B");
-  assert.strictEqual(L.typeGlyph("note"), "\uF0219");
+  assert.strictEqual(L.typeGlyph("login"), "\u{F030B}");
+  assert.strictEqual(L.typeGlyph("note"), "\u{F0219}");
   assert.strictEqual(L.typeLabel("login"), "Login");
   assert.strictEqual(L.typeLabel("note"), "Secure Note");
   assert.strictEqual(L.folderTag({ folder: "Work" }), "Work");
@@ -313,11 +313,11 @@ check("sortItems is case-insensitive and does not mutate", () => {
 
 check("detailRows: login order, note, and details not loaded", () => {
   const rows = Array.from(L.detailRows("login", 2, 2, true), r => r.kind + ":" + r.index);
-  assert.deepStrictEqual(rows, ["name:0", "user:0", "password:0", "uri:0", "uri:1", "folder:0", "notes:0", "field:0", "field:1"]);
+  assert.deepStrictEqual(rows, ["user:0", "password:0", "uri:0", "uri:1", "folder:0", "notes:0", "field:0", "field:1"]);
   const withTotp = Array.from(L.detailRows("login", 1, 0, false, true), r => r.kind);
-  assert.deepStrictEqual(withTotp, ["name", "user", "password", "totp", "uri", "folder"]);
-  assert.deepStrictEqual(Array.from(L.detailRows("note", 0, 1, true), r => r.kind + ":" + r.index), ["name:0", "folder:0", "notes:0", "field:0"]);
-  assert.deepStrictEqual(Array.from(L.detailRows("login", 0, 0, false), r => r.kind), ["name", "user", "password", "folder"]);
+  assert.deepStrictEqual(withTotp, ["user", "password", "totp", "uri", "folder"]);
+  assert.deepStrictEqual(Array.from(L.detailRows("note", 0, 1, true), r => r.kind + ":" + r.index), ["folder:0", "notes:0", "field:0"]);
+  assert.deepStrictEqual(Array.from(L.detailRows("login", 0, 0, false), r => r.kind), ["user", "password", "folder"]);
 });
 
 check("fieldLabel: name, or position for an unnamed field", () => {

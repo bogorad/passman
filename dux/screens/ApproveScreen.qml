@@ -33,7 +33,7 @@ FocusScope {
     signal denyRequested()
 
     function focusInitial() {
-        if (pinField.visible)
+        if (pinBox.visible)
             pinField.forceActiveFocus();
         else
             approveButton.forceActiveFocus();
@@ -88,7 +88,7 @@ FocusScope {
 
             Text {
                 anchors.verticalCenter: parent.verticalCenter
-                text: "\uF0306"
+                text: "\u{F0306}"
                 color: Theme.primary
                 font.family: "Symbols Nerd Font"
                 font.pixelSize: Style.font.bodySmall
@@ -175,20 +175,34 @@ FocusScope {
             text: Logic.OVERWRITE_WARNING
         }
 
-        DTextField {
-            id: pinField
-            objectName: "passmanPin"
+        // PIN input in the original LineField look: a 42px box on
+        // surfaceContainerHigh with a thin border, the accent fill and border
+        // on focus. The DTextField keeps the typing behaviour.
+        Rectangle {
+            id: pinBox
             visible: root.phase === "idle" && root.prompt && root.prompt.pinRequired === true
             width: parent.width
-            placeholderText: "Vault PIN (6 digits)"
-            echoMode: TextInput.Password
-            maximumLength: 6
-            validator: RegularExpressionValidator {
-                regularExpression: /[0-9]{0,6}/
-            }
-            onAccepted: root.doApprove(false)
-        }
+            height: Style.space(42)
+            radius: Style.cornerRadius
+            color: pinField.activeFocus ? Theme.withAlpha(Theme.primary, 0.16) : Theme.surfaceContainerHigh
+            border.width: 1
+            border.color: pinField.activeFocus ? Theme.primary : Theme.withAlpha(Theme.surfaceText, 0.25)
 
+            DTextField {
+                id: pinField
+                objectName: "passmanPin"
+                anchors.fill: parent
+                anchors.leftMargin: Style.space(10)
+                anchors.rightMargin: Style.space(10)
+                placeholderText: "Vault PIN (6 digits)"
+                echoMode: TextInput.Password
+                maximumLength: 6
+                validator: RegularExpressionValidator {
+                    regularExpression: /[0-9]{0,6}/
+                }
+                onAccepted: root.doApprove(false)
+            }
+        }
         Row {
             id: buttons
             visible: root.phase === "idle"

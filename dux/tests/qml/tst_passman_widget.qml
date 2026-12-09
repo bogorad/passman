@@ -325,10 +325,10 @@ TestCase {
             key(Qt.Key_Down)
         key(Qt.Key_E)
         tryVerify(() => daemon.selectedId !== "")
-        tryVerify(() => where() === "row:Name")
+        tryVerify(() => where() === "row:Username / Email")
         tryVerify(() => daemon.details !== null)
         wait(50)
-        tryVerify(() => where() === "row:Name")
+        tryVerify(() => where() === "row:Username / Email")
     }
 
     function init() {
@@ -429,7 +429,7 @@ TestCase {
         // `e` opens the item.
         key(Qt.Key_E)
         compare(daemon.selectedId, "a")
-        tryVerify(() => where() === "row:Name")
+        tryVerify(() => where() === "row:Username / Email")
         compare(tc.leaked.length, 0, "navigation keys must not leak")
     }
 
@@ -541,7 +541,7 @@ TestCase {
         openItem(0)
         // Login with a one-time code: name, username, password, code, URIs,
         // folder, notes, then the custom fields.
-        const expected = ["Name", "Username", "Password", "Verification Code", "URI 1", "URI 2", "Folder", "Notes", "PIN"]
+        const expected = ["Username / Email", "Password", "Verification Code (TOTP)", "Website 1", "Website 2", "Folder", "Notes", "PIN"]
         for (let i = 0; i < expected.length; i++) {
             compare(where(), "row:" + expected[i])
             if (i < expected.length - 1)
@@ -558,17 +558,17 @@ TestCase {
         tryVerify(() => daemon.calls.some(c => c[0] === "copyPassword" && c[1] === "a"))
         key(Qt.Key_V)
         tryVerify(() => daemon.calls.some(c => c[0] === "reveal" && c[1] === "a"))
-        // Name row is a plain local copy.
-        for (let i = 0; i < 2; i++)
+        // Username row is a plain local copy.
+        for (let i = 0; i < 1; i++)
             key(Qt.Key_Up)
-        compare(where(), "row:Name")
+        compare(where(), "row:Username / Email")
         key(Qt.Key_Return)
         tryVerify(() => daemon.calls.some(c => c[0] === "text"))
         // Space enters text mode; Escape leaves it.
         key(Qt.Key_Space)
-        compare(where(), "text:Name")
+        compare(where(), "text:Username / Email")
         key(Qt.Key_Escape)
-        compare(where(), "row:Name")
+        compare(where(), "row:Username / Email")
         compare(daemon.selectedId, "a", "Escape leaves text mode only")
         compare(tc.escapes, 0)
     }
@@ -592,13 +592,47 @@ TestCase {
 
     function test_details_hidden_secret_cannot_enter_text_mode() {
         openItem(0)
-        for (let i = 0; i < 2; i++)
+        for (let i = 0; i < 1; i++)
             key(Qt.Key_Down)
         compare(where(), "row:Password")
         key(Qt.Key_Space)
         compare(where(), "row:Password")
         key(Qt.Key_F2)
         compare(where(), "row:Password")
+    }
+
+    // The detail fields are the original boxes: an uppercase section header
+    // above a 34px box (44px for the one-time code) that holds the value and
+    // the icon buttons inside. The item name is not a field.
+    function test_detail_boxes_layout() {
+        daemon.totpCode = "123456"
+        daemon.totpPeriod = 30
+        daemon.totpRemaining = 18
+        daemon.totpItemId = "a"
+        openItem(0)
+        compare(fieldNamed("Name"), null, "the name is in the header, not a field")
+        const user = fieldNamed("Username / Email")
+        verify(user !== null)
+        verify(user.boxHeight >= 30 && user.boxHeight <= 40, "username box is 34px, got " + user.boxHeight)
+        const totp = fieldNamed("Verification Code (TOTP)")
+        verify(totp !== null)
+        verify(totp.boxHeight >= 42 && totp.boxHeight <= 46, "totp box is 44px, got " + totp.boxHeight)
+        // The uppercase header and the copy button live inside the field.
+        let headerText = ""
+        let hasCopy = false
+        function walk(item) {
+            for (let i = 0; i < item.children.length; i++) {
+                const c = item.children[i]
+                if (c.text === "USERNAME / EMAIL")
+                    headerText = c.text
+                if (c.objectName === "passmanCopy")
+                    hasCopy = true
+                walk(c)
+            }
+        }
+        walk(user)
+        compare(headerText, "USERNAME / EMAIL")
+        verify(hasCopy, "the Copy icon button is inside the box")
     }
 
     function test_escape_in_details_goes_back() {
@@ -618,7 +652,7 @@ TestCase {
         popout.shouldBeVisible = true
         tryVerify(() => widget.view === "status")
         tryVerify(() => screen() && screen().reason === "locked")
-        tryVerify(() => where() === "button:Unlock vault")
+        tryVerify(() => where() === "button:Unlock Vault")
         key(Qt.Key_Return)
         tryVerify(() => daemon.calls.some(c => c[0] === "unlock"))
         key(Qt.Key_Escape)

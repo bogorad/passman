@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Templates as T
+import qs.Common
 
 // Test stub that follows Dux's DTextField: a plain Item root that holds a
 // T.TextField. The root's forceActiveFocus() focuses the inner field. Every key
@@ -40,6 +41,10 @@ Item {
         background: null
         padding: 0
         anchors.fill: parent
+        color: Theme.surfaceText
+        selectionColor: Theme.primary
+        selectedTextColor: Theme.primaryText
+        font.pixelSize: Theme.fontSizeMedium
         onTextChanged: root.textEdited()
         onAccepted: root.accepted()
         Keys.onPressed: event => {
@@ -50,5 +55,19 @@ Item {
                     return;
             }
         }
+    }
+
+    // A placeholder that stays visible while the field is focused, like the
+    // Material text field the real Dux draws. T.TextField hides its own
+    // placeholder on focus, so draw it here instead.
+    Text {
+        anchors.fill: parent
+        verticalAlignment: Text.AlignVCenter
+        text: root.placeholderText
+        visible: input.text === "" && root.placeholderText !== ""
+        color: Theme.withAlpha(Theme.surfaceVariantText, 0.55)
+        font.pixelSize: Theme.fontSizeMedium
+        font.family: Theme.fontFamily
+        elide: Text.ElideRight
     }
 }

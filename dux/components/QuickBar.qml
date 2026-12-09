@@ -17,7 +17,7 @@ Row {
         id: syncButton
         objectName: "passmanSync"
         text: "Sync"
-        iconText: "\uF0450"
+        iconText: "\u{F0450}"
         iconSpinning: root.syncRunning
         fontFamily: "Symbols Nerd Font"
         fontSize: Style.font.caption

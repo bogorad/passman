@@ -253,7 +253,7 @@ function itemSubtitle(item) {
 
 // A Symbols Nerd Font glyph for the item type (login or note).
 function typeGlyph(type) {
-    return type === "note" ? "\uF0219" : "\uF030B";
+    return type === "note" ? "\u{F0219}" : "\u{F030B}";
 }
 
 // Human label of an item type.
@@ -392,7 +392,7 @@ function copyArgs(mode) {
 // fields.
 function detailRows(type, uriCount, fieldCount, hasDetails, hasTotp) {
     var login = type === "login";
-    var rows = [{ kind: "name", index: 0 }];
+    var rows = [];
     if (login) {
         rows.push({ kind: "user", index: 0 });
         rows.push({ kind: "password", index: 0 });

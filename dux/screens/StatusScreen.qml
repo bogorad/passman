@@ -59,7 +59,7 @@ FocusScope {
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
                 textFormat: Text.PlainText
-                text: root.locked ? "\uF030B" : "\uF0780"
+                text: root.locked ? "\u{F030B}" : "\u{F0780}"
                 color: root.locked ? Theme.primary : Theme.surfaceVariantText
                 opacity: root.locked ? 0.85 : 1.0
                 font.family: "Symbols Nerd Font"
@@ -95,7 +95,7 @@ FocusScope {
                 visible: root.locked
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: parent.width
-                text: "Unlock vault"
+                text: "Unlock Vault"
                 onClicked: root.unlockRequested()
             }
         }
