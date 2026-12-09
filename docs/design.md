@@ -433,7 +433,8 @@ retains the targets. A serialized plan cannot recreate it.
 
 1. Retain targets and the baseline for user edits. A list fill, started from
    the Passman list and approved in Dux, replaces existing values. A saved
-   mapping keeps existing values unless the user chooses to replace them.
+   mapping keeps existing values unless the user chooses to replace them. The
+   Dux overwrite warning is set only when a target field already has a value.
 2. Obtain Dux approval. The broker creates a short-lived, one-use grant.
 3. Revalidate before release. A changed plan needs fresh approval.
 4. The broker rechecks context, item revision, backend/PIN state, and

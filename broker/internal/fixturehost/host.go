@@ -51,6 +51,7 @@ type fixtureAccount struct {
 	eventsPath     string
 	pinPrompts     int
 	approvals      int
+	overwrite      bool
 	denyAfterFirst bool
 	totpOn         bool
 	// lockFile, when set, makes the vault report locked while the file exists.
@@ -58,10 +59,11 @@ type fixtureAccount struct {
 	lockFile string
 }
 
-func (f *fixtureAccount) recordApproval(pinPrompt bool) (bool, error) {
+func (f *fixtureAccount) recordApproval(pinPrompt, overwrite bool) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.approvals++
+	f.overwrite = overwrite
 	if pinPrompt {
 		f.pinPrompts++
 	}
@@ -77,7 +79,8 @@ func (f *fixtureAccount) writeEvents() error {
 	data, err := json.Marshal(struct {
 		PINPrompts int `json:"pinPrompts"`
 		Approvals  int `json:"approvals"`
-	}{f.pinPrompts, f.approvals})
+		Overwrite  bool `json:"overwrite"`
+	}{f.pinPrompts, f.approvals, f.overwrite})
 	if err != nil {
 		return err
 	}
@@ -91,7 +94,7 @@ func (f *fixtureAccount) writeEvents() error {
 // Prompt is the fake Dux. The synthetic PIN is 123456; FixturePIN decides
 // whether the broker accepts it.
 func (f *fixtureAccount) Prompt(ctx context.Context, p broker.DuxPrompt) (broker.DuxAnswer, string, error) {
-	allow, err := f.recordApproval(p.PINRequired)
+	allow, err := f.recordApproval(p.PINRequired, p.Overwrite)
 	if err != nil {
 		return broker.DuxAnswer{}, "", err
 	}
@@ -192,7 +195,7 @@ func (f *fixtureAccount) ApproveFlow(ctx context.Context, _ broker.Principal, c 
 	if len(items) != 1 {
 		return broker.Approval{}, errors.New("unexpected fixture account multiplicity")
 	}
-	allow, err := f.recordApproval(false)
+	allow, err := f.recordApproval(false, false)
 	if err != nil {
 		return broker.Approval{}, err
 	}

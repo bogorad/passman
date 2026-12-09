@@ -240,12 +240,22 @@ async function unchanged(page: Page): Promise<void> {
   expect(await submitCount(page)).toBe(0);
 }
 
-async function approvalCounts(session: BrowserSession): Promise<{ pinPrompts: number; approvals: number }> {
+async function approvalEvents(session: BrowserSession): Promise<Record<string, unknown>> {
   const pendingDirectory = (await readdir(session.directory)).find((name) => name.startsWith('passsman-synthetic-pending-'));
   if (!pendingDirectory) throw new Error('The synthetic host state directory is unavailable');
-  const events = JSON.parse(await readFile(path.join(session.directory, pendingDirectory, 'events.json'), 'utf8')) as Record<string, unknown>;
+  return JSON.parse(await readFile(path.join(session.directory, pendingDirectory, 'events.json'), 'utf8')) as Record<string, unknown>;
+}
+
+async function approvalCounts(session: BrowserSession): Promise<{ pinPrompts: number; approvals: number }> {
+  const events = await approvalEvents(session);
   if (!Number.isInteger(events.pinPrompts) || !Number.isInteger(events.approvals)) throw new Error('The synthetic host approval counters are invalid');
   return { pinPrompts: events.pinPrompts as number, approvals: events.approvals as number };
+}
+
+async function approvalOverwrite(session: BrowserSession): Promise<boolean> {
+  const events = await approvalEvents(session);
+  if (typeof events.overwrite !== 'boolean') throw new Error('The synthetic host overwrite flag is invalid');
+  return events.overwrite;
 }
 
 test('native: popup list shows names, the pick starts approval, and the fill is not submitted', async () => {
@@ -260,6 +270,29 @@ test('native: popup list shows names, the pick starts approval, and the fill is 
     await expect(page.locator('#password')).toHaveValue('synthetic-password-no-account');
     expect(await submitCount(page)).toBe(0);
     expect(await approvalCounts(session)).toEqual({ pinPrompts: 1, approvals: 1 });
+  } finally { await session.close(); }
+});
+
+test('native: a list fill of empty fields does not set the overwrite warning', async () => {
+  const session = await launch({ unlock: true, approve: true });
+  try {
+    const { page, popup } = await login(session);
+    await expect(page.locator('#user')).toHaveValue('');
+    await expect(page.locator('#password')).toHaveValue('');
+    await pickCloses(popup, primary);
+    await expect(page.locator('#user')).toHaveValue('synthetic-user');
+    expect(await approvalOverwrite(session)).toBe(false);
+  } finally { await session.close(); }
+});
+
+test('native: a list fill over one prefilled field sets the overwrite warning', async () => {
+  const session = await launch({ unlock: true, approve: true });
+  try {
+    const { page, popup } = await login(session);
+    await page.locator('#user').fill('typed-by-the-user');
+    await pickCloses(popup, primary);
+    await expect(page.locator('#user')).toHaveValue('synthetic-user');
+    expect(await approvalOverwrite(session)).toBe(true);
   } finally { await session.close(); }
 });
 

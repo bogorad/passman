@@ -1,6 +1,6 @@
 import { DocumentLifecycle, newDocumentNonce, sameContext, chromeShadowRoot } from '../chrome/index.js';
 import { collectDocument, assignFields, selectGroup } from '../detector/index.js';
-import { createFiller, type PreparedFill } from '../fill/index.js';
+import { createFiller, overwriteForTargets, type PreparedFill } from '../fill/index.js';
 import { exposureFailure, mutableControl, readValue, setNativeValue } from '../fill/dom.js';
 import { parseBrowserContext, parseFillGrant, parseFillPlan, type BrowserContext, type FillGrant, type FillOperation, type GroupAssessment } from '../contracts/index.js';
 import { EXTENSION_VERSION, UNAVAILABLE, parseContextResponse, parseStatus, record, text, type Status } from './protocol.js';
@@ -308,9 +308,16 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, respond) => {
       const assigned = assignFields(selected.group, operation);
       if (assigned.reason) throw new Error(assigned.reason);
       const { tabId: _tab, frameId: _frame, ...documentIdentity } = context;
+      // Read the target values here and keep them in this script. The plan and
+      // the Dux prompt carry only the boolean overwrite decision.
+      const overwrite = overwriteForTargets(assigned.assignments.map((assignment) => {
+        const resolved = resolve(assignment.handle);
+        const control = resolved ? mutableControl(resolved.element, assignment) : null;
+        return control ? readValue(control) : '';
+      }));
       const plan = parseFillPlan({ groupHandle: selected.group.groupHandle, revision: selected.group.revision,
         operationId: text(v.operationId), planDigest: 'pending', document: documentIdentity,
-        operation, assignments: assigned.assignments, overwrite: 'explicitly-approved', submit: false });
+        operation, assignments: assigned.assignments, overwrite, submit: false });
       // The fill uses Jev roles when an assigned field got its role from a Jev rule.
       const snapshot = lifecycle.flush();
       const raw = collectDocument(document, snapshot);

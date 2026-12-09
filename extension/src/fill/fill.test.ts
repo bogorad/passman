@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { FillPlan, GroupAssessment } from "../contracts/index.js";
-import { assignmentAllowed, exactOrigin, groupFailure, planFailure, sameDocument, valuesForPlan } from "./index.js";
+import { assignmentAllowed, exactOrigin, groupFailure, overwriteForTargets, planFailure, sameDocument, valuesForPlan } from "./index.js";
 
 const document = { documentId: "document-a", registeredNonce: "nonce-a", navigationEpoch: 1,
   topOrigin: "https://login.example.test", frameOrigin: "https://login.example.test", privateContext: false };
@@ -83,4 +83,9 @@ test("live group flow can invalidate a plan even when every identity and role st
 
 test("list fill plan with explicit overwrite approval passes plan checks for username and password", () => {
   assert.equal(planFailure({ ...plan, overwrite: "explicitly-approved" }), null);
+});
+
+test("the overwrite warning is set only when a target field already has a value", () => {
+  assert.equal(overwriteForTargets(["", ""]), "empty-only");
+  assert.equal(overwriteForTargets(["", "SYNTHETIC-user"]), "explicitly-approved");
 });

@@ -105,6 +105,13 @@ export function planFailure(plan: FillPlan): string | null {
     plan.assignments.filter(a => a.role === "confirm-new-password").length <= 1 ? null : "invalid-new-password-pair";
 }
 
+/** A list fill replaces the current field values. The Dux warning is set only
+ * when at least one target field already holds a value; the content script
+ * reads the values and sends only this decision. */
+export function overwriteForTargets(values: readonly string[]): FillPlan["overwrite"] {
+  return values.some(value => value !== "") ? "explicitly-approved" : "empty-only";
+}
+
 export function createFiller(adapter: FillAdapter) {
   const pending = new Map<object, Pending>();
   const used = new Map<string, number>();
