@@ -13,12 +13,14 @@
   iframe and tracking attributes are removed.
 
   The script at the end reproduces the site behaviour that breaks the Passman
-  fill: Gigya validates the form on 'change' and toggles the DISABLED attribute
-  of the submit input (null -> "disabled" while the password is empty,
-  "disabled" -> null when both fields are valid). That attribute change inside
-  the form was a "relevant" mutation in chrome/lifecycle.ts before the fix, which
-  bumped the revision and cancelled the fill after the e-mail write: result
-  {status:"partial", completedHandles:[email], reason:"changed-group"}.
+  fill: Gigya validates the form on 'blur' and 'change', rewrites the
+  required-field text inside span.gigya-error-msg (removes and re-adds it) and
+  toggles the DISABLED attribute of the submit input (null -> "disabled" while
+  the password is empty, "disabled" -> null when both fields are valid). Those
+  changes inside the form were "relevant" mutations in chrome/lifecycle.ts
+  before the fix, which bumped the revision and cancelled the fill: the prepared
+  fill got {status:"abstained", reason:"stale-document"} and after the e-mail
+  write {status:"partial", completedHandles:[email], reason:"changed-group"}.
 -->
 <html lang="es">
 <head><meta charset="utf-8"><title>Carrefour login fixture</title></head>
@@ -62,17 +64,27 @@
   </div>
 </form>
 <script>
-  // Mimics Gigya: validate on change/blur, toggle the submit's disabled attribute.
+  // Mimics Gigya: on blur and change it rewrites the required-field text in the
+  // field's error span and toggles the submit's disabled attribute.
   (() => {
     const form = document.getElementById('gigya-login-form');
     const email = form.querySelector('input[name=username]');
     const password = form.querySelector('input[name=password]');
     const submit = form.querySelector('input[type=submit]');
+    const setError = (field, message) => {
+      const span = form.querySelector('.gigya-error-msg[data-bound-to="' + field.name + '"]');
+      if (!span) return;
+      span.textContent = '';
+      if (message) span.textContent = message;
+    };
     const validate = () => {
       if (email.value && password.value) submit.removeAttribute('disabled');
       else submit.setAttribute('disabled', 'disabled');
     };
-    for (const field of [email, password]) field.addEventListener('change', validate);
+    for (const field of [email, password]) {
+      field.addEventListener('blur', () => setError(field, field.value ? '' : 'Este campo es obligatorio'));
+      field.addEventListener('change', () => { setError(field, field.value ? '' : 'Este campo es obligatorio'); validate(); });
+    }
   })();
 </script>
 </body>

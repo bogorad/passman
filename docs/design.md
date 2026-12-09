@@ -419,6 +419,17 @@ fieldset or a form field): it only causes a rescan, because a site toggles its s
 control while the user types and that control is never a fill target. `aria-disabled`
 is not observed, so it never cancels a fill.
 
+A structural change cancels a fill: a new or removed field, control or landmark, a
+wrapper that holds one, a shadow host, a field or a naming element (`label`,
+`legend`, a heading), or text that an `aria-labelledby` reference names. Message
+text and decoration inside a form do not cancel: a validation message span, its
+`id` or `aria-describedby`, an `aria-describedby` on a field (the detector never
+reads it), and child or text changes in those nodes only cause a rescan. This is
+safe because `validateTargets` rechecks identity, form owner, root, submitters,
+role, editability, flow, exposure and value live before every focus, write and
+event. Gigya rewrites its required-field text on each blur and change; treating
+that as relevant stopped a prepared fill on carrefour.es.
+
 Use bounded discovery slices, hydration revisits, and focus repair. Clean up
 detached roots, listeners, timers, and targets. Closed-root access needs the
 Chrome capability adapter. Inspection failure produces unavailable or abstained.

@@ -22,6 +22,12 @@ const ATTRIBUTES = ["type", "name", "id", "autocomplete", "form", "disabled", "r
   "aria-hidden", "aria-label", "aria-labelledby", "aria-describedby", "role", "class", "style", "for", "slot",
   "placeholder", "title", "required", "maxlength", "minlength", "pattern", "inputmode", "action", "formaction"];
 const CONTROL = "input,textarea,select,form,label,[role=form],[role=group],[role=dialog],[aria-labelledby]";
+/** Elements whose presence or removal changes the structure a fill depends on. */
+const STRUCTURE = "input,textarea,select,button,form,label,fieldset,legend,option,[contenteditable],[role=textbox],[role=button],[role=form],[role=group],[role=dialog]";
+/** A control that can carry a value. */
+const FIELD = "input,textarea,select,option";
+/** Elements whose text names a field. */
+const NAMING = "label,legend,h1,h2,h3,h4,h5,h6";
 /** A control that submits a form and is never a fill target. */
 const isSubmitLike = (element: Element): boolean => {
   if (element.matches("button,[role=button]:not(fieldset,input,textarea,select)")) return true;
@@ -34,6 +40,14 @@ const isSubmitLike = (element: Element): boolean => {
 const TEXT_ATTRIBUTES = new Set(["placeholder", "title", "aria-label"]);
 const sameAttribute = (name: string, a: string | null, b: string | null): boolean =>
   TEXT_ATTRIBUTES.has(name) ? (a ?? "") === (b ?? "") : a === b;
+
+/** True when an added or removed node can change the structure a fill depends on:
+ * it is a field, control or landmark itself, holds one, or hosts a shadow root. */
+const structural = (node: Node): boolean => {
+  if (node.nodeType !== 1) return false;
+  const element = node as Element;
+  return element.matches(STRUCTURE) || element.querySelector(STRUCTURE) !== null || element.shadowRoot !== null;
+};
 
 export class DocumentLifecycle {
   private readonly document: Document;
@@ -209,12 +223,27 @@ export class DocumentLifecycle {
       const element = record.target.nodeType === 1 ? record.target as Element : record.target.parentElement;
       if (record.type === "childList") {
         if (![...record.addedNodes, ...record.removedNodes].some((node) => !this.registry.isOwned(node))) continue;
+        let structured = false;
         for (const node of record.addedNodes) {
+          if (this.registry.isOwned(node)) continue;
+          if (structural(node)) structured = true;
           if (node.nodeType === 1) this.registry.enqueue(node);
         }
         // Existing targets can be removed and reinserted before this callback.
-        for (const node of record.removedNodes) if (!this.registry.isOwned(node) && this.registry.invalidateSubtree(node)) relevant = true;
-        if (element && (element.matches(CONTROL) || element.closest("form,label,[role=form],[role=dialog]") || this.registry.references(element))) relevant = true;
+        for (const node of record.removedNodes) {
+          if (this.registry.isOwned(node)) continue;
+          if (this.registry.invalidateSubtree(node)) relevant = true;
+          if (structural(node)) structured = true;
+        }
+        // A new control, a wrapper that holds one, a shadow host, a field or a
+        // naming element can change what the fill targets. Text in a form message
+        // (for example Gigya's "Este campo es obligatorio" span) only rescans.
+        if (structured) relevant = true;
+        else if (element && (element.matches(FIELD) || element.closest(NAMING) || this.registry.references(element, ["aria-labelledby"]))) relevant = true;
+        else if (element && (element.matches(CONTROL) || element.closest("form,[role=form],[role=dialog]"))) {
+          this.registry.enqueue(element);
+          rescan = true;
+        }
       } else if (record.type === "attributes" && element && (record.attributeName === "class" || record.attributeName === "style")) {
         // Class and style changes never cancel a fill. Live exposure checks run before each focus and write.
         // Rescan so newly shown fields are found.
@@ -225,14 +254,26 @@ export class DocumentLifecycle {
         // Rescan so a newly enabled affordance is seen, but do not cancel the fill.
         this.registry.enqueue(element);
         rescan = true;
-      } else if (element && (element.matches(CONTROL) || element.closest("form,label,[role=form],[role=dialog]"))) {
-        relevant = true;
-      } else if (record.type === "attributes" && element && (record.attributeName === "class" || record.attributeName === "style" || record.attributeName === "hidden" || record.attributeName === "inert")) {
+      } else if (record.type === "attributes" && element && (record.attributeName === "hidden" || record.attributeName === "inert")) {
         // An ancestor's visibility can invalidate a previously prepared target.
         if (this.registry.affectsTargets(element)) relevant = true;
+        else if (element.matches(CONTROL) || element.closest("form,[role=form],[role=dialog]")) { this.registry.enqueue(element); rescan = true; }
+      } else if (record.type === "attributes" && element && record.attributeName === "aria-describedby" && element.matches(FIELD)) {
+        // The detector never reads aria-describedby, so new help text leaves the
+        // fill targets and their names intact. Only rescan.
+        this.registry.enqueue(element);
+        rescan = true;
+      } else if (record.type === "attributes" && element) {
+        // A field, a control, a naming element or a referenced ARIA label can
+        // change the target. Other attributes inside a form (an id or
+        // aria-describedby on a message span) only rescan.
+        if (element.matches(FIELD) || element.matches(STRUCTURE) || element.closest(NAMING) || this.registry.references(element, ["aria-labelledby"])) relevant = true;
+        else if (element.matches(CONTROL) || element.closest("form,[role=form],[role=dialog]")) { this.registry.enqueue(element); rescan = true; }
       } else if (record.type === "characterData") {
-        // Referenced ARIA text may live outside a native form.
-        if (element && (this.registry.references(element) || element.closest("h1,h2,h3,h4,legend"))) relevant = true;
+        // Referenced ARIA text and headings can change a name. Other text inside a
+        // form (a validation message) only rescans.
+        if (element && (this.registry.references(element, ["aria-labelledby"]) || element.closest(NAMING))) relevant = true;
+        else if (element && element.closest("form,[role=form],[role=dialog]")) { this.registry.enqueue(element); rescan = true; }
       }
     }
     if (relevant) this.invalidate("mutation");

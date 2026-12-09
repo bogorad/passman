@@ -35,3 +35,9 @@ test('every report passes the strict native request parser and holds nothing els
 test('a failed report is swallowed: the fill result stays as it is', async () => {
   await assert.doesNotReject(reportFill(async () => { throw new Error('native-unavailable'); }, 'g', { status: 'filled', completedHandles: ['a'] }));
 });
+
+test('a failed fill after approval reports an abstained outcome for the same grant', async () => {
+  const sent: unknown[] = [];
+  await reportFill(async (body) => { sent.push(body); }, 'grant-approved', { status: 'abstained', reason: 'stale-document' });
+  assert.deepEqual(sent, [{ type: 'native-filled', grantId: 'grant-approved', status: 'abstained', completedHandles: [] }]);
+});

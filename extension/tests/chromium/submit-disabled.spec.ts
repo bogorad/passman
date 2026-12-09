@@ -39,7 +39,7 @@ test.beforeAll(async () => {
         resolve: handle => { const snapshot = lifecycle.flush(); const groups = collectDocument(document, snapshot);
           const group = groups.find(g => g.fields.some(f => f.handle === handle)); const observation = group?.fields.find(f => f.handle === handle);
           const element = lifecycle.resolve(handle); return group && observation && element ? { element, observation, group } : null; } });
-      export function fill() {
+      export function fill(blurBeforeCommit = false) {
         const group = stored.find(g => g.selectedFlow === 'login');
         if (!group) return { status: 'abstained', reason: 'no-login-group' };
         const assigned = assignFields(group, 'login');
@@ -47,6 +47,9 @@ test.beforeAll(async () => {
         const plan = { groupHandle: group.groupHandle, revision: group.revision, operationId: 'submit-disabled-op', planDigest: 'submit-disabled-digest', document: identity(), operation: 'login', assignments: assigned.assignments, overwrite: 'explicitly-approved', submit: false };
         const prepared = filler.prepare(plan);
         if (prepared.status !== 'prepared') return prepared;
+        // Gigya rewrites the required-field text of an empty field when it loses
+        // focus, between the popup's click and the commit.
+        if (blurBeforeCommit) for (const field of document.querySelectorAll('#gigya-loginID-1,input[name=username]')) field.dispatchEvent(new FocusEvent('blur'));
         const values = {};
         for (const a of assigned.assignments) values[a.handle] = a.source === 'username' ? 'fixture-person@example.invalid' : 'fixture-password-NOT-A-CREDENTIAL';
         const outcome = filler.commit(prepared.prepared, { operationId: plan.operationId, planDigest: plan.planDigest, binding: { ...identity(), tabId: 1, frameId: 0, groupHandle: plan.groupHandle, revision: plan.revision }, itemId: 'synthetic', expiresAt: Date.now() + 60000, state: 'reserved' }, values);
@@ -66,7 +69,7 @@ declare global {
     SubmitDisabledFixture: {
       refresh(): any[];
       inspect(): any[];
-      fill(): { status: string; reason?: string; completedHandles?: string[]; assignedIds?: string[] };
+      fill(blurBeforeCommit?: boolean): { status: string; reason?: string; completedHandles?: string[]; assignedIds?: string[] };
     };
   }
 }
@@ -189,5 +192,22 @@ test('behavior: submit-disabled/fieldset-role-button a disabled fieldset that wr
     const outcome = await page.evaluate(() => window.SubmitDisabledFixture.fill());
     expect(outcome.status).not.toBe('filled');
     await expect(page.locator('#password')).toHaveValue('');
+  } finally { await page.close(); }
+});
+
+// Regression proof for the Gigya message-text noise (carrefour.es, 2026-12-10):
+// an empty field loses focus before the commit and Gigya rewrites the text in
+// its error span ("Este campo es obligatorio"), which removes and re-adds a text
+// node. That is not a structural change, so the prepared fill must survive and
+// end `filled`, with the later `change` clearing the text again.
+test('behavior: mutation-noise/gigya-blur a required-field text rewrite before commit does not cancel a fill', async () => {
+  const page = await pageWith(carrefour);
+  try {
+    const outcome = await page.evaluate(() => window.SubmitDisabledFixture.fill(true));
+    expect(outcome.status).toBe('filled');
+    expect(outcome.completedHandles).toHaveLength(2);
+    await expect(page.locator('#gigya-loginID-1')).toHaveValue('fixture-person@example.invalid');
+    await expect(page.locator('#gigya-password-1')).toHaveValue('fixture-password-NOT-A-CREDENTIAL');
+    await expect(page.locator('span.gigya-error-msg[data-bound-to=loginID]')).toHaveText('');
   } finally { await page.close(); }
 });

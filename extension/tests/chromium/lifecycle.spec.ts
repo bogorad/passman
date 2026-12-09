@@ -286,3 +286,148 @@ test('lifecycle browser: route retires handles and extension-owned roots are exc
     expect(after.fields.map((field) => field.id)).not.toContain('owned-password');
   } finally { await page.close(); }
 });
+
+// 2026-12-10: Gigya rewrites its required-field text in a form on each blur and
+// change (carrefour.es). Message text and decoration inside a form must not
+// invalidate a prepared fill; structure and naming changes still must.
+const loginForm = '<form id="login"><h2>Sign in</h2>'
+  + '<label for="user">Username</label><input id="user" name="username" type="text" autocomplete="username">'
+  + '<label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password">'
+  + '<input type="submit" value="Sign in"></form>';
+
+async function noisePage(html = loginForm): Promise<Page> {
+  return fixture('F01', 'labeled', html);
+}
+async function settle(page: Page): Promise<void> {
+  await page.waitForTimeout(120);
+  await expect.poll(async () => (await inspect(page)).pending).toBe(false);
+}
+
+test('lifecycle mutation-noise: error text added, removed and re-added in a form span keeps the revision', async () => {
+  const page = await noisePage(loginForm.replace('<input type="submit"', '<span id="err" class="error"></span><input type="submit"'));
+  try {
+    const before = await inspect(page);
+    await page.evaluate(() => {
+      const err = document.getElementById('err')!;
+      err.textContent = 'Este campo es obligatorio';
+      err.textContent = '';
+      err.textContent = 'Este campo es obligatorio';
+    });
+    await settle(page);
+    const after = await inspect(page);
+    expect(after.revision).toBe(before.revision);
+    expect(after.invalidations).toBe(before.invalidations);
+  } finally { await page.close(); }
+});
+
+test('lifecycle mutation-noise: text toggled in a span named by aria-describedby keeps the revision', async () => {
+  const page = await noisePage(loginForm.replace('<label for="user">Username</label>', '<label for="user">Username</label><span id="help">Enter your e-mail</span>').replace('autocomplete="username"', 'autocomplete="username" aria-describedby="help"'));
+  try {
+    const before = await inspect(page);
+    await page.evaluate(() => { const help = document.getElementById('help')!; help.firstChild!.textContent = 'Enter another value'; });
+    await settle(page);
+    const after = await inspect(page);
+    expect(after.revision).toBe(before.revision);
+    expect(after.invalidations).toBe(before.invalidations);
+    expect(after.fields.find((field) => field.id === 'user')?.handle).toBe(before.fields.find((field) => field.id === 'user')?.handle);
+  } finally { await page.close(); }
+});
+
+test('lifecycle mutation-noise: characterData change in a form message keeps the revision', async () => {
+  const page = await noisePage(loginForm.replace('<input type="submit"', '<span id="msg">Loading</span><input type="submit"'));
+  try {
+    const before = await inspect(page);
+    await page.evaluate(() => { document.getElementById('msg')!.firstChild!.textContent = 'Loading, please wait'; });
+    await settle(page);
+    const after = await inspect(page);
+    expect(after.revision).toBe(before.revision);
+    expect(after.invalidations).toBe(before.invalidations);
+  } finally { await page.close(); }
+});
+
+test('lifecycle mutation-noise: id and aria-describedby on a message span, and aria-describedby on the input, keep the revision', async () => {
+  const page = await noisePage(loginForm.replace('<input type="submit"', '<span id="hint">Help</span><input type="submit"'));
+  try {
+    const before = await inspect(page);
+    await page.evaluate(() => {
+      const hint = document.getElementById('hint')!;
+      hint.id = 'hint-renamed';
+      hint.setAttribute('aria-describedby', 'user');
+      document.getElementById('user')!.setAttribute('aria-describedby', 'hint-renamed');
+    });
+    await settle(page);
+    const after = await inspect(page);
+    expect(after.revision).toBe(before.revision);
+    expect(after.invalidations).toBe(before.invalidations);
+  } finally { await page.close(); }
+});
+
+test('lifecycle mutation-noise: a new button in the form still invalidates', async () => {
+  const page = await noisePage(loginForm);
+  try {
+    const before = await inspect(page);
+    await page.evaluate(() => { const button = document.createElement('button'); button.id = 'extra'; button.type = 'button'; button.textContent = 'More'; document.getElementById('login')!.append(button); });
+    await settle(page);
+    expect((await inspect(page)).revision).toBeGreaterThan(before.revision);
+  } finally { await page.close(); }
+});
+
+test('lifecycle mutation-noise: a wrapper div that holds an input still invalidates', async () => {
+  const page = await noisePage(loginForm);
+  try {
+    const before = await inspect(page);
+    await page.evaluate(() => { const wrapper = document.createElement('div'); wrapper.innerHTML = '<input id="wrapped" type="text">'; document.getElementById('login')!.prepend(wrapper); });
+    await settle(page);
+    expect((await inspect(page)).revision).toBeGreaterThan(before.revision);
+  } finally { await page.close(); }
+});
+
+test('lifecycle mutation-noise: an added element with a shadow root still invalidates', async () => {
+  const page = await noisePage(loginForm);
+  try {
+    const before = await inspect(page);
+    await page.evaluate(() => { const host = document.createElement('div'); host.id = 'shadow-host'; host.attachShadow({ mode: 'open' }).innerHTML = '<input type="password">'; document.getElementById('login')!.append(host); });
+    await settle(page);
+    expect((await inspect(page)).revision).toBeGreaterThan(before.revision);
+  } finally { await page.close(); }
+});
+
+test('lifecycle mutation-noise: a label text change still invalidates', async () => {
+  const page = await noisePage(loginForm);
+  try {
+    const before = await inspect(page);
+    await page.evaluate(() => { document.querySelector('label[for=password]')!.textContent = 'One-time code'; });
+    await settle(page);
+    expect((await inspect(page)).revision).toBeGreaterThan(before.revision);
+  } finally { await page.close(); }
+});
+
+test('lifecycle mutation-noise: text change in a span named by aria-labelledby still invalidates', async () => {
+  const page = await noisePage(loginForm.replace('<label for="user">Username</label>', '<span id="label">Username</span>').replace('autocomplete="username"', 'autocomplete="username" aria-labelledby="label"'));
+  try {
+    const before = await inspect(page);
+    await page.evaluate(() => { document.getElementById('label')!.firstChild!.textContent = 'Account name'; });
+    await settle(page);
+    expect((await inspect(page)).revision).toBeGreaterThan(before.revision);
+  } finally { await page.close(); }
+});
+
+test('lifecycle mutation-noise: removing a target still invalidates', async () => {
+  const page = await noisePage(loginForm);
+  try {
+    const before = await inspect(page);
+    await page.evaluate(() => { document.getElementById('password')!.remove(); });
+    await settle(page);
+    expect((await inspect(page)).revision).toBeGreaterThan(before.revision);
+  } finally { await page.close(); }
+});
+
+test('lifecycle mutation-noise: a type change on the password field still invalidates', async () => {
+  const page = await noisePage(loginForm);
+  try {
+    const before = await inspect(page);
+    await page.evaluate(() => { (document.getElementById('password') as HTMLInputElement).type = 'hidden'; });
+    await settle(page);
+    expect((await inspect(page)).revision).toBeGreaterThan(before.revision);
+  } finally { await page.close(); }
+});

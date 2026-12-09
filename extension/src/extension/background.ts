@@ -414,6 +414,7 @@ async function activate(context: BrowserContext, groupHandle: string, itemId: st
   };
   let phase = 'status';
   let result: FillOutcome | null = null;
+  let reported = false;
   try {
     const state = await refreshStatus();
     if (!state.available) throw new Error('native-unavailable');
@@ -471,11 +472,16 @@ async function activate(context: BrowserContext, groupHandle: string, itemId: st
     // Tell the host what was written. It copies the one-time code only after a
     // written password. The report is sent before the grant is cancelled below.
     await reportFill((body) => native.request(body), approval.grantId, outcome);
+    reported = true;
     // Roles from Jev are saved after a complete fill, with no extra confirmation.
     if (jev.used && outcome.status === 'filled') await saveJevRules(context, jev.save);
     return outcome;
   } catch (error) {
     result = { status: 'abstained', reason: error instanceof Error && SAFE_CODE.test(error.message) ? error.message : 'native-unavailable' };
+    // After approval the host holds a reserved grant. Report the failure so Dux
+    // shows the existing fill-failed notice instead of nothing. The report is
+    // sent before native-cancel below; a report for a grant is accepted once.
+    if (operation.grantId && !reported) await reportFill((body) => native.request(body), operation.grantId, result);
     return result;
   } finally {
     if (active.get(key(context)) === operation) active.delete(key(context));

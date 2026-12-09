@@ -119,7 +119,7 @@ export class RootRegistry {
     return false;
   }
 
-  references(element: Element): boolean {
+  references(element: Element, attributes: readonly string[] = ["aria-labelledby", "aria-describedby"]): boolean {
     const ids = new Set<string>();
     let ancestor: Element | null = element;
     for (let depth = 0; ancestor && depth < 32; depth++, ancestor = ancestor.parentElement) {
@@ -130,7 +130,7 @@ export class RootRegistry {
       const node = entry.node.deref();
       if (!node || node.nodeType !== 1 || node.getRootNode() !== element.getRootNode()) continue;
       const control = node as Element;
-      for (const attribute of ["aria-labelledby", "aria-describedby"]) {
+      for (const attribute of attributes) {
         if ((control.getAttribute(attribute) ?? "").split(/\s+/).slice(0, 16).some((id) => ids.has(id))) return true;
       }
     }
