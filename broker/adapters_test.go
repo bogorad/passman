@@ -1,12 +1,14 @@
 package broker
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -69,7 +71,7 @@ func commandFixture() int {
 	// JSON error object on failure. Only the rbw verbs are checked here; the
 	// PIN helper ("verify") is a different program.
 	switch args[0] {
-	case "unlocked", "list", "get", "code", "sync":
+	case "unlocked", "list", "get", "code", "sync", "item", "folder", "generate":
 		if os.Getenv("RBW_NONINTERACTIVE") != "1" || os.Getenv("RBW_ERROR_FORMAT") != "json" {
 			_ = os.WriteFile(filepath.Join(dir, "violation"), []byte("missing RBW_NONINTERACTIVE/RBW_ERROR_FORMAT for "+args[0]), 0600)
 			return 90
@@ -184,6 +186,37 @@ func commandFixture() int {
 			return 1
 		}
 		return 0
+	case "item":
+
+		return commandItem(dir, state, args)
+	case "folder":
+		if len(args) != 2 || args[1] != "list" {
+			_ = os.WriteFile(filepath.Join(dir, "violation"), []byte(strings.Join(args, " ")), 0600)
+			return 88
+		}
+		if _, err := os.Stat(state); err != nil {
+			return 1
+		}
+		if custom := os.Getenv("PASSSMAN_COMMAND_FOLDERS"); custom != "" {
+			fmt.Fprint(os.Stdout, custom)
+			return 0
+		}
+		fmt.Fprint(os.Stdout, "[]")
+		return 0
+	case "generate":
+		if len(args) != 2 {
+			return 87
+		}
+		n, err := strconv.Atoi(args[1])
+		if err != nil || n < 1 || n > 1024 {
+			return 86
+		}
+		if custom := os.Getenv("PASSSMAN_COMMAND_GENERATE"); custom != "" {
+			fmt.Fprint(os.Stdout, custom)
+			return 0
+		}
+		fmt.Fprint(os.Stdout, strings.Repeat("P", n))
+		return 0
 	case "block":
 		time.Sleep(30 * time.Second)
 		return 0
@@ -296,4 +329,169 @@ func derivedGetDoc(list, id string) (string, bool) {
 		return fmt.Sprintf(`{"id":%q,"name":"n","folder":null,"data":{"username":%s,"password":%s,"totp":null,"uris":[%s]},"fields":[],"notes":null,"history":[]}`, id, u, p, strings.Join(uris, ",")), true
 	}
 	return "", false
+}
+
+// commandItem serves the `rbw item` verbs used by the edit path. Item state is
+// kept in a per-fixture file so a later `item get` sees an earlier
+// `item edit`, the way a real vault would. Only the non-secret fields cross
+// stdout on edit; the full item stays on disk.
+func commandItem(dir, state string, args []string) int {
+	if len(args) < 2 {
+		return 85
+	}
+	if _, err := os.Stat(state); err != nil {
+		return 1
+	}
+	switch args[1] {
+	case "get":
+		if len(args) != 4 || args[2] != "--" || !rbwID.MatchString(args[3]) {
+			_ = os.WriteFile(filepath.Join(dir, "violation"), []byte(strings.Join(args, " ")), 0600)
+			return 84
+		}
+		if id := os.Getenv("PASSSMAN_COMMAND_ITEM_REPROMPT_ID"); id != "" && args[3] == id {
+			fmt.Fprint(os.Stderr, `{"code":"reprompt_required","message":"synthetic"}`)
+			return 1
+		}
+		doc, err := os.ReadFile(fixtureItemPath(dir, args[3]))
+		if err != nil {
+			if custom := os.Getenv("PASSSMAN_COMMAND_ITEM_JSON"); custom != "" {
+				doc = []byte(custom)
+			} else {
+				doc = []byte(syntheticItemJSON(args[3]))
+			}
+			_ = os.WriteFile(fixtureItemPath(dir, args[3]), doc, 0600)
+		}
+		os.Stdout.Write(doc)
+		return 0
+	case "edit":
+		if len(args) != 4 || args[2] != "--" || !rbwID.MatchString(args[3]) {
+			_ = os.WriteFile(filepath.Join(dir, "violation"), []byte(strings.Join(args, " ")), 0600)
+			return 83
+		}
+		in, _ := io.ReadAll(os.Stdin)
+		defer clear(in)
+		if code := os.Getenv("PASSSMAN_COMMAND_ITEM_EDIT_CODE"); code != "" {
+			fmt.Fprintf(os.Stderr, `{"code":%q,"message":"synthetic"}`, code)
+			return 1
+		}
+		cur, err := os.ReadFile(fixtureItemPath(dir, args[3]))
+		if err == nil {
+			if a, b := revisionOf(in), revisionOf(cur); a != "" && a != b {
+				fmt.Fprint(os.Stderr, `{"code":"conflict","message":"synthetic"}`)
+				return 1
+			}
+		}
+		saved := bumpRevision(in, dir, args[3])
+		_ = os.WriteFile(fixtureItemPath(dir, args[3]), saved, 0600)
+		os.Stdout.Write(stripSecrets(saved))
+		return 0
+	case "list":
+		if len(args) != 2 && len(args) != 3 {
+			return 82
+		}
+		fmt.Fprint(os.Stdout, "[]")
+		return 0
+	}
+	return 81
+}
+
+func fixtureItemPath(dir, id string) string { return filepath.Join(dir, "item-"+id+".json") }
+
+func revisionOf(doc []byte) string {
+	var top struct {
+		RevisionDate *string `json:"revisionDate"`
+	}
+	if json.Unmarshal(doc, &top) != nil || top.RevisionDate == nil {
+		return ""
+	}
+	return *top.RevisionDate
+}
+
+// bumpRevision returns doc with a new revisionDate drawn from a per-item counter
+// so every successful edit differs from the base.
+func bumpRevision(doc []byte, dir, id string) []byte {
+	counterPath := filepath.Join(dir, "rev-"+id)
+	n := 1
+	if data, err := os.ReadFile(counterPath); err == nil {
+		if v, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil {
+			n = v + 1
+		}
+	}
+	_ = os.WriteFile(counterPath, []byte(strconv.Itoa(n)), 0600)
+	rev := fmt.Sprintf("2024-01-01T00:00:%02d.000Z", n)
+	var top map[string]json.RawMessage
+	if json.Unmarshal(doc, &top) != nil {
+		return doc
+	}
+	raw, _ := json.Marshal(rev)
+	top["revisionDate"] = raw
+	out, err := json.Marshal(top)
+	if err != nil {
+		return doc
+	}
+	return out
+}
+
+// stripSecrets removes the values `rbw item edit` does not print.
+func stripSecrets(doc []byte) []byte {
+	var top map[string]json.RawMessage
+	if json.Unmarshal(doc, &top) != nil {
+		return doc
+	}
+	if raw, ok := top["notes"]; ok && !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		top["notes"] = json.RawMessage("null")
+	}
+	delete(top, "passwordHistory")
+	if raw, ok := top["fields"]; ok {
+		top["fields"] = json.RawMessage("[]")
+		_ = raw
+	}
+	if raw, ok := top["login"]; ok {
+		var login map[string]json.RawMessage
+		if json.Unmarshal(raw, &login) == nil {
+			delete(login, "password")
+			delete(login, "totp")
+			out, _ := json.Marshal(login)
+			top["login"] = out
+		}
+	}
+	out, err := json.Marshal(top)
+	if err != nil {
+		return doc
+	}
+	return out
+}
+
+// syntheticItemJSON is a login in Bitwarden's item format, as `rbw item get`
+// prints it. It keeps a hidden field and two URIs so the edit tests have real
+// shapes to change.
+func syntheticItemJSON(id string) string {
+	item := map[string]any{
+		"object":       "item",
+		"id":           id,
+		"folderId":     nil,
+		"type":         1,
+		"reprompt":     0,
+		"name":         "Synthetic account",
+		"notes":        "synthetic notes",
+		"favorite":     false,
+		"edit":         true,
+		"revisionDate": "2024-01-01T00:00:00.000Z",
+		"fields": []any{
+			map[string]any{"name": "PIN", "value": "1234", "type": 1},
+			map[string]any{"name": "Rank", "value": "7", "type": 0},
+		},
+		"login": map[string]any{
+			"username": "synthetic-user",
+			"password": "synthetic-password",
+			"totp":     nil,
+			"hasTotp":  false,
+			"uris": []any{
+				map[string]any{"uri": fixtureOrigin + "/login", "match": nil},
+				map[string]any{"uri": fixtureOrigin + "/two", "match": 3},
+			},
+		},
+	}
+	out, _ := json.Marshal(item)
+	return string(out)
 }

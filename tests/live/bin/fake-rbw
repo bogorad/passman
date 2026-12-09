@@ -4,7 +4,8 @@
 # T/vault/items.json. All values are fake. It never calls the real rbw.
 #
 # Supported: unlocked | unlock | lock | sync | list --raw |
-#            get --raw -- <UUID> | code -- <UUID> | --version
+#            get --raw -- <UUID> | code -- <UUID> | item get|edit|list -- <UUID> |
+#            folder list | generate <len> | --version
 # Harness only: _bump (change the cache file), _reseed (copy vault-seed).
 set -euo pipefail
 self=$(readlink -f -- "${BASH_SOURCE[0]}")
@@ -33,6 +34,21 @@ bump() {
 }
 need_unlocked() { [[ -e $V/unlocked ]] || fail "vault is locked"; }
 need_items() { [[ -r $V/items.json ]] || fail "no vault items (run _reseed)"; }
+# folder_id derives a stable uuid-shaped id from a folder name, so `folder
+# list` and `item get` agree without storing ids.
+folder_id() { local h; h=$(printf '%s' "$1" | md5sum | cut -d' ' -f1); printf '%s-%s-%s-%s-%s' "${h:0:8}" "${h:8:4}" "${h:12:4}" "${h:16:4}" "${h:20:12}"; }
+default_rev='2024-01-01T00:00:00.000Z'
+rev_of() {
+  local r=''
+  if [[ -r $V/revisions.json ]]; then r=$("$JQ" -r --arg id "$1" '.[$id] // empty' "$V/revisions.json" 2>/dev/null || true); fi
+  printf '%s' "${r:-$default_rev}"
+}
+set_rev() {
+  local map='{}'
+  [[ -r $V/revisions.json ]] && map=$(cat "$V/revisions.json") || true
+  printf '%s' "$map" | "$JQ" --arg id "$1" --arg rev "$2" '.[$id]=$rev' >"$V/revisions.json.tmp" && mv -- "$V/revisions.json.tmp" "$V/revisions.json"
+}
+fail_code() { printf '{"code":"%s","message":"synthetic"}\n' "$1" >&2; log "code: $1"; exit 1; }
 
 cmd=${1-}
 [[ $# -gt 0 ]] && shift
@@ -85,6 +101,101 @@ case $cmd in
     has=$("$JQ" -r --arg id "$2" '[.[] | select(.id == $id and .type == "Login" and (.data.totp | type) == "string")] | length' "$V/items.json")
     [[ $has == 1 ]] || fail "not a totp entry"
     printf '123456\n'
+    exit 0
+    ;;
+  item)
+    sub=${1-}
+    [[ $# -gt 0 ]] && shift
+    case $sub in
+      get)
+        [[ $# -eq 2 && $1 == -- && $2 =~ $uuid_re ]] || fail "fake-rbw supports only: item get -- <UUID>" 2
+        log "item get -- $2"
+        need_unlocked; need_items
+        fname=$("$JQ" -r --arg id "$2" '[.[] | select(.id == $id)][0].folder // empty' "$V/items.json")
+        if [[ -n $fname ]]; then fidjson="\"$(folder_id "$fname")\""; else fidjson='null'; fi
+        rev=$(rev_of "$2")
+        out=$("$JQ" -c --arg id "$2" --argjson fid "$fidjson" --arg rev "$rev" '
+          [.[] | select(.id == $id)] | if length != 1 then empty else .[0] end
+          | {object:"item", id:.id, folderId:$fid, type:(if .type == "Login" then 1 else 2 end),
+             reprompt:0, name:.name, notes:(.notes // null), favorite:false, edit:true,
+             revisionDate:$rev,
+             fields:[(.fields // [])[] | {name:.name, value:.value, type:0}],
+             login:(if .type == "Login" then {
+               username:(.data.username // null), password:(.data.password // null),
+               totp:null, hasTotp:((.data.totp // null) != null),
+               uris:[(.data.uris // [])[] | {uri:.uri, match:(.match_type // null)}]
+             } else null end)}' "$V/items.json")
+        [[ -n $out ]] || fail "no entry found"
+        printf '%s\n' "$out"
+        exit 0
+        ;;
+      edit)
+        [[ $# -eq 2 && $1 == -- && $2 =~ $uuid_re ]] || fail "fake-rbw supports only: item edit -- <UUID>" 2
+        log "item edit -- $2"
+        need_unlocked; need_items
+        tmp=$(mktemp); trap 'rm -f -- "$tmp"' EXIT
+        cat >"$tmp"
+        inrev=$("$JQ" -r '.revisionDate // empty' "$tmp")
+        if [[ -n $inrev && $inrev != "$(rev_of "$2")" ]]; then fail_code conflict; fi
+        fid=$("$JQ" -r '.folderId // empty' "$tmp")
+        fname=''
+        if [[ -n $fid ]]; then
+          while IFS= read -r name; do
+            [[ -n $name ]] || continue
+            if [[ $(folder_id "$name") == "$fid" ]]; then fname=$name; break; fi
+          done < <("$JQ" -r '[.[] | .folder | select(. != null)] | unique[]' "$V/items.json")
+        fi
+        entry=$("$JQ" -c --arg fname "$fname" '
+          {type:(if .type == 2 then "Note" else "Login" end), id:.id,
+           folder:(if $fname == "" then null else $fname end), name:.name,
+           data:(if .type == 2 then null else {
+             username:(.login.username // null), password:(.login.password // null),
+             totp:(.login.totp // null),
+             uris:[(.login.uris // [])[] | {uri:.uri, match_type:(.match // null)}]
+           } end),
+           fields:[(.fields // [])[] | {name:.name, value:.value}],
+           notes:(.notes // null), history:[]}' "$tmp")
+        "$JQ" --argjson e "$entry" 'map(if .id == $e.id then $e else . end)' "$V/items.json" >"$V/items.json.tmp" \
+          && mv -- "$V/items.json.tmp" "$V/items.json"
+        n=0; [[ -r $V/edit-counter ]] && n=$(<"$V/edit-counter")
+        n=$((n + 1)); printf '%s' "$n" >"$V/edit-counter"
+        set_rev "$2" "$(printf '2024-01-01T00:00:%02d.000Z' $((n % 60)))"
+        bump
+        "$JQ" -c 'if .login != null then .login |= del(.password, .totp) else . end | .notes = null | .fields |= map(.value = null)' "$tmp"
+        exit 0
+        ;;
+      list)
+        [[ $# -eq 0 || ( $# -eq 1 && ( $1 == --raw || $1 == --secrets ) ) ]] || fail "fake-rbw supports only: item list [--secrets]" 2
+        log "item list"
+        need_unlocked; need_items
+        "$JQ" -c '[.[] | {object:"item", id:.id, name:.name, type:(if .type == "Login" then 1 else 2 end)}]' "$V/items.json"
+        exit "${PIPESTATUS[0]}"
+        ;;
+      *)
+        fail "fake-rbw supports only: item get|edit|list" 2
+        ;;
+    esac
+    ;;
+  folder)
+    [[ ${1-} == list ]] || fail "fake-rbw supports only: folder list" 2
+    log "folder list"
+    need_unlocked; need_items
+    names=$("$JQ" -r '[.[] | .folder | select(. != null)] | unique[]' "$V/items.json")
+    printf '['
+    first=1
+    while IFS= read -r name; do
+      [[ -n $name ]] || continue
+      [[ $first == 1 ]] || printf ','
+      first=0
+      printf '{"object":"folder","id":"%s","name":%s}' "$(folder_id "$name")" "$(printf '%s' "$name" | "$JQ" -R .)"
+    done <<<"$names"
+    printf ']\n'
+    exit 0
+    ;;
+  generate)
+    [[ $# -eq 1 && $1 =~ ^[0-9]+$ && $1 -ge 1 && $1 -le 1024 ]] || fail "fake-rbw supports only: generate <length>" 2
+    log "generate $1"
+    printf '%*s\n' "$1" '' | tr ' ' 'P'
     exit 0
     ;;
   --version)

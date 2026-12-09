@@ -20,6 +20,7 @@ taken.
 | `dux/screens/ExplorerScreen.qml` | `Panel.qml` (explorer view) |
 | `dux/screens/DetailScreen.qml` | `Panel.qml` (detail view) |
 | `dux/screens/StatusScreen.qml` | `Panel.qml` (empty and status overlays) |
+| `dux/screens/EditScreen.qml` | `Panel.qml` (edit view), `CustomFieldsEditor.qml`, `FormPickerRow.qml`, `LineField.qml`, `SecretField.qml` |
 | `dux/components/QuickBar.qml` | `Panel.qml` (quick bar) |
 | `dux/components/FilterTile.qml` | `Panel.qml` (VaultFilterButton) |
 | `dux/components/kit/Style.qml` | `DmsUi/Style.qml` |

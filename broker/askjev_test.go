@@ -210,7 +210,7 @@ func TestDuxPromptCarriesJevFlag(t *testing.T) {
 		p.Jev = flag
 		ch := h.prompt(context.Background(), p)
 		m := c.read()
-		if m["type"] != "prompt" || m["jev"] != flag || m["version"] != "passman-dux/7" {
+		if m["type"] != "prompt" || m["jev"] != flag || m["version"] != "passman-dux/8" {
 			t.Fatalf("got %v", m)
 		}
 		c.answer(m["id"].(string), false, "")

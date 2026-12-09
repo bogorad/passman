@@ -28,6 +28,7 @@ Item {
     property string totpItemId: ""
 
     signal backRequested()
+    signal editRequested()
     signal copyPlain(string text, string kind)
     signal copyPassword(string itemId)
     signal copyField(string itemId, int index)
@@ -113,6 +114,9 @@ Item {
             event.accepted = true;
         } else if (event.key === Qt.Key_V && root.item) {
             root.revealPassword(root.item.id);
+            event.accepted = true;
+        } else if (event.key === Qt.Key_E && root.item) {
+            root.editRequested();
             event.accepted = true;
         }
     }
@@ -211,6 +215,20 @@ Item {
             verticalPadding: Style.space(6)
             background: "transparent"
             onClicked: root.backRequested()
+        }
+
+        Button {
+            id: editButton
+            objectName: "passmanEdit"
+            text: "Edit (e)"
+            iconText: "\u{F0306}"
+            fontFamily: "Symbols Nerd Font"
+            fontSize: Style.font.caption
+            iconSize: Style.space(14)
+            horizontalPadding: Style.space(12)
+            verticalPadding: Style.space(6)
+            visible: root.item !== null
+            onClicked: root.editRequested()
         }
 
         PanelSeparator {}

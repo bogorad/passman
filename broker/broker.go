@@ -117,6 +117,7 @@ type Broker struct {
 	pin       PINVerifier
 	dux       DuxUI
 	explorer  *explorerAdapter
+	editor    *editAdapter
 	config    Config
 	clipboard Clipboard
 	// pinAuthorized is memory only. It ends on sleep, PIN replacement or restart.
@@ -423,6 +424,9 @@ func (b *Broker) ExpirePIN() {
 	if b.explorer != nil {
 		b.explorer.Close()
 	}
+	if b.editor != nil {
+		b.editor.Close()
+	}
 	b.publishPINState()
 }
 
@@ -446,6 +450,9 @@ func (b *Broker) Lock() {
 	}
 	if b.explorer != nil {
 		b.explorer.Close()
+	}
+	if b.editor != nil {
+		b.editor.Close()
 	}
 	// Push locked=true at once instead of checking `rbw unlocked` here: Dux
 	// runs `rbw lock` next, so a check now would still see unlocked and flip
@@ -519,6 +526,9 @@ func (b *Broker) syncState(ctx context.Context) {
 	if locked && b.explorer != nil {
 		b.explorer.Close()
 	}
+	if b.editor != nil {
+		b.editor.Close()
+	}
 	b.dux.SetVaultState(locked, pin)
 	links := b.nativeLinks()
 	b.stateMu.Unlock()
@@ -550,6 +560,9 @@ func (b *Broker) currentVaultState(ctx context.Context, send func(locked, pinGiv
 		seq = b.stateSeq
 		if locked && b.explorer != nil {
 			b.explorer.Close()
+		}
+		if b.editor != nil {
+			b.editor.Close()
 		}
 		links = b.nativeLinks()
 	}

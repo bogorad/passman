@@ -73,6 +73,12 @@ TestCase {
         property string syncId: ""
         property var calls: []
         property int claimedSeq: -1
+        property bool editing: false
+        property var editorForm: null
+        property string editError: ""
+        property string editGeneratedHandle: ""
+        property string editGeneratedValue: ""
+        property string editSaveId: ""
 
         signal promptArrived
         signal closeRequested
@@ -109,6 +115,12 @@ TestCase {
             syncId = ""
             calls = []
             claimedSeq = -1
+            editing = false
+            editorForm = null
+            editError = ""
+            editGeneratedHandle = ""
+            editGeneratedValue = ""
+            editSaveId = ""
             explorerItems = [
                 { id: "a", type: "login", name: "Alpha", user: "ua", folder: "Work", uris: ["https://a.example", "https://a2.example"], hintMatch: true, hasPassword: true, hasTotp: true },
                 { id: "b", type: "login", name: "Beta", user: "ub", folder: null, uris: [], hasPassword: true, hasTotp: false },
@@ -155,6 +167,11 @@ TestCase {
         function lockVault() { calls = calls.concat([["lock"]]) }
         function togglePanel() { calls = calls.concat([["toggle"]]) }
         function dismissNotice() {}
+        function startEdit(id) { calls = calls.concat([["startEdit", id]]); editing = true }
+        function confirmEdit(changes) { calls = calls.concat([["confirmEdit", changes]]); editSaveId = "s1"; return true }
+        function cancelEdit() { calls = calls.concat([["cancelEdit"]]); editing = false; editorForm = null }
+        function generatePassword(len) { calls = calls.concat([["generate", len]]) }
+        function revealGenerated() { calls = calls.concat([["revealGenerated"]]) }
     }
 
     P.PassmanWidget {
@@ -850,5 +867,65 @@ TestCase {
         daemon.calls = []
         key(Qt.Key_L, Qt.ControlModifier)
         tryVerify(() => daemon.calls.some(c => c[0] === "lock"))
+    }
+
+    // ---- edit form -------------------------------------------------------
+
+    function editFormRecord() {
+        return { itemId: "a", revisionDate: "r1", itemType: "login", name: "Alpha", username: "ua",
+                 uris: [{ uri: "https://a.example", match: null }], notes: null, folderId: null,
+                 folders: [{ id: "f1", name: "Work" }],
+                 fields: [{ index: 0, name: "PIN", type: "hidden", hasValue: true }], hasPassword: true }
+    }
+
+    function openEdit() {
+        daemon.editorForm = editFormRecord()
+        daemon.editing = true
+        tryVerify(() => byName("passmanEditName") !== null)
+    }
+
+    function test_edit_form_dirty_guard_summary_and_generate() {
+        openEdit()
+        // Generate goes to the daemon and the value stays masked.
+        mouseClick(byName("passmanEditGenerate"))
+        verify(daemon.calls.some(c => c[0] === "generate" && c[1] === 20))
+        // Change the name, then Escape: the discard guard appears.
+        const editRoot = screen()
+        verify(editRoot !== null)
+        byName("passmanEditName").text = "Renamed"
+        editRoot.back()
+        tryVerify(() => byName("passmanEditDiscard") !== null && byName("passmanEditDiscard").visible)
+        editRoot.keepEditing()
+        compare(byName("passmanEditDiscard").visible, false)
+        // Save shows the summary; Confirm asks the daemon to save.
+        editRoot.save()
+        tryVerify(() => byName("passmanEditSummary").visible)
+        editRoot.confirm()
+        const calls = daemon.calls.filter(c => c[0] === "confirmEdit")
+        compare(calls.length, 1)
+        compare(calls[0][1].name, "Renamed")
+        daemon.editing = false
+        daemon.editorForm = null
+    }
+
+    function test_edit_summary_lists_changes() {
+        openEdit()
+        const editRoot = screen()
+        byName("passmanEditName").text = "Renamed"
+        editRoot.save()
+        tryVerify(() => byName("passmanEditSummary").visible)
+        const texts = []
+        function collect(item) {
+            for (let i = 0; i < item.children.length; i++) {
+                const c = item.children[i]
+                if (c.text !== undefined && typeof c.text === "string")
+                    texts.push(c.text)
+                collect(c)
+            }
+        }
+        collect(byName("passmanEditSummary"))
+        verify(texts.some(t => t.indexOf("name") >= 0))
+        daemon.editing = false
+        daemon.editorForm = null
     }
 }

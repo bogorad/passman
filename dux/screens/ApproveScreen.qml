@@ -97,7 +97,7 @@ FocusScope {
             Text {
                 anchors.verticalCenter: parent.verticalCenter
                 textFormat: Text.PlainText
-                text: "Fill request"
+                text: root.prompt && root.prompt.kind === "edit" ? "Edit request" : "Fill request"
                 color: Theme.surfaceText
                 font.family: Style.font.family
                 font.pixelSize: Style.font.body
@@ -118,10 +118,11 @@ FocusScope {
             text: root.prompt ? root.prompt.item : ""
         }
 
-        PanelSectionHeader { text: "SITE" }
+        PanelSectionHeader { text: "SITE"; visible: !(root.prompt && root.prompt.kind === "edit") }
 
         StyledText {
             objectName: "passmanPromptSite"
+            visible: !(root.prompt && root.prompt.kind === "edit")
             width: parent.width
             wrapMode: Text.Wrap
             textFormat: Text.PlainText
@@ -132,6 +133,28 @@ FocusScope {
                 if (!p)
                     return "";
                 return p.site + (p.embeddedIn ? "\ninside " + p.embeddedIn : "");
+            }
+        }
+
+        PanelSectionHeader { text: "CHANGES"; visible: root.prompt && root.prompt.kind === "edit" }
+
+        Column {
+            objectName: "passmanPromptChanges"
+            visible: root.prompt && root.prompt.kind === "edit"
+            width: parent.width
+            spacing: Style.space(2)
+
+            Repeater {
+                model: root.prompt && root.prompt.kind === "edit" ? root.prompt.changes : []
+                delegate: StyledText {
+                    required property var modelData
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    textFormat: Text.PlainText
+                    color: Theme.surfaceText
+                    font.pixelSize: Style.font.bodySmall
+                    text: "\u2022 " + modelData
+                }
             }
         }
 

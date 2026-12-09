@@ -23,8 +23,8 @@ const plain = o => (o === null ? null : JSON.parse(JSON.stringify(o)));
 
 // ---- ids and version -----------------------------------------------------
 
-check("VERSION is passman-dux/7", () => {
-  assert.strictEqual(L.VERSION, "passman-dux/7");
+check("VERSION is passman-dux/8", () => {
+  assert.strictEqual(L.VERSION, "passman-dux/8");
 });
 
 check("newId is 32 lowercase hex with crypto", () => {
@@ -117,35 +117,35 @@ check("connectionText for every state", () => {
 
 // ---- builders ------------------------------------------------------------
 
-check("builders produce passman-dux/7 Dux lines", () => {
-  assert.deepStrictEqual(plain(L.buildHello(30)), { version: "passman-dux/7", type: "hello", clipboardClear: 30 });
-  assert.deepStrictEqual(plain(L.buildSettings(0)), { version: "passman-dux/7", type: "settings", clipboardClear: 0 });
-  assert.deepStrictEqual(plain(L.buildRefresh()), { version: "passman-dux/7", type: "refresh" });
-  assert.deepStrictEqual(plain(L.buildLock()), { version: "passman-dux/7", type: "lock" });
+check("builders produce passman-dux/8 Dux lines", () => {
+  assert.deepStrictEqual(plain(L.buildHello(30)), { version: "passman-dux/8", type: "hello", clipboardClear: 30 });
+  assert.deepStrictEqual(plain(L.buildSettings(0)), { version: "passman-dux/8", type: "settings", clipboardClear: 0 });
+  assert.deepStrictEqual(plain(L.buildRefresh()), { version: "passman-dux/8", type: "refresh" });
+  assert.deepStrictEqual(plain(L.buildLock()), { version: "passman-dux/8", type: "lock" });
   assert.deepStrictEqual(plain(L.buildAnswer("0123456789abcdef0123456789abcdef", true, "123456")),
-    { version: "passman-dux/7", type: "answer", id: "0123456789abcdef0123456789abcdef", approved: true, pin: "123456" });
+    { version: "passman-dux/8", type: "answer", id: "0123456789abcdef0123456789abcdef", approved: true, pin: "123456" });
   assert.deepStrictEqual(plain(L.buildAnswer("0123456789abcdef0123456789abcdef", false)),
-    { version: "passman-dux/7", type: "answer", id: "0123456789abcdef0123456789abcdef", approved: false });
+    { version: "passman-dux/8", type: "answer", id: "0123456789abcdef0123456789abcdef", approved: false });
   assert.deepStrictEqual(plain(L.buildExplorerOpen("0123456789abcdef0123456789abcdef")),
-    { version: "passman-dux/7", type: "explorer-open", id: "0123456789abcdef0123456789abcdef" });
-  assert.deepStrictEqual(plain(L.buildExplorerClose()), { version: "passman-dux/7", type: "explorer-close" });
+    { version: "passman-dux/8", type: "explorer-open", id: "0123456789abcdef0123456789abcdef" });
+  assert.deepStrictEqual(plain(L.buildExplorerClose()), { version: "passman-dux/8", type: "explorer-close" });
   assert.deepStrictEqual(plain(L.buildItemDetails("0123456789abcdef0123456789abcdef", "u")),
-    { version: "passman-dux/7", type: "item-details", id: "0123456789abcdef0123456789abcdef", itemId: "u" });
+    { version: "passman-dux/8", type: "item-details", id: "0123456789abcdef0123456789abcdef", itemId: "u" });
   assert.deepStrictEqual(plain(L.buildPassword("0123456789abcdef0123456789abcdef", "u")),
-    { version: "passman-dux/7", type: "password", id: "0123456789abcdef0123456789abcdef", itemId: "u" });
+    { version: "passman-dux/8", type: "password", id: "0123456789abcdef0123456789abcdef", itemId: "u" });
   assert.deepStrictEqual(plain(L.buildField("0123456789abcdef0123456789abcdef", "u", 2)),
-    { version: "passman-dux/7", type: "field", id: "0123456789abcdef0123456789abcdef", itemId: "u", index: 2 });
+    { version: "passman-dux/8", type: "field", id: "0123456789abcdef0123456789abcdef", itemId: "u", index: 2 });
   assert.deepStrictEqual(plain(L.buildCopy("0123456789abcdef0123456789abcdef", "u", "password")),
-    { version: "passman-dux/7", type: "copy", id: "0123456789abcdef0123456789abcdef", itemId: "u", what: "password" });
+    { version: "passman-dux/8", type: "copy", id: "0123456789abcdef0123456789abcdef", itemId: "u", what: "password" });
   assert.deepStrictEqual(plain(L.buildCopy("0123456789abcdef0123456789abcdef", "u", "field", 3)),
-    { version: "passman-dux/7", type: "copy", id: "0123456789abcdef0123456789abcdef", itemId: "u", what: "field", index: 3 });
-  assert.strictEqual(L.encode(L.buildRefresh()), '{"version":"passman-dux/7","type":"refresh"}\n');
-  assert.strictEqual(L.encode(L.buildLock()), '{"version":"passman-dux/7","type":"lock"}\n');
+    { version: "passman-dux/8", type: "copy", id: "0123456789abcdef0123456789abcdef", itemId: "u", what: "field", index: 3 });
+  assert.strictEqual(L.encode(L.buildRefresh()), '{"version":"passman-dux/8","type":"refresh"}\n');
+  assert.strictEqual(L.encode(L.buildLock()), '{"version":"passman-dux/8","type":"lock"}\n');
 });
 
 // ---- parser --------------------------------------------------------------
 
-const V = "passman-dux/7";
+const V = "passman-dux/8";
 const id = "0123456789abcdef0123456789abcdef";
 const line = o => JSON.stringify(Object.assign({ version: V }, o));
 
@@ -376,9 +376,9 @@ check("folderList, filterVault by folder and type", () => {
 
 check("buildTotp and buildSync", () => {
   assert.deepStrictEqual(plain(L.buildTotp("0123456789abcdef0123456789abcdef", "u")),
-    { version: "passman-dux/7", type: "totp", id: "0123456789abcdef0123456789abcdef", itemId: "u" });
+    { version: "passman-dux/8", type: "totp", id: "0123456789abcdef0123456789abcdef", itemId: "u" });
   assert.deepStrictEqual(plain(L.buildSync("0123456789abcdef0123456789abcdef")),
-    { version: "passman-dux/7", type: "sync", id: "0123456789abcdef0123456789abcdef" });
+    { version: "passman-dux/8", type: "sync", id: "0123456789abcdef0123456789abcdef" });
 });
 
 check("parse totp and synced", () => {
@@ -405,4 +405,65 @@ check("explorer items carry hasPassword and hasTotp flags", () => {
   ] })).items.length, 0, "a bad flag drops that item");
 });
 
+
+check("build edit messages", () => {
+  assert.deepStrictEqual(plain(L.buildEditOpen(id, "u")), { version: "passman-dux/8", type: "edit-open", id, itemId: "u" });
+  assert.deepStrictEqual(plain(L.buildGenerate(id, 20)), { version: "passman-dux/8", type: "generate", id, length: 20 });
+  assert.deepStrictEqual(plain(L.buildGenerate(id)), { version: "passman-dux/8", type: "generate", id });
+  assert.deepStrictEqual(plain(L.buildGeneratedReveal(id, "h")), { version: "passman-dux/8", type: "generated-reveal", id, handle: "h" });
+  assert.deepStrictEqual(plain(L.buildEditCancel(id)), { version: "passman-dux/8", type: "edit-cancel", id });
+  const ch = { name: "x", password: { value: "p" }, uris: [{ uri: "https://a", match: 3 }] };
+  assert.deepStrictEqual(plain(L.buildEditSave(id, "u", "r1", ch)),
+    { version: "passman-dux/8", type: "edit-save", id, itemId: "u", revisionDate: "r1", changes: ch });
+});
+
+check("parse edit-form", () => {
+  const m = L.parseBrokerLine(line({ type: "edit-form", id, itemId: "u", revisionDate: "r1", itemType: "login",
+    name: "P", username: "me", uris: [{ uri: "https://a", match: 3 }, { uri: "https://b", match: null }],
+    notes: null, folderId: null, folders: [{ id: "f", name: "Work" }],
+    fields: [{ index: 0, name: "PIN", type: "hidden", hasValue: true }, { index: 1, name: "Rank", type: "text", value: "7", hasValue: true }],
+    hasPassword: true }));
+  assert.strictEqual(m.type, "edit-form");
+  assert.strictEqual(m.itemType, "login");
+  assert.strictEqual(m.uris[0].match, 3);
+  assert.strictEqual(m.uris[1].match, null);
+  assert.strictEqual(m.fields[0].value, null);
+  assert.strictEqual(m.fields[1].value, "7");
+  assert.strictEqual(m.hasPassword, true);
+  assert.strictEqual(L.parseBrokerLine(line({ type: "edit-form", id, itemId: "u", revisionDate: "r1", itemType: "card",
+    name: "P", uris: [], notes: null, folderId: null, folders: [], fields: [], hasPassword: false })), null);
+  assert.strictEqual(L.parseBrokerLine(line({ type: "edit-form", id, itemId: "u", revisionDate: "r1", itemType: "login",
+    name: "P", uris: [{ uri: "x", match: 9 }], notes: null, folderId: null, folders: [], fields: [], hasPassword: false })), null);
+});
+
+check("parse generated, generated-value, edit-saved, edit-error", () => {
+  assert.deepStrictEqual(plain(L.parseBrokerLine(line({ type: "generated", id, handle: id }))), { type: "generated", id, handle: id });
+  assert.strictEqual(L.parseBrokerLine(line({ type: "generated", id, handle: "x" })), null);
+  assert.deepStrictEqual(plain(L.parseBrokerLine(line({ type: "generated-value", id, value: "pw" }))), { type: "generated-value", id, value: "pw" });
+  const saved = L.parseBrokerLine(line({ type: "edit-saved", id, itemId: "u", item: { id: "u", name: "P", type: "login", user: "me", folder: null, uris: [], hasPassword: true } }));
+  assert.strictEqual(saved.type, "edit-saved");
+  assert.strictEqual(saved.item.name, "P");
+  assert.deepStrictEqual(plain(L.parseBrokerLine(line({ type: "edit-error", id, code: "conflict" }))), { type: "edit-error", id, code: "conflict" });
+  assert.strictEqual(L.parseBrokerLine(line({ type: "edit-error", id, code: "" })), null);
+});
+
+check("prompt carries kind and changes", () => {
+  const fill = L.parseBrokerLine(line({ type: "prompt", id, item: "P", site: "https://a", pinRequired: false, overwrite: false, totp: false, jev: false, otp: false, kind: "fill" }));
+  assert.strictEqual(fill.kind, "fill");
+  assert.deepStrictEqual(Array.from(fill.changes), []);
+  const edit = L.parseBrokerLine(line({ type: "prompt", id, item: "P", site: "", pinRequired: true, overwrite: false, totp: false, jev: false, otp: false, kind: "edit", changes: ["password", "URI 2 match type"] }));
+  assert.strictEqual(edit.kind, "edit");
+  assert.deepStrictEqual(Array.from(edit.changes), ["password", "URI 2 match type"]);
+  assert.strictEqual(L.parseBrokerLine(line({ type: "prompt", id, item: "P", site: "", pinRequired: true, overwrite: false, totp: false, jev: false, otp: false, kind: "edit" })), null, "edit needs changes");
+  assert.strictEqual(L.parseBrokerLine(line({ type: "prompt", id, item: "P", site: "", pinRequired: true, overwrite: false, totp: false, jev: false, otp: false, kind: "other", changes: ["x"] })), null);
+});
+
+check("edit error text and changes text", () => {
+  assert.strictEqual(L.errorText("conflict"), "The item changed elsewhere. Reload it.");
+  assert.strictEqual(L.errorText("not-editable"), "This item cannot be edited here.");
+  assert.strictEqual(L.changesText(["password", "name"]), "Changes: password, name");
+  assert.strictEqual(L.changesText([]), "No changes");
+  assert.strictEqual(L.matchLabel(3), "Exact");
+  assert.strictEqual(L.matchLabel(null), "Default");
+});
 console.log(count + " checks passed");

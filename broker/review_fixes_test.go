@@ -176,7 +176,7 @@ func TestOtpContinuationNoticeOnlyOnFilled(t *testing.T) {
 // ---- fix 7: copy counts toward the in-flight limit -------------------------
 
 func copyLine(id string) string {
-	return `{"version":"passman-dux/7","type":"copy","id":"` + id + `","itemId":"` + exUID + `","what":"password"}`
+	return `{"version":"passman-dux/8","type":"copy","id":"` + id + `","itemId":"` + exUID + `","what":"password"}`
 }
 
 func TestExplorerCopyCountsTowardInflight(t *testing.T) {

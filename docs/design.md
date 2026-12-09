@@ -214,7 +214,14 @@ broker releases only one operation's approved fields to Chrome. No vault
 database or other-site values reach Chrome. In the explorer, Dux receives item
 metadata (name, username, folder, URIs). It receives one password only when
 the user picks Reveal. A sensitive Copy runs in the broker, so the value does
-not enter Dux. See the [vault explorer ADR](adr/vault-explorer.md). Credentials do not enter browser storage, attributes, clipboard,
+not enter Dux. See the [vault explorer ADR](adr/vault-explorer.md). Credentials do not enter browser storage
+The user can also edit a Login or Secure Note from Dux. `edit-open` returns the
+non-secret form; the broker keeps the full item for the session only. The user
+changes parts in a form that follows the original Bitwarden edit screen,
+confirms a summary, and the broker asks for the same approval as a fill. The
+broker re-reads the item, refuses a stale `revisionDate` with `conflict`,
+applies only the changes and writes with `rbw item edit`. See the
+[vault-edit ADR](adr/vault-edit.md)., attributes, clipboard,
 or durable queues. Keep item names in memory for the current
 site. Only reviewed mapping metadata can persist.
 

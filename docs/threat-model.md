@@ -158,6 +158,19 @@ new items and URIs. A failed sync gives `sync-failed` and a locked vault gives
 `vault-locked`. The old index is gone, so the next lookup waits for a fresh
 build.
 
+The user can edit a Login or Secure Note from Dux. Dux sends `edit-open`; the
+broker runs `rbw item get -- <id>` and keeps the full item JSON, password and
+TOTP included, in broker memory for that edit session only. The form Dux gets
+never holds the password or a hidden field value. A typed password travels
+once, on stdin, in `edit-save` through `dux.sock`; the broker holds it as the
+new password and writes with `rbw item edit`, the JSON on stdin with the base
+revision date. The broker never puts a value in argv or env and clears the
+buffers. An edit needs the same approval and PIN rule as a fill. If the item
+changed elsewhere, `rbw item edit` fails with `conflict` and the broker keeps
+the form. `local_state` means the server took the write, so the broker reports
+`saved-with-warning` and never retries. The raw item copy is dropped on cancel,
+lock, sleep, disconnect and a new `explorer-open`.
+
 ## Vault reads
 
 The broker reads item data from `rbw` only with `rbw get --raw -- <UUID>` and

@@ -5,7 +5,7 @@
 // it parses broker lines, builds Dux lines, and turns codes into fixed text.
 // It never runs `rbw` and never holds a password it did not ask to reveal.
 
-var VERSION = "passman-dux/7";
+var VERSION = "passman-dux/8";
 
 // Fixed lines of the approval screen.
 var OTP_LINE = "Fill one-time code";
@@ -141,6 +141,24 @@ function errorText(code) {
         return "This item asks for the master password again; open it in Bitwarden.";
     case "unavailable":
         return "Broker unavailable";
+    case "not-editable":
+        return "This item cannot be edited here.";
+    case "conflict":
+        return "The item changed elsewhere. Reload it.";
+    case "conflict-reload":
+        return "The item changed elsewhere. It was reloaded; open it again.";
+    case "saved-with-warning":
+        return "Saved, but the vault did not refresh. Run Sync.";
+    case "forbidden":
+        return "The server refused this edit.";
+    case "generated-not-found":
+        return "The generated password is gone. Generate again.";
+    case "invalid-request":
+        return "The edit was not valid.";
+    case "cancelled":
+        return "The request was cancelled.";
+    case "dux-unavailable":
+        return "Dux is not connected.";
     }
     return unknownText(code);
 }
@@ -543,7 +561,7 @@ function parseBrokerLine(line) {
             return null;
         return { type: "vault", locked: m.locked, pin: m.pin };
     case "prompt":
-        if (!fieldsAllowed(m, ["version", "type", "id", "item", "site", "embeddedIn", "pinRequired", "overwrite", "totp", "jev", "otp"],
+        if (!fieldsAllowed(m, ["version", "type", "id", "item", "site", "embeddedIn", "pinRequired", "overwrite", "totp", "jev", "otp", "kind", "changes"],
                 ["version", "type", "id", "item", "site", "pinRequired", "overwrite", "totp", "jev", "otp"]))
             return null;
         if (!isId(m.id) || typeof m.item !== "string" || typeof m.site !== "string")
@@ -551,6 +569,21 @@ function parseBrokerLine(line) {
         if (!isBool(m.pinRequired) || !isBool(m.overwrite) || !isBool(m.totp) || !isBool(m.jev) || !isBool(m.otp))
             return null;
         if (m.embeddedIn !== undefined && typeof m.embeddedIn !== "string")
+            return null;
+        var kind = m.kind === undefined ? "fill" : m.kind;
+        if (kind !== "fill" && kind !== "edit")
+            return null;
+        var changes = [];
+        if (m.changes !== undefined) {
+            if (!Array.isArray(m.changes))
+                return null;
+            for (var ci = 0; ci < m.changes.length; ci++) {
+                if (typeof m.changes[ci] !== "string" || m.changes[ci] === "")
+                    return null;
+                changes.push(m.changes[ci]);
+            }
+        }
+        if (kind === "edit" && changes.length === 0)
             return null;
         return {
             type: "prompt",
@@ -562,7 +595,9 @@ function parseBrokerLine(line) {
             overwrite: m.overwrite,
             totp: m.totp,
             jev: m.jev,
-            otp: m.otp
+            otp: m.otp,
+            kind: kind,
+            changes: changes
         };
     case "cancel":
         if (!fieldsAllowed(m, ["version", "type", "id"], ["version", "type", "id"]) || !isId(m.id))
@@ -652,6 +687,101 @@ function parseBrokerLine(line) {
         if (!isInt(m.period) || m.period <= 0 || !isInt(m.remaining) || m.remaining < 0)
             return null;
         return { type: "totp", id: m.id, itemId: m.itemId, code: m.code, period: m.period, remaining: m.remaining };
+    case "edit-form": {
+        if (!fieldsAllowed(m, ["version", "type", "id", "itemId", "revisionDate", "itemType", "name", "username", "uris", "notes", "folderId", "folders", "fields", "hasPassword"],
+                ["version", "type", "id", "itemId", "revisionDate", "itemType", "name", "uris", "notes", "folderId", "folders", "fields", "hasPassword"]))
+            return null;
+        if (!isId(m.id) || typeof m.itemId !== "string" || typeof m.revisionDate !== "string")
+            return null;
+        if (m.itemType !== "login" && m.itemType !== "note")
+            return null;
+        if (typeof m.name !== "string" || !isBool(m.hasPassword))
+            return null;
+        if (m.username !== null && typeof m.username !== "string")
+            return null;
+        if (m.notes !== null && typeof m.notes !== "string")
+            return null;
+        if (m.folderId !== null && typeof m.folderId !== "string")
+            return null;
+        if (!Array.isArray(m.uris) || !Array.isArray(m.folders) || !Array.isArray(m.fields))
+            return null;
+        var euris = [];
+        for (var ui = 0; ui < m.uris.length; ui++) {
+            var u = m.uris[ui];
+            if (!isObject(u) || !fieldsAllowed(u, ["uri", "match"], ["uri"]))
+                return null;
+            if (typeof u.uri !== "string")
+                return null;
+            if (u.match !== undefined && u.match !== null && !(isInt(u.match) && u.match >= 0 && u.match <= 5))
+                return null;
+            euris.push({ uri: u.uri, match: u.match === undefined || u.match === null ? null : u.match });
+        }
+        var efolders = [];
+        for (var fi = 0; fi < m.folders.length; fi++) {
+            var fo = m.folders[fi];
+            if (!isObject(fo) || !fieldsAllowed(fo, ["id", "name"], ["id", "name"]))
+                return null;
+            if (typeof fo.id !== "string" || typeof fo.name !== "string")
+                return null;
+            efolders.push({ id: fo.id, name: fo.name });
+        }
+        var efields = [];
+        for (var gi = 0; gi < m.fields.length; gi++) {
+            var fe = m.fields[gi];
+            if (!isObject(fe) || !fieldsAllowed(fe, ["index", "name", "type", "value", "hasValue"], ["index", "type", "hasValue"]))
+                return null;
+            if (!isInt(fe.index) || fe.index < 0)
+                return null;
+            if (fe.type !== "text" && fe.type !== "hidden" && fe.type !== "boolean")
+                return null;
+            if (!isBool(fe.hasValue))
+                return null;
+            if (fe.name !== null && typeof fe.name !== "string")
+                return null;
+            if (fe.value !== undefined && fe.value !== null && typeof fe.value !== "string")
+                return null;
+            var val = fe.value === undefined || fe.value === null ? null : fe.value;
+            if (fe.type !== "hidden" && val === null)
+                val = "";
+            efields.push({ index: fe.index, name: fe.name === undefined ? null : fe.name, type: fe.type, value: fe.type === "hidden" ? null : val, hasValue: fe.hasValue });
+        }
+        return {
+            type: "edit-form", id: m.id, itemId: m.itemId, revisionDate: m.revisionDate,
+            itemType: m.itemType, name: m.name,
+            username: m.username === undefined ? null : m.username,
+            uris: euris, notes: m.notes === undefined ? null : m.notes,
+            folderId: m.folderId === undefined ? null : m.folderId,
+            folders: efolders, fields: efields, hasPassword: m.hasPassword
+        };
+    }
+    case "generated":
+        if (!fieldsAllowed(m, ["version", "type", "id", "handle"], ["version", "type", "id", "handle"]))
+            return null;
+        if (!isId(m.id) || !isId(m.handle))
+            return null;
+        return { type: "generated", id: m.id, handle: m.handle };
+    case "generated-value":
+        if (!fieldsAllowed(m, ["version", "type", "id", "value"], ["version", "type", "id", "value"]))
+            return null;
+        if (!isId(m.id) || typeof m.value !== "string")
+            return null;
+        return { type: "generated-value", id: m.id, value: m.value };
+    case "edit-saved": {
+        if (!fieldsAllowed(m, ["version", "type", "id", "itemId", "item"], ["version", "type", "id", "itemId", "item"]))
+            return null;
+        if (!isId(m.id) || typeof m.itemId !== "string")
+            return null;
+        var saved = normalizeItem(m.item);
+        if (saved === null)
+            return null;
+        return { type: "edit-saved", id: m.id, itemId: m.itemId, item: saved };
+    }
+    case "edit-error":
+        if (!fieldsAllowed(m, ["version", "type", "id", "code"], ["version", "type", "id", "code"]))
+            return null;
+        if (!isId(m.id) || typeof m.code !== "string" || m.code === "")
+            return null;
+        return { type: "edit-error", id: m.id, code: m.code };
     case "synced":
         if (!fieldsAllowed(m, ["version", "type", "id"], ["version", "type", "id"]) || !isId(m.id))
             return null;
@@ -723,4 +853,55 @@ function buildSync(id) {
 // One LF-ended line for the socket.
 function encode(message) {
     return JSON.stringify(message) + "\n";
+}
+
+// ---- edit builders -------------------------------------------------------
+
+// Bitwarden URI match types, in the order the picker shows them. `value` is the
+// integer the broker expects; null means the default match type.
+var MATCH_TYPES = [
+    { label: "Default", value: null },
+    { label: "Base domain", value: 0 },
+    { label: "Host", value: 1 },
+    { label: "Starts with", value: 2 },
+    { label: "Exact", value: 3 },
+    { label: "Regular expression", value: 4 },
+    { label: "Never", value: 5 }
+];
+
+function matchLabel(value) {
+    for (var i = 0; i < MATCH_TYPES.length; i++) {
+        if (MATCH_TYPES[i].value === value)
+            return MATCH_TYPES[i].label;
+    }
+    return MATCH_TYPES[0].label;
+}
+
+function buildEditOpen(id, itemId) {
+    return { version: VERSION, type: "edit-open", id: id, itemId: itemId };
+}
+
+function buildGenerate(id, length) {
+    var msg = { version: VERSION, type: "generate", id: id };
+    if (isInt(length))
+        msg.length = length;
+    return msg;
+}
+
+function buildGeneratedReveal(id, handle) {
+    return { version: VERSION, type: "generated-reveal", id: id, handle: handle };
+}
+
+function buildEditSave(id, itemId, revisionDate, changes) {
+    return { version: VERSION, type: "edit-save", id: id, itemId: itemId, revisionDate: revisionDate, changes: changes };
+}
+
+function buildEditCancel(id) {
+    return { version: VERSION, type: "edit-cancel", id: id };
+}
+
+// The summary line for an edit approval prompt: "Changes: a, b".
+function changesText(changes) {
+    var list = Array.isArray(changes) ? changes : [];
+    return list.length ? "Changes: " + list.join(", ") : "No changes";
 }

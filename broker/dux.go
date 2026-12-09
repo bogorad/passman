@@ -18,12 +18,12 @@ import (
 	"unicode/utf8"
 )
 
-// Dux socket: broker side of the passman-dux/7 protocol. Dux is UI only. It
+// Dux socket: broker side of the passman-dux/8 protocol. Dux is UI only. It
 // shows approval prompts, returns the vault PIN and shows notices. Dux holds a
 // password only when the user reveals it in the explorer or copies it. A
 // sensitive copy runs in the broker, so a copied value never enters Dux.
 
-const duxVersion = "passman-dux/7"
+const duxVersion = "passman-dux/8"
 const duxMaxLine = 4096
 const duxWriteTimeout = 5 * time.Second
 
@@ -40,6 +40,12 @@ type DuxPrompt struct {
 	OTP bool
 	// Jev is true when the fill uses field roles that Jev chose.
 	Jev bool
+	// Kind is "fill" (the default when empty) or "edit". An edit prompt has no
+	// site and lists the changed parts in Changes.
+	Kind string
+	// Changes are the human labels of the parts an edit changes, for the
+	// approval screen. It is empty for a fill.
+	Changes []string
 }
 
 // DuxAnswer carries the approval decision. The caller clears PIN after use.
@@ -117,6 +123,7 @@ type DuxServer struct {
 	cur      *duxConn
 	pending  *duxPending
 	explorer DuxExplorer
+	editor   DuxEditor
 	// clipboardClear is the last clear time from hello or settings.
 	clipboardClear int
 	hasClear       bool
@@ -202,6 +209,8 @@ type duxPromptMsg struct {
 	TOTP        bool   `json:"totp"`
 	OTP         bool   `json:"otp"`
 	Jev         bool   `json:"jev"`
+	Kind        string   `json:"kind"`
+	Changes     []string `json:"changes,omitempty"`
 }
 type duxCancelMsg struct {
 	Version string `json:"version"`
@@ -393,11 +402,15 @@ func (d *DuxServer) serveConn(c *duxConn) {
 	d.clipboardClear = clearAfter
 	d.hasClear = true
 	e := d.explorer
+	ed := d.editor
 	d.mu.Unlock()
 	if old != nil {
 		_ = old.c.Close()
 		if e != nil {
 			e.Close()
+		}
+		if ed != nil {
+			ed.Close()
 		}
 	}
 	if d.Vault != nil {
@@ -436,9 +449,13 @@ func (d *DuxServer) readLoop(c *duxConn) {
 		p.ch <- duxResult{err: ErrDuxUnavailable}
 	}
 	e := d.explorer
+	ed := d.editor
 	d.mu.Unlock()
 	if stillCurrent && e != nil {
 		e.Close()
+	}
+	if stillCurrent && ed != nil {
+		ed.Close()
 	}
 }
 
@@ -477,6 +494,13 @@ func (d *DuxServer) handleLine(c *duxConn, line []byte) bool {
 			return false
 		}
 		d.startExplorer(c, req)
+		return true
+	case "edit-open", "generate", "generated-reveal", "edit-save", "edit-cancel":
+		req, ok := parseDuxEditRequest(line)
+		if !ok {
+			return false
+		}
+		d.startEdit(c, req)
 		return true
 	default:
 		return false
@@ -724,7 +748,30 @@ func validDuxID(s string) bool {
 }
 
 func (d *DuxServer) Prompt(ctx context.Context, p DuxPrompt) (DuxAnswer, string, error) {
-	if !validText(p.Item, 512) || !ValidOrigin(p.Site) || (p.EmbeddedIn != "" && (!ValidOrigin(p.EmbeddedIn) || p.EmbeddedIn == p.Site)) {
+	if p.Kind == "" {
+		p.Kind = "fill"
+	}
+	if !validText(p.Item, 512) {
+		return DuxAnswer{}, "", errInvalid
+	}
+	switch p.Kind {
+	case "fill":
+		if !ValidOrigin(p.Site) || (p.EmbeddedIn != "" && (!ValidOrigin(p.EmbeddedIn) || p.EmbeddedIn == p.Site)) || len(p.Changes) != 0 {
+			return DuxAnswer{}, "", errInvalid
+		}
+	case "edit":
+		if p.Site != "" || p.EmbeddedIn != "" || p.Overwrite || p.TOTP || p.OTP || p.Jev {
+			return DuxAnswer{}, "", errInvalid
+		}
+		if len(p.Changes) == 0 || len(p.Changes) > 64 {
+			return DuxAnswer{}, "", errInvalid
+		}
+		for _, c := range p.Changes {
+			if !validText(c, 128) {
+				return DuxAnswer{}, "", errInvalid
+			}
+		}
+	default:
 		return DuxAnswer{}, "", errInvalid
 	}
 	if ctx.Err() != nil {
@@ -749,7 +796,7 @@ func (d *DuxServer) Prompt(ctx context.Context, p DuxPrompt) (DuxAnswer, string,
 	d.pending = pp
 	c.wmu.Lock()
 	d.mu.Unlock()
-	err := c.write(duxPromptMsg{duxVersion, "prompt", id, p.Item, p.Site, p.EmbeddedIn, p.PINRequired, p.Overwrite, p.TOTP, p.OTP, p.Jev})
+	err := c.write(duxPromptMsg{Version: duxVersion, Type: "prompt", ID: id, Item: p.Item, Site: p.Site, EmbeddedIn: p.EmbeddedIn, PINRequired: p.PINRequired, Overwrite: p.Overwrite, TOTP: p.TOTP, OTP: p.OTP, Jev: p.Jev, Kind: p.Kind, Changes: p.Changes})
 	c.wmu.Unlock()
 	if err != nil {
 		d.clearPending(pp)
@@ -833,6 +880,13 @@ type DuxExplorer interface {
 func (d *DuxServer) SetExplorer(e DuxExplorer) {
 	d.mu.Lock()
 	d.explorer = e
+	d.mu.Unlock()
+}
+
+// SetEditor sets the vault editor. Without one, edit requests get unavailable.
+func (d *DuxServer) SetEditor(e DuxEditor) {
+	d.mu.Lock()
+	d.editor = e
 	d.mu.Unlock()
 }
 
@@ -963,6 +1017,12 @@ func (d *DuxServer) startExplorer(c *duxConn, req duxExplorerReq) {
 		return
 	}
 	if kind == "explorer-open" {
+		// A new explorer open drops any edit session; the newest open wins.
+		d.mu.Lock()
+		if d.editor != nil {
+			d.editor.Close()
+		}
+		d.mu.Unlock()
 		// The newest open supersedes any open still in flight.
 		ctx, gen := c.beginOpen()
 		c.wg.Add(1)

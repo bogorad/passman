@@ -93,6 +93,18 @@ Item {
     property int retryMs: 1000
     property string _lastClear: ""
 
+    // ---- edit -----------------------------------------------------------
+
+    property bool editing: false
+    property var editorForm: null
+    property string editError: ""
+    property string editOpenId: ""
+    property string editSaveId: ""
+    property string editGenerateId: ""
+    property string editRevealId: ""
+    property string editGeneratedHandle: ""
+    property string editGeneratedValue: ""
+
     signal promptArrived()
     signal closeRequested()
     signal toggleRequested()
@@ -133,6 +145,7 @@ Item {
         svc.pin = "unknown";
         svc.endPrompt();
         svc.dropExplorer();
+        svc.dropEdit();
         svc.scheduleRetry();
     }
 
@@ -255,6 +268,21 @@ Item {
         case "synced":
             svc.onSynced(msg);
             break;
+        case "edit-form":
+            svc.onEditForm(msg);
+            break;
+        case "generated":
+            svc.onGenerated(msg);
+            break;
+        case "generated-value":
+            svc.onGeneratedValue(msg);
+            break;
+        case "edit-saved":
+            svc.onEditSaved(msg);
+            break;
+        case "edit-error":
+            svc.onEditError(msg);
+            break;
         }
     }
 
@@ -284,6 +312,7 @@ Item {
         svc.pin = msg.pin;
         if (msg.locked) {
             svc.dropExplorer();
+            svc.dropEdit();
             svc.closeRequested();
         }
     }
@@ -302,7 +331,9 @@ Item {
             overwrite: msg.overwrite,
             totp: msg.totp,
             jev: msg.jev,
-            otp: msg.otp
+            otp: msg.otp,
+            kind: msg.kind,
+            changes: msg.changes
         };
         svc.promptPhase = "idle";
         svc.promptResultText = "";
@@ -952,6 +983,150 @@ Item {
         }
     }
 
+    // ---- edit ------------------------------------------------------------
+
+    function startEdit(itemId) {
+        if (!svc.brokerConnected || svc.versionMismatch || svc.vaultLocked || itemId === "")
+            return;
+        svc.editing = true;
+        svc.editorForm = null;
+        svc.editError = "";
+        svc.editGeneratedHandle = "";
+        svc.editGeneratedValue = "";
+        svc.editOpenId = Logic.newId();
+        if (!svc.send(Logic.buildEditOpen(svc.editOpenId, itemId))) {
+            svc.editOpenId = "";
+            svc.editing = false;
+            svc.setStatus(Logic.errorText("unavailable"), true, 0);
+        }
+    }
+
+    function onEditForm(msg) {
+        if (msg.id !== svc.editOpenId)
+            return;
+        svc.editOpenId = "";
+        svc.editError = "";
+        svc.editorForm = msg;
+    }
+
+    // Close the form now. With the broker connected, the broker drops its
+    // session copy too (edit-cancel).
+    function cancelEdit() {
+        if (svc.editing && svc.brokerConnected && svc.helloDone && !svc.versionMismatch)
+            svc.send(Logic.buildEditCancel(Logic.newId()));
+        svc.dropEdit();
+    }
+
+    function dropEdit() {
+        svc.editing = false;
+        svc.editorForm = null;
+        svc.editError = "";
+        svc.editOpenId = "";
+        svc.editSaveId = "";
+        svc.editGenerateId = "";
+        svc.editRevealId = "";
+        svc.editGeneratedHandle = "";
+        svc.editGeneratedValue = "";
+    }
+
+    function generatePassword(length) {
+        if (!svc.editing || svc.editGenerateId !== "")
+            return;
+        svc.editGenerateId = Logic.newId();
+        if (!svc.send(Logic.buildGenerate(svc.editGenerateId, length))) {
+            svc.editGenerateId = "";
+            svc.editError = Logic.errorText("unavailable");
+        }
+    }
+
+    function onGenerated(msg) {
+        if (msg.id !== svc.editGenerateId)
+            return;
+        svc.editGenerateId = "";
+        svc.editGeneratedHandle = msg.handle;
+        svc.editGeneratedValue = "";
+    }
+
+    function revealGenerated() {
+        if (!svc.editing || svc.editGeneratedHandle === "" || svc.editRevealId !== "")
+            return;
+        svc.editRevealId = Logic.newId();
+        if (!svc.send(Logic.buildGeneratedReveal(svc.editRevealId, svc.editGeneratedHandle))) {
+            svc.editRevealId = "";
+            svc.editError = Logic.errorText("unavailable");
+        }
+    }
+
+    function onGeneratedValue(msg) {
+        if (msg.id !== svc.editRevealId)
+            return;
+        svc.editRevealId = "";
+        svc.editGeneratedValue = msg.value;
+    }
+
+    // Send the edit for approval. The broker then sends an edit prompt (the
+    // normal approval screen) and, after it, edit-saved or edit-error.
+    function confirmEdit(changes) {
+        if (!svc.editing || svc.editorForm === null || svc.editSaveId !== "")
+            return false;
+        svc.editError = "";
+        svc.editSaveId = Logic.newId();
+        if (!svc.send(Logic.buildEditSave(svc.editSaveId, svc.editorForm.itemId, svc.editorForm.revisionDate, changes))) {
+            svc.editSaveId = "";
+            svc.editError = Logic.errorText("unavailable");
+            return false;
+        }
+        return true;
+    }
+
+    function onEditSaved(msg) {
+        if (msg.id !== svc.editSaveId)
+            return;
+        svc.editSaveId = "";
+        const row = msg.item;
+        let items = svc.explorerItems.slice();
+        let found = false;
+        for (let i = 0; i < items.length; i++) {
+            if (items[i].id === row.id) {
+                items[i] = row;
+                found = true;
+                break;
+            }
+        }
+        if (found)
+            svc.explorerItems = items;
+        svc.dropEdit();
+        svc.selectedId = "";
+        svc.openExplorer();
+        svc.setStatus("Saved.", false, 0);
+    }
+
+    function onEditError(msg) {
+        const text = Logic.errorText(msg.code);
+        if (msg.id === svc.editOpenId) {
+            svc.editOpenId = "";
+            svc.dropEdit();
+            svc.setStatus(text, true, 0);
+            return;
+        }
+        if (msg.id === svc.editSaveId) {
+            // Keep the form so the user can reload or fix the edit.
+            svc.editSaveId = "";
+            svc.editError = text;
+            return;
+        }
+        if (msg.id === svc.editGenerateId) {
+            svc.editGenerateId = "";
+            svc.editError = text;
+            return;
+        }
+        if (msg.id === svc.editRevealId) {
+            svc.editRevealId = "";
+            svc.editError = text;
+            return;
+        }
+    }
+
     // ---- vault unlock ----------------------------------------------------
 
     function unlockVault() {
@@ -977,6 +1152,7 @@ Item {
         if (svc.brokerConnected && svc.helloDone && !svc.versionMismatch)
             svc.send(Logic.buildLock());
         svc.dropExplorer();
+        svc.dropEdit();
         svc.closeRequested();
         if (!lockProc.running)
             lockProc.running = true;

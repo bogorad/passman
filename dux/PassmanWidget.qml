@@ -31,6 +31,7 @@ PluginComponent {
     readonly property string view: !daemon ? "status"
         : daemon.prompt !== null ? "approve"
         : (daemon.versionMismatch || !daemon.brokerConnected || daemon.vaultLocked) ? "status"
+        : daemon.editing === true ? "edit"
         : daemon.selectedId !== "" ? "detail"
         : "explorer"
 
@@ -191,6 +192,7 @@ PluginComponent {
                     objectName: "passmanScreenLoader"
                     width: parent.width
                     sourceComponent: root.view === "approve" ? approveScreen
+                        : root.view === "edit" ? editScreen
                         : root.view === "detail" ? detailScreen
                         : root.view === "explorer" ? explorerScreen
                         : statusScreen
@@ -279,6 +281,7 @@ PluginComponent {
                     totpRemaining: root.daemon?.totpRemaining ?? 0
                     totpItemId: root.daemon?.totpItemId ?? ""
                     onBackRequested: root.daemon?.selectItem("")
+                    onEditRequested: root.daemon?.startEdit(root.selectedItem ? root.selectedItem.id : "")
                     onCopyPlain: (text, kind) => root.daemon?.copyText(text)
                     onCopyPassword: itemId => root.daemon?.copyPassword(itemId)
                     onCopyField: (itemId, index) => root.daemon?.copyField(itemId, index)
@@ -286,6 +289,22 @@ PluginComponent {
                     onCopyTotp: itemId => root.daemon?.copyTotp(itemId)
                     onRevealPassword: itemId => root.daemon?.toggleReveal(itemId)
                     onRevealField: (itemId, index) => root.daemon?.toggleFieldReveal(itemId, index)
+                }
+            }
+
+            Component {
+                id: editScreen
+
+                Screens.EditScreen {
+                    form: root.daemon?.editorForm ?? null
+                    editError: root.daemon?.editError ?? ""
+                    generatedHandle: root.daemon?.editGeneratedHandle ?? ""
+                    generatedValue: root.daemon?.editGeneratedValue ?? ""
+                    saving: (root.daemon?.editSaveId ?? "") !== ""
+                    onSaveRequested: changes => root.daemon?.confirmEdit(changes)
+                    onCancelRequested: root.daemon?.cancelEdit()
+                    onGenerateRequested: length => root.daemon?.generatePassword(length)
+                    onRevealGeneratedRequested: root.daemon?.revealGenerated()
                 }
             }
 
