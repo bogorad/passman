@@ -148,10 +148,12 @@ const badges = new BadgeScheduler(
     badgeColors.set(tabId, text === BADGE_LOCKED ? BADGE_LOCKED_COLOR : otp && text !== '' ? BADGE_OTP_COLOR : BADGE_COUNT_COLOR);
     return text;
   },
-  (tabId, text) => {
-    void chrome.action.setBadgeBackgroundColor({ tabId, color: badgeColors.get(tabId) ?? BADGE_COUNT_COLOR });
-    if (typeof chrome.action.setBadgeTextColor === 'function') void chrome.action.setBadgeTextColor({ tabId, color: BADGE_TEXT_COLOR });
-    return chrome.action.setBadgeText({ tabId, text });
+  // All three calls are awaited, so BadgeScheduler catches "No tab with id"
+  // when the tab closes before the update.
+  async (tabId, text) => {
+    await chrome.action.setBadgeBackgroundColor({ tabId, color: badgeColors.get(tabId) ?? BADGE_COUNT_COLOR });
+    if (typeof chrome.action.setBadgeTextColor === 'function') await chrome.action.setBadgeTextColor({ tabId, color: BADGE_TEXT_COLOR });
+    await chrome.action.setBadgeText({ tabId, text });
   },
 );
 chrome.tabs.onActivated.addListener(({ tabId }) => badges.schedule(tabId));

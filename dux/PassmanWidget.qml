@@ -92,6 +92,11 @@ PluginComponent {
     // SVG path: Material Design Icons "shield-half-full" (Apache-2.0), the
     // same file as extension/packaging/icons/mdi/shield-half-full.svg.
     readonly property string shieldPath: "M21,11C21,16.55 17.16,21.74 12,23C6.84,21.74 3,16.55 3,11V5L12,1L21,5V11M12,21C15.75,20 19,15.54 19,11.22V6.3L12,3.18V21Z"
+    // A clear red and yellow (the theme's error and warning tints are pink and
+    // peach); green stays the theme's success color.
+    readonly property color shieldRed: "#e53935"
+    readonly property color shieldYellow: "#fdd835"
+    readonly property color shieldColor: root.tone === "green" ? Theme.success : root.tone === "yellow" ? root.shieldYellow : root.tone === "red" ? root.shieldRed : Theme.surfaceVariantText
 
     Component {
         id: pill
@@ -113,7 +118,7 @@ PluginComponent {
 
                 ShapePath {
                     strokeWidth: -1
-                    fillColor: root.tone === "green" ? Theme.success : root.tone === "yellow" ? Theme.warning : root.tone === "red" ? Theme.error : Theme.surfaceVariantText
+                    fillColor: root.shieldColor
 
                     PathSvg {
                         path: root.shieldPath

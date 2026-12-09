@@ -870,7 +870,23 @@ TestCase {
         verify(shield !== undefined)
         compare(shield.data[0].pathElements[0].path, widget.shieldPath)
         compare(item.children.some(c => c.text !== undefined), false)
+        compare(shield.data[0].fillColor, widget.shieldColor)
         item.destroy()
+    }
+    // Red and yellow are a clear red and yellow; green is the theme's success.
+    function test_bar_pill_shield_colors() {
+        compare(String(widget.shieldRed), "#e53935")
+        compare(String(widget.shieldYellow), "#fdd835")
+        svc().vaultLocked = true
+        tryVerify(() => widget.tone === "red" && String(widget.shieldColor) === "#e53935")
+        svc().vaultLocked = false
+        const pin = svc().pin
+        svc().pin = "needed"
+        tryVerify(() => widget.tone === "yellow" && String(widget.shieldColor) === "#fdd835")
+        svc().pin = "given"
+        tryVerify(() => widget.tone === "green")
+        compare(widget.shieldColor, Theme.success)
+        svc().pin = pin
     }
     // The header lock icon is shown while connected and unlocked, and its
     // click runs the same Lock action as Ctrl+L.
