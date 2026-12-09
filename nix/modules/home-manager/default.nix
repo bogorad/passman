@@ -27,6 +27,16 @@ in
 {
   options.services.passman = {
     enable = lib.mkEnableOption "the Passman user service and sockets";
+
+    chromeExtensionLink = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = ''
+        Link the built Chrome extension to ~/.local/share/passman/chrome-extension.
+        Load that folder once with "Load unpacked" in chrome://extensions. Each
+        rebuild then updates the extension in place, with the same ID.
+      '';
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -68,5 +78,11 @@ in
 
     # passsman-pin on PATH for the PIN recipes.
     home.packages = [ broker ];
+
+    # A fixed path for the unpacked extension. The `key` in its manifest keeps
+    # the extension ID the same when the store path changes.
+    xdg.dataFile."passman/chrome-extension" = lib.mkIf cfg.chromeExtensionLink {
+      source = pkgs.callPackage ../../packages/extension { };
+    };
   };
 }

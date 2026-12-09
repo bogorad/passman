@@ -212,13 +212,25 @@ The host imports `passman.nixosModules.default` and
 `passman.homeManagerModules.default`. Then it sets both enables:
 
 ```nix
-programs.passman.enable = true;
+programs.passman = {
+  enable = true;
+  account = "alice";
+  rbwCacheFile = "https%3A%2F%2Fvault.example.com:alice@example.com.json";
+};
 services.passman.enable = true;
 ```
 
+`account` and `rbwCacheFile` have no default. `rbwCacheFile` is the file name
+of the `rbw` cache in `~/.cache/rbw`.
+
 `programs.passman` writes `/etc/passsman/*.json` and the Chrome native host
 manifests. It also enables the Home Manager module for the account.
-`services.passman` starts the broker user service and the two sockets.
+`services.passman` starts the broker user service and the two sockets. It also
+links the extension to `~/.local/share/passman/chrome-extension`
+(`services.passman.chromeExtensionLink`, default on). Load that folder one time
+with **Load unpacked** in `chrome://extensions`. A rebuild then updates the
+extension in place; click the reload icon of the extension to load the new
+version. The ID stays the same.
 
 The Dux plugin is the package `passman.packages.<system>.dux-plugin`. Point the
 Dux plugin folder at it. The output folder is the plugin folder.
