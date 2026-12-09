@@ -32,9 +32,15 @@ own icon shape, not only its own color.
   [host-owns-the-vault](host-owns-the-vault.md).
 - After the user answers, the popup shows the result: approved, denied,
   wrong PIN, or the time to wait while the attempt delay is active.
-- The PIN authorization expires only on suspend, hibernate or broker restart.
-  The broker watches the `logind` sleep signal. A screen lock does not expire
-  it.
+- **Lock.** The Dux panel has a Lock action (a header button, Ctrl+L in the
+  panel, and the IPC call `passman lock`). It locks everything: Dux tells the
+  broker to lock, then runs `rbw lock`. The broker expires the PIN
+  authorization at once, cancels open prompts, grants, continuations and the
+  explorer session, drops the match index, and pushes the new state. The
+  icon turns red. The next fill needs `rbw unlock` and the vault PIN again.
+- The PIN authorization expires on the Lock action, on suspend, hibernate
+  or broker restart, and at no other time. The broker watches the `logind`
+  sleep signal. A screen lock does not expire it.
 - The broker holds a `logind` delay inhibitor lock, so the expiry runs
   before the sleep. When the bus fails or the `logind` owner changes, the
   broker expires the PIN authorization. It refuses PIN approval while it

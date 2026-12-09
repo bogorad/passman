@@ -138,7 +138,7 @@ needs a normal Dux approval. The popup then says "Fill one-time code".
 
 ### Dux
 
-Dux Shell is UI only. It shows the icon, the fill popup and the vault
+Dux Shell is UI only. It shows the icon, the fill popup, the Lock action and the vault
 explorer. It never runs `rbw get` or `rbw unlocked`. For a fill, it returns
 the user's answer and the PIN. It never receives the values that a fill
 releases to Chrome, the one-time code or the TOTP secret.
@@ -245,7 +245,9 @@ installed relay executable.
   same registrable domain. Use a Host match type in Bitwarden to make it
   stricter.
 - Dux runs `rbw unlock` when the user clicks the red icon, because
-  `rbw` shows its own dialog.
+  `rbw` shows its own dialog. Dux runs `rbw lock` for the Lock action (see
+  [vault-states-and-pin](vault-states-and-pin.md)). The broker never runs
+  `rbw lock` or `rbw unlock`.
 
 ## Not in version 1
 

@@ -28,7 +28,7 @@ TypeScript, or QML with JavaScript.
   `rbw` cache file content.
 - Exception: `rbw code -- <UUID>` computes the one-time code. The broker
   never computes TOTP itself.
-- `rbw unlocked` and `rbw unlock` read no item data. They stay.
+- `rbw unlocked`, `rbw unlock` and `rbw lock` read no item data. They stay.
 - Decode only the fields that the task needs. Clear the reply buffer after
   the decode. Never print or log a value.
 - An empty or missing field is a clear result (for example `no-password`),
