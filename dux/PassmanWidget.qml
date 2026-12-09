@@ -85,7 +85,8 @@ PluginComponent {
         }
     }
 
-    // The bar pill: a shield glyph with a small corner badge tinted by state.
+    // The bar pill: one filled shield, coloured by state (operator choice):
+    // red locked, amber PIN needed, green PIN given, grey not connected.
     Component {
         id: pill
 
@@ -96,28 +97,12 @@ PluginComponent {
             implicitHeight: root.iconSize
 
             Text {
+                objectName: "passmanPillShield"
                 anchors.centerIn: parent
-                text: "\u{F0780}"
+                text: "\u{F0498}"
                 color: root.tone === "green" ? Theme.success : root.tone === "yellow" ? Theme.warning : root.tone === "red" ? Theme.error : Theme.surfaceVariantText
                 font.family: "Symbols Nerd Font"
                 font.pixelSize: root.iconSize
-            }
-
-            Rectangle {
-                width: Math.round(root.iconSize * 0.62)
-                height: width
-                radius: width / 2
-                anchors.right: parent.right
-                anchors.top: parent.top
-                color: root.tone === "green" ? Theme.success : root.tone === "yellow" ? Theme.warning : root.tone === "red" ? Theme.error : Theme.surfaceVariantText
-
-                Text {
-                    anchors.centerIn: parent
-                    text: root.tone === "red" ? "\u{F033E}" : root.tone === "yellow" ? "\u{F0306}" : root.tone === "green" ? "\u{F012C}" : "\u{F0319}"
-                    color: Theme.surface
-                    font.family: "Symbols Nerd Font"
-                    font.pixelSize: Math.round(root.iconSize * 0.45)
-                }
             }
         }
     }

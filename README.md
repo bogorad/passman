@@ -44,7 +44,7 @@ and QML with JavaScript for the Dux plugin.
    stays unchanged.
 3. The broker asks Dux Shell to open a popup below the Passman icon. The popup
    shows the item name and the site. When the item has TOTP, it also says "The
-   one-time code goes to the clipboard." If the icon is yellow, enter
+   one-time code goes to the clipboard." If the icon is amber, enter
    the separate six-digit vault PIN.
 4. Check the site and name. Approve or deny. Each fill needs approval,
    even if there is only one match.
@@ -97,7 +97,7 @@ See the [ADR](docs/adr/ask-jev.md) and the [threat model](docs/threat-model.md).
 | Color | State | Click |
 | --- | --- | --- |
 | Red | `rbw unlocked` returns a non-zero code. | Run `rbw unlock`. `rbw` shows its own dialog. |
-| Yellow | `rbw` is unlocked. The broker still needs the vault PIN. | Open the popup. |
+| Amber | `rbw` is unlocked. The broker still needs the vault PIN. | Open the popup. |
 | Green | `rbw` is unlocked. The broker has accepted the vault PIN. | Open the popup. |
 | Grey | Dux has no connection to the broker, or the protocol versions do not match. | Open the popup with the reason. |
 
@@ -244,10 +244,13 @@ of the `rbw` cache in `~/.cache/rbw`.
 `programs.passman` writes `/etc/passsman/*.json` and the Chrome native host
 manifests. It also enables the Home Manager module for the account.
 `services.passman` starts the broker user service and the two sockets. It also
-links the extension to `~/.local/share/passman/chrome-extension`
-(`services.passman.chromeExtensionLink`, default on). Load that folder one time
-with **Load unpacked** in `chrome://extensions`. A rebuild then updates the
-extension in place; click the reload icon of the extension to load the new
+copies the built extension into a real folder in the home,
+`~/.local/share/passman/chrome-extension` (`services.passman.chromeExtensionDir`;
+turn the copy off with `services.passman.chromeExtensionLink = false`). It is a
+real folder, not a link into `/nix/store`, because Chrome saves the final
+target of a link and would stay on that one build. Load the folder one time
+with **Load unpacked** in `chrome://extensions`. Each rebuild replaces the files
+in the same folder; click the reload icon of the extension to load the new
 version. The ID stays the same.
 
 The Dux plugin is the package `passman.packages.<system>.dux-plugin`. Point the

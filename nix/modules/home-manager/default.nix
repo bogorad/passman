@@ -32,9 +32,20 @@ in
       type = lib.types.bool;
       default = true;
       description = ''
-        Link the built Chrome extension to ~/.local/share/passman/chrome-extension.
-        Load that folder once with "Load unpacked" in chrome://extensions. Each
-        rebuild then updates the extension in place, with the same ID.
+        Copy the built Chrome extension into the real folder
+        ~/.local/share/passman/chrome-extension on each activation. Load that
+        folder once with "Load unpacked" in chrome://extensions. Each rebuild
+        then replaces the files in the same folder; click the reload icon.
+      '';
+    };
+
+    chromeExtensionDir = lib.mkOption {
+      type = lib.types.str;
+      default = "${config.xdg.dataHome}/passman/chrome-extension";
+      defaultText = lib.literalExpression ''"''${config.xdg.dataHome}/passman/chrome-extension"'';
+      description = ''
+        The real folder (in the home, not in /nix/store) that receives the
+        built extension. Chrome loads it with "Load unpacked".
       '';
     };
   };
@@ -78,13 +89,21 @@ in
 
     # passsman-pin on PATH for the PIN recipes. The Symbols Nerd Font supplies
     # the explorer glyphs; only enabled with the service.
-    home.packages = [ broker pkgs.nerd-fonts.symbols-only ];
+    home.packages = [
+      broker
+      pkgs.nerd-fonts.symbols-only
+    ];
     fonts.fontconfig.enable = true;
 
-    # A fixed path for the unpacked extension. The `key` in its manifest keeps
-    # the extension ID the same when the store path changes.
-    xdg.dataFile."passman/chrome-extension" = lib.mkIf cfg.chromeExtensionLink {
-      source = pkgs.callPackage ../../packages/extension { };
-    };
+    # A fixed, real folder for the unpacked extension. Not a symlink: Chrome
+    # resolves a link to its /nix/store target and would stay on that build.
+    # The `key` in the manifest keeps the extension ID the same.
+    home.activation.passmanChromeExtension = lib.mkIf cfg.chromeExtensionLink (
+      lib.hm.dag.entryAfter [ "linkGeneration" ] ''
+        run ${pkgs.bash}/bin/bash ${./install-extension.sh} \
+          ${pkgs.callPackage ../../packages/extension { }} \
+          ${lib.escapeShellArg cfg.chromeExtensionDir}
+      ''
+    );
   };
 }

@@ -6,13 +6,12 @@ Accepted.
 
 ## Decision
 
-The Passman icon in the Dux bar shows one of these states. Each state has its
-own icon shape, not only its own color.
+The Passman icon in the Dux bar is one shield. Its color shows the state.
 
 | Color | Meaning | Click |
 |---|---|---|
 | Red | `rbw unlocked` returns a non-zero code. | Runs `rbw unlock`. `rbw` shows its own graphical dialog. Then Dux asks the broker to check again. |
-| Yellow | `rbw` is unlocked. The vault PIN is not given yet. | Opens the popup. |
+| Amber | `rbw` is unlocked. The vault PIN is not given yet. | Opens the popup. |
 | Green | `rbw` is unlocked and the vault PIN is given. | Opens the popup. |
 | Grey | Dux has no connection to the broker, or the protocol versions do not match. | Opens the popup with the reason. |
 
@@ -25,7 +24,7 @@ own icon shape, not only its own color.
   own it.
 - The vault PIN is a separate six-digit PIN. It is not the desktop PIN and not
   the `rbw` master password.
-- When the icon is yellow, the fill popup asks for the vault PIN together with
+- When the icon is amber, the fill popup asks for the vault PIN together with
   the approval. A correct PIN turns the icon green.
 - When the icon is green, each fill that releases a secret needs approval in
   the popup but no PIN. The one exception is the one-time code continuation

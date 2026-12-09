@@ -12,7 +12,7 @@ Editing is not in version 1.
 
 ### Open
 
-- A click on the Passman icon opens the explorer when the icon is yellow or
+- A click on the Passman icon opens the explorer when the icon is amber or
   green (see [vault-states-and-pin](vault-states-and-pin.md)). A red icon
   runs `rbw unlock`.
 - The explorer needs no vault PIN. A reveal or a copy needs no approval.

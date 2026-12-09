@@ -79,10 +79,9 @@ also has `toggle` to open or close the panel.
 
 ## Behavior
 
-- The bar pill is a shield with a small corner badge. Red with a lock means the
-  vault is locked. Yellow with a key means the PIN is needed. Green with a check
-  means the PIN is given. Grey with a link-off glyph means not connected or a
-  version mismatch.
+- The bar pill is one shield. Its colour shows the state: red means the vault
+  is locked, amber means the PIN is needed, green means the PIN is given, grey
+  means not connected or a version mismatch.
 - A prompt opens the popout on the approval screen. If the popout closes while
   a prompt waits, the plugin sends a deny answer.
 - The Lock action sends `lock` to the broker if it is connected, closes the

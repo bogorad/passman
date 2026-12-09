@@ -109,7 +109,7 @@ The steps below apply to a fill that releases a secret.
    broker stops before the popup with `no-username` or `no-password`.
 3. The broker asks Dux Shell to show a popup. The popup drops down from the
    Passman vault icon in the Dux bar. It shows the item name and
-   the site. It asks for the vault PIN when the icon is yellow (see
+   the site. It asks for the vault PIN when the icon is amber (see
    [vault-states-and-pin](vault-states-and-pin.md)). When the item has
    TOTP and the fill writes the saved password, the popup also says: "The
    one-time code goes to the clipboard."

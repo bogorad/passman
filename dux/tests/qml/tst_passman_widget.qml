@@ -819,14 +819,16 @@ TestCase {
         daemon.promptPhase = "idle"
     }
 
-    // The bar pill carries a corner badge with a distinct glyph per state.
-    function test_bar_pill_badge() {
+    // The bar pill is one shield glyph; only its colour shows the state.
+    function test_bar_pill_shield_only() {
         const item = widget.horizontalBarPill.createObject(null)
         verify(item !== null)
         compare(item.width > 0, true)
+        compare(item.children.length, 1)
+        compare(item.children[0].text, "\u{F0498}")
         item.destroy()
-    }
 
+    }
     // The header lock icon is shown while connected and unlocked, and its
     // click runs the same Lock action as Ctrl+L.
     function test_lock_button_calls_lock() {
