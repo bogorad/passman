@@ -51,8 +51,9 @@ user clicks it. Nothing calls Jev on its own.
 
 ### Field mappings
 
-The broker keeps all field mappings, from Jev and from the manual mapping
-UI, in one JSON file in its state directory. It writes the file atomically.
+The broker keeps the field mappings that Ask Jev makes in one JSON file in
+its state directory. Passman has no mapping editor and no manual field
+tool. It writes the file atomically.
 It uses no database engine. A mapping holds the site origin, a form
 signature and field roles. It never holds a value. The file stays when the
 extension is removed or loaded again. The broker never resets or replaces a

@@ -219,10 +219,10 @@ installed relay executable.
   password passes through broker memory one time per build. The broker
   clears each reply after the decode.
 - Custom field values are not in the index.
-- With `diagnostics` on in the host config, the extension sends fixed codes
-  about detection, fill results and cancel causes to the broker. The broker
-  writes them to its journal with the site origin. It never logs a field
-  value, a URL path or query, a label, an item name or a key.
+- Passman has no diagnostics channel. The extension sends no detection or
+  fill events to the broker. The broker logs only fixed reasons for
+  failures. It never logs a field value, a URL, a label, an item name or a
+  key.
 - For the badge, the broker gets the top-frame URL, without the fragment,
   of each page that the user visits. It uses the URL for that one count only.
   It never logs or keeps it.
