@@ -2,13 +2,7 @@
 
 ## Status
 
-Accepted 2026-11-26. Revised 2026-11-26 on operator request: the explorer
-also lists Secure Note items and shows notes and custom fields; every field is
-selectable by character and has a Copy button. Revised 2026-12-09 (operator
-approval): a sensitive Copy runs in the broker, so the value does not enter
-Dux; the site hint is a visible filter chip; the broker keeps the item list
-for one explorer session. Revised 2026-12-09 (operator approval): text made
-equal to the code (chip label, copy text, hint URL).
+Accepted.
 
 ## Decision
 
@@ -20,7 +14,7 @@ Editing is not in version 1.
 
 - A click on the Passman icon opens the explorer when the icon is yellow or
   green (see [vault-states-and-pin](vault-states-and-pin.md)). A red icon
-  still runs `rbw unlock`.
+  runs `rbw unlock`.
 - The explorer needs no vault PIN. A reveal or a copy needs no approval.
 - The explorer needs `rbw` unlocked. If `rbw` locks, the explorer closes and
   Dux drops all item data.
@@ -42,8 +36,8 @@ Editing is not in version 1.
   chip beside the
   text filter. While the chip is on, the text filter searches only the
   matching items. The user removes the chip with its button or with
-  Backspace in an empty text filter. (Revised 2026-12-09.) The broker uses the URL for this one hint
-  only and never logs or keeps it. (Revised 2026-11-27.) If Chrome is not connected,
+  Backspace in an empty text filter. The broker uses the URL for this one
+  hint only and never logs or keeps it. If Chrome is not connected,
   the explorer starts with no filter. The hint is only a filter. It grants
   nothing.
 
@@ -64,8 +58,8 @@ Editing is not in version 1.
   clear. Text that the user selects and copies with the copy key does not get
   the clipboard clear.
 - The password is hidden. **Reveal** asks the broker for it. The broker reads
-  only the password field of that item ID with `rbw` and sends it to Dux in
-  one socket message. Dux shows it until the user hides it, picks another
+  that item ID with `rbw get --raw`, keeps only the password, and sends it
+  to Dux in one socket message. Dux shows it until the user hides it, picks another
   item, or closes the explorer. Then Dux drops it.
 - A sensitive **Copy** (password, custom field value, notes) asks the broker
   to copy. The broker reads the value with `rbw get --raw` and puts it on the
@@ -91,8 +85,8 @@ Editing is not in version 1.
   browser. The browser is the hostile surface, so the explorer is in Dux.
 - `rbw list --raw` gives everything that the list and filter need without a
   password. A password moves only when the user asks for it.
-- No PIN for the explorer: the user decided that an unlocked `rbw` is
-  enough. Same-user programs can already read an unlocked `rbw`.
+- No PIN for the explorer: an unlocked `rbw` is enough. Same-user programs
+  can already read an unlocked `rbw`.
 - A site hint from Chrome saves typing. Chrome sends the active tab URL
   without the fragment. The broker uses it for one hint only and never logs
   or keeps it. Chrome sends no data from private windows.

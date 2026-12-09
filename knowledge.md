@@ -11,8 +11,8 @@ status: proposed
 # Passman knowledge catalog
 
 Start at the [README](README.md) for the fill flow and build commands.
-[AGENTS.md](AGENTS.md) holds the repository rules: no Python, the `rbw` read
-rules and the version rule. The extension, the broker and the Dux plugin share
+[AGENTS.md](AGENTS.md) holds the repository rules: no Python, the ADR content
+rule, the `rbw` read rules and the version rule. The extension, the broker and the Dux plugin share
 two wire protocols. This catalog covers all three components.
 
 ## Design and work

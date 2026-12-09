@@ -5,15 +5,25 @@ Rules for work in this repository. Start at the [knowledge catalog](knowledge.md
 ## No Python
 
 Never use Python in this project: not in code, tests, harnesses, helper
-tools, web servers or one-off commands (operator order, 2026-12-09). Use Go
-(or `go run`), Bash, TypeScript, or QML with JavaScript.
+tools, web servers or one-off commands. Use Go (or `go run`), Bash,
+TypeScript, or QML with JavaScript.
+
+## ADR content
+
+- An ADR in [docs/adr](docs/adr/README.md) states only the current decision.
+- An ADR has no revision history, no dates and no notes on who decided or
+  approved.
+- A change to an ADR replaces its text in place.
+- Hindsight keeps every version of each ADR and the decision history. Run
+  `hs adr sync` after a pushed ADR change.
+- Activity notes in [docs/activity](docs/activity/) keep the dated change
+  record.
 
 ## Reading the vault
 
 - Read item data from `rbw` only with `rbw get --raw -- <UUID>`. Parse the
-  JSON (Go decoder in the broker, `jq` in shell). Operator order,
-  2026-11-27.
-- To list the items, use `rbw list --raw` (operator decision, 2026-11-27).
+  JSON (Go decoder in the broker, `jq` in shell).
+- To list the items, use `rbw list --raw`.
 - Never use `rbw get --field=...`, plain `rbw get`, or a direct read of the
   `rbw` cache file content.
 - Exception: `rbw code -- <UUID>` computes the one-time code. The broker

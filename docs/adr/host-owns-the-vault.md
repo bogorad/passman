@@ -2,39 +2,24 @@
 
 ## Status
 
-Accepted 2026-11-26. Revised 2026-11-26: broker is a user service with a
-native-messaging relay; names come from `rbw list --raw`; matching is by
-exact origin; Dux may hold item metadata and, in the explorer only, notes and
-a revealed or copied password or custom field value (see
-[vault-explorer](vault-explorer.md)). Revised 2026-11-26: matching follows
-the Bitwarden match type of each saved URI; Chrome sends the frame URL
-without the fragment; the broker keeps a metadata index in memory. The
-earlier reason for exact-origin matching was wrong: the `rbw` cache gives
-the match types without a password read. Revised 2026-11-27: after a login
-fill of an item with TOTP, the broker copies the current one-time code to
-the clipboard through Dux. Revised 2026-11-27 (operator order): the broker
-reads item data only with `rbw get --raw`; no `--field`, no cache file
-content. Exception: `rbw code` computes the one-time code. Earlier text that
-said otherwise is replaced. Revised 2026-12-09 (operator approval): the
-broker pushes the vault state to Dux and Chrome; the broker, not Dux, puts the
-one-time code on the clipboard; Dux gets the result of each approval; the
-extension can fill a one-time code field (see "One-time code fill"); the
-Dux plugin source is in the Passman repository. Revised 2026-12-09
-(operator approval): text made equal to the code (index rebuild trigger,
-notice text).
+Accepted.
 
 ## Decision
 
 Passman fills logins in Google Chrome on the desktop. It has three parts:
 
 - **Chrome extension.** It finds login forms. The toolbar button shows a
-  list of the identities that match the site. (Revised 2026-11-27: the
-  button in the input field is removed for now; a later version may bring
-  it back.) The list hides items that have neither a username nor a
-  password (for example passkey-only items; passkey support is for a later
-  version). Each row shows the item name exactly as `rbw` returns it: the
-  `.name` field of `rbw list --raw`. Passman does not add, hide or remove
-  anything in the name. The list never shows a password.
+  list of the identities that match the site. The toolbar button is the
+  only Passman button. There is no button in the input field. The list
+  hides items that have neither a username nor a password (for example
+  passkey-only items; passkey support is for a later version). Each row
+  shows the item name exactly as `rbw` returns it: the `.name` field of
+  `rbw list --raw`. Passman does not add, hide or remove anything in the
+  name. The list never shows a password. Before a click, the toolbar badge
+  shows the number of items that match the tab (`native-count`). The broker
+  sends only a number, with no names and no IDs. The badge shows `99+` above
+  99, nothing for 0, and `!` when the vault is locked. Names come only after
+  a click (`native-match`).
 - **Host broker (Go).** It owns everything secret: `rbw`, matching, the vault
   PIN check, the attempt limit, approval and one-use release. It runs as a
   systemd user service. It listens on two local sockets: one for the
@@ -51,10 +36,10 @@ has a username, a password and TOTP, and each saved URI with its Bitwarden
 match type. The index never holds a password, notes, a TOTP secret, a
 passkey or a custom field value.
 
-**Vault reads (operator order, 2026-11-27).** The broker reads item data
+**Vault reads.** The broker reads item data
 from `rbw` only with `rbw get --raw -- <UUID>`. It never uses
 `rbw get --field` or the content of the `rbw` cache file. It uses
-`rbw list --raw` to list the items (operator decision, 2026-11-27). Exception: the
+`rbw list --raw` to list the items. Exception: the
 one-time code comes from `rbw code -- <UUID>`; the broker never computes
 TOTP itself.
 
@@ -81,7 +66,7 @@ A saved URI matches the frame URL by its match type:
 | `1` | Host | Allowed scheme (see below), same host and same port. A saved URI with no port uses the default port of the frame scheme. |
 | `2` | Starts with | The frame URL starts with the saved URI. |
 | `3` | Exact | The frame URL is equal to the saved URI. |
-| `4` | Regular expression | The saved URI is a Go `regexp` (RE2) that matches the frame URL. A pattern that does not compile does not match. |
+| `4` | Regular expression | The saved URI is a Go `regexp` (RE2) that matches the frame URL. It ignores case, as in Bitwarden. A pattern that does not compile does not match. |
 | `5` | Never | No match. |
 | none | Default | The default type from the broker configuration. The default is Base domain, as in Bitwarden. |
 
@@ -99,12 +84,15 @@ Only `http` and `https` URIs can match. Other URIs, for example
 1. The user chooses an identity in the Chrome list. Nothing is filled yet.
 2. The extension sends the identity ID and the frame URL without the
    fragment to the broker. The broker approves only an ID that matches that
-   URL. The fill stays bound to the frame origin and document.
+   URL. The fill stays bound to the frame origin and document. When the
+   fill needs a username or a password that the item does not have, the
+   broker stops before the popup with `no-username` or `no-password`.
 3. The broker asks Dux Shell to show a popup. The popup drops down from the
    Passman vault icon in the Dux bar. It shows the item name and
    the site. It asks for the vault PIN when the icon is yellow (see
    [vault-states-and-pin](vault-states-and-pin.md)). When the item has
-   TOTP, the popup also says: "The one-time code goes to the clipboard."
+   TOTP and the fill writes the saved password, the popup also says: "The
+   one-time code goes to the clipboard."
 4. The user approves or denies in the popup. Every fill needs this approval,
    also when only one identity matches. The only exception is the
    one-time code continuation below.
@@ -112,7 +100,9 @@ Only `http` and `https` URIs can match. Other URIs, for example
    PIN, attempt delay active, or ended. Dux shows it. After the extension
    reports the fill, the broker tells Dux the fill result.
 6. After approval the broker reads the values with `rbw` and sends them to the
-   extension. The extension fills the form one time. It does not submit it.
+   extension. The extension fills the form one time. A fill from the list
+   replaces values that are already in the fields. The Dux popup warns
+   about this. The extension does not submit the form.
 7. When the item has TOTP and the extension reports that the password field
    was filled, the broker runs `rbw code -- <id>`. The broker puts only the
    current code on the clipboard with `wl-copy` and the sensitive hint, and
@@ -190,14 +180,16 @@ Version 1 is fill only in Chrome, plus the read-only explorer in Dux.
 - Fill values go only to the one approved document. Dux holds a password only
   when the user asks to see it in the explorer. A copy runs in the broker.
 - One source of state stops Dux, Chrome and the broker from showing
-  different states. Before 2026-12-09 each part checked `rbw` on its own.
+  different states.
 - The continuation keeps one approval for a login with two steps. The
   first approval already released the password of the same item to the
   same tab.
 - The user already set a match type on each URI in Bitwarden. Passman uses
   that scope, so it fills where Bitwarden fills.
-- `rbw get --raw` is the only vault read the operator allows. One read path
-  is simple to audit.
+- `rbw get --raw` is the only allowed item read. One read path is simple to
+  audit.
+- The badge shows before a click if the vault has a login for the site. A
+  number gives the extension no item name.
 - A full URL can hold a token in its path or query. So the broker uses it
   for one lookup only, and the approval and fill stay bound to the origin.
 
@@ -230,12 +222,14 @@ installed relay executable.
 - With `diagnostics` on in the host config, the extension sends fixed codes
   about detection, fill results and cancel causes to the broker. The broker
   writes them to its journal with the site origin. It never logs a field
-  value, a URL path or query, a label, an item name or a key. (Approved
-  2026-11-27.)
+  value, a URL path or query, a label, an item name or a key.
+- For the badge, the broker gets the top-frame URL, without the fragment,
+  of each page that the user visits. It uses the URL for that one count only.
+  It never logs or keeps it.
 - PIN authorization ends on suspend, hibernate or a restart of the broker
   service. Closing Chrome does not end it.
-- The Zenity dialogs are not part of the target design. The room-specific
-  peer policy and configuration of the current bridge are removed.
+- Passman has no Zenity dialogs and no room-specific peer policy or
+  configuration.
 - Passkeys and WebAuthn are out of scope.
 - The one-time code is in the clipboard until the clear time. Any program of
   the desktop user can read it there. A TOTP secret in the same vault as the
@@ -250,11 +244,12 @@ installed relay executable.
 - With a Base domain match, the continuation also covers subdomains of the
   same registrable domain. Use a Host match type in Bitwarden to make it
   stricter.
-- Dux still runs `rbw unlock` when the user clicks the red icon, because
+- Dux runs `rbw unlock` when the user clicks the red icon, because
   `rbw` shows its own dialog.
 
 ## Not in version 1
 
 Password generation and save (see [password-generation](password-generation.md)),
-save/update of typed passwords, editing in the explorer, filling a one-time
+save/update of typed passwords, a button in the input field, editing in the
+explorer, filling a one-time
 code on page load, SMS or e-mail codes, Chromium, Firefox.

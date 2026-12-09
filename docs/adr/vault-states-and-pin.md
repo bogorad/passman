@@ -2,11 +2,7 @@
 
 ## Status
 
-Accepted 2026-11-26. Revised 2026-12-09 (operator approval): the broker
-checks `rbw unlocked` and pushes the state; Dux does not check `rbw`; a
-one-time code continuation needs no popup; each state has its own icon
-shape. Revised 2026-12-09 (operator approval): the current PIN setup method
-is recorded.
+Accepted.
 
 ## Decision
 
@@ -39,8 +35,13 @@ own icon shape, not only its own color.
 - The PIN authorization expires only on suspend, hibernate or broker restart.
   The broker watches the `logind` sleep signal. A screen lock does not expire
   it.
+- The broker holds a `logind` delay inhibitor lock, so the expiry runs
+  before the sleep. When the bus fails or the `logind` owner changes, the
+  broker expires the PIN authorization. It refuses PIN approval while it
+  does not hold the lock.
 - The broker checks the PIN against a stored verifier. It never stores the
-  PIN.
+  PIN. The verifier is a salted scrypt hash. Its file belongs to the user,
+  has mode 0600 and is in a directory with mode 0700.
 - The broker enforces a strict attempt limit. The limit state is on disk, so
   a restart does not reset it.
 - There is no second factor.

@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted 2026-11-26. Deferred: not in version 1.
+Deferred. Not in version 1.
 
 ## Decision
 

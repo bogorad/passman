@@ -2,8 +2,7 @@
 
 ## Status
 
-Accepted 2026-11-27. Revised 2026-12-09 (operator approval): text made
-equal to the code (key file, who saves the mapping).
+Accepted.
 
 ## Decision
 
@@ -56,7 +55,11 @@ The broker keeps all field mappings, from Jev and from the manual mapping
 UI, in one JSON file in its state directory. It writes the file atomically.
 It uses no database engine. A mapping holds the site origin, a form
 signature and field roles. It never holds a value. The file stays when the
-extension is removed or loaded again.
+extension is removed or loaded again. The broker never resets or replaces a
+corrupt file.
+
+In a private window, the extension keeps its mappings in session storage
+only. They do not go to the broker file.
 
 ### Errors
 
@@ -86,4 +89,5 @@ fixed reason. It never sends the request again on its own.
   `api.typesafe.ai`.
 - The research input said not to send labels to an outside service. This
   ADR accepts that risk for user-started requests only.
-- Mappings move from Chrome storage to the broker file.
+- When the extension connects outside a private window, it moves mappings
+  from its old Chrome storage key to the broker file one time.
