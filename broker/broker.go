@@ -1266,6 +1266,12 @@ func extractCode(err error) string {
 		return "no-username"
 	case errors.Is(err, errNoPassword):
 		return "no-password"
+	case errors.Is(err, errRepromptRequired):
+		return "reprompt-required"
+	case errors.Is(err, errItemNotFound):
+		return "item-not-found"
+	case errors.Is(err, errVaultLocked):
+		return "vault-locked"
 	}
 	return "unavailable"
 }

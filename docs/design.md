@@ -522,9 +522,9 @@ lists the message types and error codes.
 | Status (`native-status`) | Version and request ID. | `locked` and `pin` (`needed` or `given`). |
 | Count (`native-count`) | Validated current browser context and the frame URL without fragment. | `native-count`: the number of items that match the frame URL, or an error such as `vault-locked`. |
 | Match (`native-match`) | Validated current browser context and the frame URL without fragment. | `native-matches`: a list of `{id, name, hasTotp}` for items that match the frame URL, or an error such as `vault-locked`. |
-| Approve (`native-approve`) | Context, frame URL without fragment, selected `itemId`, operation, and plan without values. The broker approves only an ID that matches the URL. | `native-approved` with an origin-bound one-use grant, or an error such as `item-not-found`, `dux-unavailable`, or `denied`. |
+| Approve (`native-approve`) | Context, frame URL without fragment, selected `itemId`, operation, and plan without values. The broker approves only an ID that matches the URL. | `native-approved` with an origin-bound one-use grant, or an error such as `item-not-found`, `reprompt-required`, `dux-unavailable`, or `denied`. |
 | Release (`native-release`) | Exact context, frame URL without fragment, operation ID, plan digest, and grant ID. | Approved handle/value pairs once, or a fixed error code. |
-| Release identifier (`native-release-identifier`) | Context, frame URL without fragment, and `itemId`. The broker checks the session, the match rule, and that the item has a username. | `native-identifier` with `value` (the username only), or `item-not-found`, `no-username`, `vault-locked`, `index-building` or `rate-limited`. No grant, no Dux prompt, no PIN, never a password or a code. |
+| Release identifier (`native-release-identifier`) | Context, frame URL without fragment, and `itemId`. The broker checks the session, the match rule, and that the item has a username. | `native-identifier` with `value` (the username only), or `item-not-found`, `no-username`, `vault-locked`, `reprompt-required`, `index-building` or `rate-limited`. No grant, no Dux prompt, no PIN, never a password or a code. |
 | Filled (`native-filled`) | Grant ID, the fill status (`filled`, `partial`, `cancelled`, `abstained`), and the handles that were written. No value. Sent after the page reports the result. | An empty acknowledgement, or a fixed error code. The broker copies the code only when the item has TOTP and the password handle was written. The reply never holds the code. |
 | Ask Jev (`native-ask-jev`) | Context and the payload of one frame: labels, names, types, flags. No value, URL or site name. | `native-jev`: input numbers for username and password (or `null`) and the sign-in probability, or `jev-unavailable` or `jev-no-fields`. |
 | Mappings (`native-mappings-list`, `native-mapping-put`, `native-mapping-delete`) | An optional origin and cursor; one mapping definition; or a mapping ID. | `native-mappings` (a page of definitions and `next`), `native-mapping-saved`, `native-mapping-deleted`, or `mappings-unavailable`, `mappings-full`. |
@@ -556,6 +556,11 @@ Use `rbw unlocked`, metadata lookup, and exact item IDs. Recheck metadata and
 item revision before extraction. Run `rbw get` after approval with fixed field
 arguments. Values enter no command arguments or shell. Cancel subprocesses and
 suppress late results. Preserve whitespace. Metadata lookup fetches no password.
+Run every `rbw` command with `RBW_NONINTERACTIVE=1` and `RBW_ERROR_FORMAT=json`
+so it fails at once instead of opening pinentry and prints a stable error code.
+Map `reprompt_required` to `reprompt-required`, `not_found` to
+`item-not-found`, and `locked` to the locked handling; keep the stderr text out
+of logs and replies.
 
 The Dux connector sends the item name and canonical origins, then accepts one
 correlated answer. A lost connection grants nothing. Verifier and attempt-store

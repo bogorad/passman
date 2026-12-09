@@ -3,6 +3,7 @@ package broker
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -59,7 +60,8 @@ func (p HelperPIN) PromptAndVerify(ctx context.Context) (bool, error) {
 	if ctx.Err() != nil {
 		return false, ctx.Err()
 	}
-	if _, ok := err.(*exec.ExitError); ok {
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
 		return false, nil
 	}
 	return false, err
@@ -104,7 +106,8 @@ func (p VaultPIN) Verify(ctx context.Context, pin []byte) (bool, error) {
 	if ctx.Err() != nil {
 		return false, ctx.Err()
 	}
-	if exit, ok := err.(*exec.ExitError); ok && exit.ExitCode() == 1 {
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
 		return false, nil
 	}
 	return false, err

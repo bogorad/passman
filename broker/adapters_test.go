@@ -65,6 +65,21 @@ func commandFixture() int {
 		return 93
 	}
 	state := filepath.Join(dir, "unlocked")
+	// The broker must run every rbw command without a terminal and with one
+	// JSON error object on failure. Only the rbw verbs are checked here; the
+	// PIN helper ("verify") is a different program.
+	switch args[0] {
+	case "unlocked", "list", "get", "code", "sync":
+		if os.Getenv("RBW_NONINTERACTIVE") != "1" || os.Getenv("RBW_ERROR_FORMAT") != "json" {
+			_ = os.WriteFile(filepath.Join(dir, "violation"), []byte("missing RBW_NONINTERACTIVE/RBW_ERROR_FORMAT for "+args[0]), 0600)
+			return 90
+		}
+	}
+	// A test can make one rbw command fail with a stable rbw-ng error code.
+	if code := os.Getenv("PASSSMAN_COMMAND_STDERR_CODE"); code != "" {
+		fmt.Fprintf(os.Stderr, `{"code":%q,"message":"synthetic"}`, code)
+		return 1
+	}
 	switch args[0] {
 	case "unlock":
 		if err := os.WriteFile(state, []byte("fixture"), 0600); err != nil {
@@ -104,6 +119,12 @@ func commandFixture() int {
 			return 95
 		}
 		if _, err := os.Stat(state); err != nil {
+			return 1
+		}
+		if id := os.Getenv("PASSSMAN_COMMAND_REPROMPT_ID"); id != "" && args[3] == id {
+			// This item asks for the master password again; the non-interactive
+			// run fails at once with the stable code instead of opening pinentry.
+			fmt.Fprint(os.Stderr, `{"code":"reprompt_required","message":"synthetic"}`)
 			return 1
 		}
 		if slow := os.Getenv("PASSSMAN_COMMAND_GET_SLOW"); slow != "" {

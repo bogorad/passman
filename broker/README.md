@@ -99,7 +99,7 @@ Request types from the extension:
 | `native-mapping-put` | Needs `mapping`. The reply is `native-mapping-saved`. |
 | `native-mapping-delete` | Needs `mappingId`. The reply is `native-mapping-deleted`. It is not an error when the ID is absent. |
 | `native-release` | Needs `context`, `frameUrl`, `operation`, and `grantId`. The reply is `native-released` with `values`. |
-| `native-release-identifier` | Needs `context`, `frameUrl`, and `itemId`. The broker checks the session, that the item matches the frame URL, and that it has a username. The reply is `native-identifier` with `value`: the username only. It needs no grant, no Dux prompt and no PIN. It never releases a password or a one-time code. It reads the username with one `rbw get --raw`. It allows 30 releases for each session in one minute; more get `rate-limited`. It can answer `vault-locked`, `item-not-found`, `no-username` and `index-building`. |
+| `native-release-identifier` | Needs `context`, `frameUrl`, and `itemId`. The broker checks the session, that the item matches the frame URL, and that it has a username. The reply is `native-identifier` with `value`: the username only. It needs no grant, no Dux prompt and no PIN. It never releases a password or a one-time code. It reads the username with one `rbw get --raw`. It allows 30 releases for each session in one minute; more get `rate-limited`. It can answer `vault-locked`, `item-not-found`, `no-username`, `reprompt-required` and `index-building`. |
 | `native-cancel` | Needs `grantId`. The reply is `native-cancelled`. |
 | `native-filled` | Needs `grantId`, `status` (`filled`, `partial`, `cancelled` or `abstained`), and `completedHandles`: the plan handles that the page wrote. `filled` and `partial` list at least one handle. `cancelled` and `abstained` list none. The extension sends it after the commit reply and before `native-cancel`. The grant must be consumed, and one report is accepted for each grant (a second one gets `replayed`; a handle that is not in the plan gets `invalid-request`). The reply is `native-filled` with no other field. See [One-time code](#one-time-code-after-a-fill). |
 | `native-lock` | Changes nothing. The reply is a `native-status`. Kept for old extensions. |
@@ -132,6 +132,7 @@ the pick-then-approve flow are:
 | `item-not-found` | The picked ID does not match this frame URL now. |
 | `no-username`, `no-password` | The item has no username, or no password, that the fill needs. |
 | `no-totp` | A one-time code fill (`otp`) chose an item with no TOTP. |
+| `reprompt-required` | The item asks for the master password again. The broker runs `rbw` non-interactively, so it cannot open pinentry and never blocks. Reopen the item in Bitwarden to unlock it there. |
 | `index-building` | The match index is still being built. Try again. |
 | `dux-unavailable` | No Dux plugin is connected, or its connection ended. |
 | `dux-busy` | Dux already shows another prompt. |
@@ -453,9 +454,10 @@ non-zero exit in that window gives `clipboard-unavailable`. When
 ```
 
 A failure gives `explorer-error`. The `code` is `vault-locked`, `unavailable`,
-`busy`, `item-not-found`, `field-not-found`, `too-large`,
-`clipboard-unavailable`, `no-totp` (for `totp`), `sync-failed` (for `sync`), or
-(for `password` only) `no-password`, when the saved password is null or empty.
+`busy`, `item-not-found`, `field-not-found`, `too-large`, `reprompt-required`
+(the item asks for the master password again), `clipboard-unavailable`,
+`no-totp` (for `totp`), `sync-failed` (for `sync`), or (for `password` only)
+`no-password`, when the saved password is null or empty.
 
 ```json
 {"version":"passman-dux/7","type":"explorer-error","id":"<hex>","code":"vault-locked"}
@@ -706,23 +708,37 @@ and does not copy to the clipboard.
 
 ### rbw adapter
 
-[`RBWBackend`](rbw.go) needs a configured `rbw` account and its pinentry.
-It lists metadata with `rbw list --raw`. The label of an item is its `.name`.
-It reads the username and the password of an approved item with one
-`rbw get --raw -- <UUID>`, decodes only `data.username` and `data.password`,
-and clears the reply. It never runs `rbw get --field` or a plain `rbw get`. A
-null or empty value gives `no-username` or `no-password`, a clear result and not
-a broker error. It matches the frame URL with the saved URIs through the match index (see
-[Matching](#matching)). The adapter checks the cache revision and `rbw unlocked`. The cache file must belong to the user. It
-may have group read, but no group write, no group execute, and no other bits. It filters the subprocess
-environment and preserves saved whitespace in returned fields.
+[`RBWBackend`](rbw.go) targets rbw-ng 1.20.0 and needs a configured `rbw`
+account and its pinentry. It lists metadata with `rbw list --raw`. The label of
+an item is its `.name`. The next rbw-ng release adds `org` and `collections` to
+every list entry; the strict list decode accepts and ignores both, so it keeps
+working across that change. It reads the username and the password of an
+approved item with one `rbw get --raw -- <UUID>`, decodes only `data.username`
+and `data.password`, and clears the reply. It never runs `rbw get --field` or a
+plain `rbw get`. A null or empty value gives `no-username` or `no-password`, a
+clear result and not a broker error. It matches the frame URL with the saved
+URIs through the match index (see [Matching](#matching)). The adapter checks the
+cache revision and `rbw unlocked`. The cache file must belong to the user. It
+may have group read, but no group write, no group execute, and no other bits. It
+filters the subprocess environment and preserves saved whitespace in returned
+fields.
+
+Every `rbw` command the broker runs (`unlocked`, `list`, `get`, `code`, `sync`)
+gets `RBW_NONINTERACTIVE=1` and `RBW_ERROR_FORMAT=json` in its filtered
+environment. rbw then fails at once instead of opening pinentry, and prints one
+JSON error object with a stable code on stderr. The broker reads at most 4 KiB
+of that stderr and keeps only the code, never the text. It maps `reprompt_required`
+to `reprompt-required`, `not_found` to `item-not-found`, and `locked` to the
+existing locked handling; any other code uses the `unavailable` path. An item
+with a master-password re-prompt therefore fails fast with `reprompt-required`
+instead of blocking; the user reopens it in Bitwarden. One such item does not
+fail the whole match index: it stays matchable from its list metadata.
 
 The adapter checks `rbw unlocked` before reads. The upstream list and get
 commands can invoke an unlock path. The broker also keeps a revocable gate,
-cancels active calls, and checks state before release. An upstream get can
-fall back to name matching if the UUID disappears. Keep the item and cache
+cancels active calls, and checks state before release. Keep the item and cache
 revision checks around the read. The command paths are documented in the
-[upstream command implementation](https://github.com/doy/rbw/blob/master/src/bin/rbw/commands.rs).
+[upstream command implementation](https://github.com/TimotheFCN/rbw-ng/blob/main/src/bin/rbw/commands.rs).
 
 ### PIN and attempts
 

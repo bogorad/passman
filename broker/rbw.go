@@ -50,12 +50,17 @@ type RBWBackend struct {
 var rbwID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 type rbwEntry struct {
-	ID     string   `json:"id"`
-	Name   *string  `json:"name"`
-	User   *string  `json:"user"`
-	Folder *string  `json:"folder"`
-	URIs   []string `json:"uris"`
-	Type   *string  `json:"type"`
+	ID     string  `json:"id"`
+	Name   *string `json:"name"`
+	User   *string `json:"user"`
+	Folder *string `json:"folder"`
+	// Org and Collections arrive with rbw-ng's next release. They are accepted
+	// and ignored so the strict list decode keeps working; the broker reads
+	// no value from them.
+	Org         *string  `json:"org"`
+	Collections []string `json:"collections"`
+	URIs        []string `json:"uris"`
+	Type        *string  `json:"type"`
 }
 
 // itemName is the one place that decides the label shown to the user: the
@@ -103,7 +108,7 @@ func (r *RBWBackend) ReadyState(ctx context.Context) (ready, cancelled bool) {
 		return false, true
 	}
 	defer cancel()
-	_, err = r.Command.Run(guard, []string{"unlocked"}, nil, 4096)
+	_, err = r.run(guard, []string{"unlocked"}, nil, 4096)
 	if err != nil {
 		if guard.Err() != nil {
 			// Cancelled, not a lock change. Keep the index.
@@ -180,10 +185,10 @@ func (r *RBWBackend) List(ctx context.Context) ([]ExplorerItem, error) {
 		return nil, err
 	}
 	defer cancel()
-	if _, err := r.Command.Run(guard, []string{"unlocked"}, nil, 4096); err != nil {
+	if _, err := r.run(guard, []string{"unlocked"}, nil, 4096); err != nil {
 		return nil, err
 	}
-	data, err := r.Command.Run(guard, []string{"list", "--raw"}, nil, 8_000_000)
+	data, err := r.run(guard, []string{"list", "--raw"}, nil, 8_000_000)
 	if err != nil {
 		return nil, err
 	}
@@ -259,7 +264,59 @@ var (
 	errNoPassword = errors.New("no-password")
 	// errNoTOTP says that the item has no TOTP secret.
 	errNoTOTP = errors.New("no-totp")
+	// errRepromptRequired says that the item asks for the master password
+	// again. rbw-ng reports it as reprompt_required when the broker runs with
+	// a non-interactive child environment, so it never blocks on pinentry.
+	errRepromptRequired = errors.New("reprompt-required")
+	// errItemNotFound says that rbw has no item with this ID.
+	errItemNotFound = errors.New("item-not-found")
+	// errVaultLocked says that rbw reports the vault as locked.
+	errVaultLocked = errors.New("vault-locked")
 )
+
+const (
+	// The broker runs rbw commands without a terminal. RBW_NONINTERACTIVE
+	// makes rbw fail at once instead of opening pinentry, and
+	// RBW_ERROR_FORMAT=json prints one error object with a stable code on
+	// stderr. Only these two variables are added to the filtered environment.
+	rbwNonInteractive = "RBW_NONINTERACTIVE=1"
+	rbwErrorFormat    = "RBW_ERROR_FORMAT=json"
+)
+
+// command returns the configured command with the two rbw-ng variables added
+// to the already filtered environment. A nil environment stays nil so the
+// "explicit environment required" check still holds.
+func (r *RBWBackend) command() Command {
+	c := r.Command
+	if c.Environment == nil {
+		return c
+	}
+	c.Environment = append(append([]string{}, c.Environment...), rbwNonInteractive, rbwErrorFormat)
+	return c
+}
+
+// run starts one rbw command with the filtered environment and maps a stable
+// rbw-ng error code to a broker sentinel. The stderr text is never returned,
+// logged or kept: only the fixed code crosses this boundary.
+func (r *RBWBackend) run(ctx context.Context, args []string, input []byte, limit int) ([]byte, error) {
+	data, err := r.command().Run(ctx, args, input, limit)
+	if err == nil {
+		return data, nil
+	}
+	var ce *CommandError
+	if !errors.As(err, &ce) {
+		return data, err
+	}
+	switch ce.Code {
+	case "reprompt_required":
+		return data, errRepromptRequired
+	case "not_found":
+		return data, errItemNotFound
+	case "locked", "vault_locked":
+		return data, errVaultLocked
+	}
+	return data, err
+}
 
 // syncTimeout bounds one `rbw sync` run.
 const syncTimeout = 2 * time.Minute
@@ -377,10 +434,10 @@ func (r *RBWBackend) getRaw(ctx context.Context, id string) ([]byte, error) {
 		return nil, err
 	}
 	defer cancel()
-	if _, err = r.Command.Run(guard, []string{"unlocked"}, nil, 4096); err != nil {
+	if _, err = r.run(guard, []string{"unlocked"}, nil, 4096); err != nil {
 		return nil, err
 	}
-	data, err := r.Command.Run(guard, []string{"get", "--raw", "--", id}, nil, explorerMaxRawGet)
+	data, err := r.run(guard, []string{"get", "--raw", "--", id}, nil, explorerMaxRawGet)
 	if err != nil {
 		return nil, err
 	}
@@ -478,10 +535,10 @@ func (r *RBWBackend) Code(ctx context.Context, id string) ([]byte, error) {
 		return nil, err
 	}
 	defer cancel()
-	if _, err = r.Command.Run(guard, []string{"unlocked"}, nil, 4096); err != nil {
+	if _, err = r.run(guard, []string{"unlocked"}, nil, 4096); err != nil {
 		return nil, err
 	}
-	data, err := r.Command.Run(guard, []string{"code", "--", id}, nil, 64)
+	data, err := r.run(guard, []string{"code", "--", id}, nil, 64)
 	if err != nil {
 		return nil, err
 	}
@@ -524,7 +581,7 @@ func (r *RBWBackend) ExplorerFlags(ctx context.Context) (map[string]ExplorerFlag
 		return nil, err
 	}
 	defer cancel()
-	if _, err := r.Command.Run(guard, []string{"unlocked"}, nil, 4096); err != nil {
+	if _, err := r.run(guard, []string{"unlocked"}, nil, 4096); err != nil {
 		return nil, err
 	}
 	revision, err := r.cacheRevision()
@@ -610,12 +667,12 @@ func (r *RBWBackend) Sync(ctx context.Context) error {
 		return err
 	}
 	defer cancel()
-	if _, err := r.Command.Run(guard, []string{"unlocked"}, nil, 4096); err != nil {
+	if _, err := r.run(guard, []string{"unlocked"}, nil, 4096); err != nil {
 		return err
 	}
 	syncCtx, syncCancel := context.WithTimeout(guard, syncTimeout)
 	defer syncCancel()
-	if _, err := r.Command.Run(syncCtx, []string{"sync"}, nil, 4096); err != nil {
+	if _, err := r.run(syncCtx, []string{"sync"}, nil, 4096); err != nil {
 		return err
 	}
 	r.dropIndex()

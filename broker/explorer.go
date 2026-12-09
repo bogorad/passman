@@ -110,8 +110,17 @@ func (a *explorerAdapter) itemType(itemID string) (string, bool) {
 	return t, ok
 }
 
-// failCode maps a backend failure: locked when rbw is not unlocked now.
-func (a *explorerAdapter) failCode(ctx context.Context) string {
+// failCode maps a backend failure: the stable rbw-ng code when it is one the
+// explorer reports, else locked when rbw is not unlocked now, else unavailable.
+func (a *explorerAdapter) failCode(ctx context.Context, err error) string {
+	switch {
+	case errors.Is(err, errRepromptRequired):
+		return "reprompt-required"
+	case errors.Is(err, errItemNotFound):
+		return "item-not-found"
+	case errors.Is(err, errVaultLocked):
+		return "vault-locked"
+	}
 	if !a.b.backend.Ready(ctx) {
 		return "vault-locked"
 	}
@@ -134,7 +143,7 @@ func (a *explorerAdapter) Open(ctx context.Context) ([]ExplorerItem, *string, st
 	if err != nil {
 		<-hintCh
 		a.setSession(gen, nil)
-		return nil, nil, a.failCode(ctx)
+		return nil, nil, a.failCode(ctx, err)
 	}
 	// Flags come from the match index. A Note always reports false. When the
 	// index is not available the list stays usable; the flags are best effort.
@@ -166,7 +175,7 @@ func (a *explorerAdapter) Open(ctx context.Context) ([]ExplorerItem, *string, st
 	ids, err := be.ExplorerMatches(ctx, *hintURL)
 	if err != nil {
 		a.setSession(gen, nil)
-		return nil, nil, a.failCode(ctx)
+		return nil, nil, a.failCode(ctx, err)
 	}
 	// Keep the result of this open separate from the backend's metadata.
 	marked := slices.Clone(items)
@@ -216,7 +225,7 @@ func (a *explorerAdapter) backendCode(ctx context.Context, err error) string {
 	case errors.Is(err, errFieldNotFound):
 		return "field-not-found"
 	}
-	return a.failCode(ctx)
+	return a.failCode(ctx, err)
 }
 
 func (a *explorerAdapter) Password(ctx context.Context, itemID string) ([]byte, string) {
@@ -229,7 +238,7 @@ func (a *explorerAdapter) Password(ctx context.Context, itemID string) ([]byte, 
 		if errors.Is(err, errNoPassword) {
 			return nil, "no-password"
 		}
-		return nil, a.failCode(ctx)
+		return nil, a.failCode(ctx, err)
 	}
 	return pw, ""
 }
@@ -311,7 +320,7 @@ func (a *explorerAdapter) Copy(ctx context.Context, itemID, what string, index, 
 		case errors.Is(err, errTooLarge):
 			return "too-large"
 		}
-		return a.failCode(ctx)
+		return a.failCode(ctx, err)
 	}
 	if len(val) == 0 && what == "password" {
 		return "no-password"
@@ -344,11 +353,11 @@ func (a *explorerAdapter) TOTP(ctx context.Context, itemID string) ([]byte, int,
 		if errors.Is(err, errNoTOTP) {
 			return nil, 0, 0, "no-totp"
 		}
-		return nil, 0, 0, a.failCode(ctx)
+		return nil, 0, 0, a.failCode(ctx, err)
 	}
 	code, err := tb.Code(ctx, itemID)
 	if err != nil {
-		return nil, 0, 0, a.failCode(ctx)
+		return nil, 0, 0, a.failCode(ctx, err)
 	}
 	if period <= 0 {
 		period = 30

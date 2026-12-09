@@ -209,7 +209,7 @@ func (r *RBWBackend) matching(ctx context.Context, origin, frameURL string, hide
 		return nil, "", err
 	}
 	defer cancel()
-	if _, err = r.Command.Run(guard, []string{"unlocked"}, nil, 4096); err != nil {
+	if _, err = r.run(guard, []string{"unlocked"}, nil, 4096); err != nil {
 		r.dropIndex()
 		return nil, "", err
 	}
@@ -292,7 +292,7 @@ func (r *RBWBackend) ExplorerMatches(ctx context.Context, frameURL string) (map[
 
 // listEntries is the one place that reads `rbw list --raw` for the index.
 func (r *RBWBackend) listEntries(ctx context.Context) ([]rbwEntry, error) {
-	data, err := r.Command.Run(ctx, []string{"list", "--raw"}, nil, 8_000_000)
+	data, err := r.run(ctx, []string{"list", "--raw"}, nil, 8_000_000)
 	if err != nil {
 		return nil, err
 	}
@@ -380,7 +380,7 @@ type rbwGetDoc struct {
 // flags. The reply holds the password, so it is decoded into rbwGetDoc and then
 // cleared. It is never logged.
 func (r *RBWBackend) readItem(ctx context.Context, item *indexItem) error {
-	data, err := r.Command.Run(ctx, []string{"get", "--raw", "--", item.ID}, nil, explorerMaxRawGet)
+	data, err := r.run(ctx, []string{"get", "--raw", "--", item.ID}, nil, explorerMaxRawGet)
 	if err != nil {
 		return err
 	}
@@ -432,6 +432,14 @@ loop:
 			defer wg.Done()
 			defer func() { <-sem }()
 			if err := r.readItem(ctx, item); err != nil {
+				// An item that asks for the master password again cannot be
+				// read non-interactively. Keep the metadata that `list --raw`
+				// gave, so the item still matches and its secret read reports
+				// reprompt-required when asked. One such item does not fail
+				// the whole index.
+				if errors.Is(err, errRepromptRequired) {
+					return
+				}
 				once.Do(func() { first = err; cancel() })
 			}
 		}()

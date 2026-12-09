@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { CONTRACT_VERSION, MATCH_ERROR_CODES } from './index.js';
-import { approveRequest, filledRequest, countRequest, countResponse, matchRequest, matchesResponse, parseBrokerRequest, parseBrokerResponse, parseNativeState, NO_TOTP_ERROR } from './broker.js';
+import { approveRequest, filledRequest, countRequest, countResponse, matchRequest, matchesResponse, parseBrokerRequest, parseBrokerResponse, parseNativeState, NO_TOTP_ERROR, REPROMPT_REQUIRED_ERROR } from './broker.js';
 
 const context = {
   tabId: 1, frameId: 0, documentId: 'doc-1', registeredNonce: 'nonce-1', navigationEpoch: 1,
@@ -193,6 +193,12 @@ test('the native-status reply carries the PIN state', () => {
 test('the no-totp code names a one-time code fill of an item without TOTP', () => {
   assert.equal(NO_TOTP_ERROR, 'no-totp');
   const response = { version: CONTRACT_VERSION, requestId: 'r', type: 'native-error', code: NO_TOTP_ERROR };
+  assert.deepEqual(parseBrokerResponse(response), response);
+});
+
+test('the reprompt-required code names an item that asks for the master password again', () => {
+  assert.equal(REPROMPT_REQUIRED_ERROR, 'reprompt-required');
+  const response = { version: CONTRACT_VERSION, requestId: 'r', type: 'native-error', code: REPROMPT_REQUIRED_ERROR };
   assert.deepEqual(parseBrokerResponse(response), response);
 });
 

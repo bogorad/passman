@@ -17,6 +17,10 @@ export type MatchErrorCode = typeof MATCH_ERROR_CODES[number];
 /** The native-approve error code when a one-time code fill targets an item
  * without a TOTP secret. */
 export const NO_TOTP_ERROR = 'no-totp' as const;
+/** The native error code when the item asks for the master password again and
+ * the broker cannot read it without a terminal. The user reopens it in
+ * Bitwarden and unlocks it there. */
+export const REPROMPT_REQUIRED_ERROR = 'reprompt-required' as const;
 /** The vault PIN state shown next to the lock state. */
 export type PinState = 'needed' | 'given';
 export function pinString(value: unknown): PinState {

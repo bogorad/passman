@@ -394,6 +394,6 @@ export function parseMessage(value: unknown): SecretFreeMessage | ValueBearingMe
 // Native name-list and approval wire types live in broker.ts. Re-exported here
 // so callers have one contract entry point.
 export {
-  MATCH_ERROR_CODES, NO_TOTP_ERROR, pinString, activeOriginAnswer, parseActiveOriginAnswer, parseActiveOriginQuery, parseNativeState, MAX_MATCH_ITEMS, approveRequest, matchRequest, matchesResponse, parseBrokerRequest, parseBrokerResponse, parseMatchItems,
+  MATCH_ERROR_CODES, NO_TOTP_ERROR, REPROMPT_REQUIRED_ERROR, pinString, activeOriginAnswer, parseActiveOriginAnswer, parseActiveOriginQuery, parseNativeState, MAX_MATCH_ITEMS, approveRequest, matchRequest, matchesResponse, parseBrokerRequest, parseBrokerResponse, parseMatchItems,
   type ActiveOriginAnswer, type ActiveOriginQuery, type BrokerRequest, type BrokerResponse, type MatchErrorCode, type MatchItem, type NativeState, type PinState,
 } from "./broker.js";
