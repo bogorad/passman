@@ -485,9 +485,9 @@ func (d *DuxServer) handleLine(c *duxConn, line []byte) bool {
 	if json.Unmarshal(f["type"], &kind) != nil {
 		return false
 	}
-	// Only edit-save carries a large payload; every other type keeps the 4096
-	// byte cap.
-	if kind != "edit-save" && kind != "item-create" && len(line) > duxMaxLine {
+	// edit-save and item-create carry a full item; edit-summary carries the
+	// long notes text it must compare. Every other type keeps the 4096 byte cap.
+	if kind != "edit-save" && kind != "item-create" && kind != "edit-summary" && len(line) > duxMaxLine {
 		return false
 	}
 	switch kind {

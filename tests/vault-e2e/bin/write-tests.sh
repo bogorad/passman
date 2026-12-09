@@ -189,6 +189,24 @@ else
   fail "broker create: TOTP, login and note"
 fi
 
+# ---------- broker adapter create + delete (ItemCreate/ItemDelete) ----------
+# Drive the broker's real editAdapter ItemCreate and ItemDelete, including the
+# approval prompt, the create builder and the delete scope check. The login is
+# created with an otpauth URI (digits=8), so `rbw item code` must return 8
+# digits; the item is then moved to the trash through the adapter.
+alog="$T/tmp/broker-e2e-adapter.log"
+if (
+  cd "$REPO_ROOT/broker" &&
+  PASSMAN_SPINO_RBW="$RB" \
+    go test -run '^TestSpinoBrokerAdapterCreateDelete$' -count=1 -v .
+) >"$alog" 2>&1; then
+  grep -E '^PASS  broker adapter:' "$alog" || true
+  pass "broker adapter: ItemCreate (otpauth 8 digits) and ItemDelete through approval"
+else
+  sed -n '1,120p' "$alog" >&2 || true
+  fail "broker adapter: ItemCreate/ItemDelete"
+fi
+
 # ---------- delete to trash ----------
 # The web item is deleted through the broker's real delete path; the web-vault
 # check below proves the trash view and the deletedDate on the server.

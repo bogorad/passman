@@ -28,10 +28,12 @@ type EditURI struct {
 	Keep     *int   `json:"keep,omitempty"`
 }
 
-// EditPassword is a new password: a typed value or a generated handle.
+// EditPassword is a new password: a typed value or a generated handle. Set is
+// the edit-summary marker: a password is set but its value is not sent.
 type EditPassword struct {
 	Value  *string `json:"value,omitempty"`
 	Handle *string `json:"handle,omitempty"`
+	Set    bool    `json:"set,omitempty"`
 }
 
 // EditField is one custom field in the full new list. {keep: index} copies a
@@ -44,11 +46,12 @@ type EditField struct {
 	Value   string
 }
 
-// EditTOTP is a TOTP secret change: a new base32 secret (or otpauth URI) or a
-// clear. Exactly one of Value and Clear is set.
+// EditTOTP is a TOTP secret change: a new base32 secret (or otpauth URI), a
+// clear, or the edit-summary marker Set (a secret is set, value not sent).
 type EditTOTP struct {
 	Value *string
 	Clear bool
+	Set   bool
 }
 
 // EditChanges holds only the changed parts of one edit.
@@ -253,7 +256,7 @@ func parseDuxEditRequest(line []byte) (req duxEditReq, ok bool) {
 			return duxEditReq{}, false
 		}
 		var okSummary bool
-		req.changes, okSummary = parseEditChanges(f["changes"])
+		req.changes, okSummary = parseSummaryChanges(f["changes"])
 		if !okSummary {
 			return duxEditReq{}, false
 		}
@@ -307,9 +310,20 @@ func jsonIsNull(raw json.RawMessage) bool {
 	return bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
 }
 
-// parseEditChanges strictly decodes the changes object. It checks the shape
-// only; the adapter checks the byte lengths and the item type.
+// parseEditChanges strictly decodes the changes object of a real write. It
+// checks the shape only; the adapter checks the byte lengths and the item type.
 func parseEditChanges(raw json.RawMessage) (EditChanges, bool) {
+	return parseChanges(raw, false)
+}
+
+// parseSummaryChanges decodes an edit-summary changes object. It accepts the
+// {set:true} marker for a password or a TOTP secret in place of the value, so a
+// summary never carries a secret. The other parts match a real write.
+func parseSummaryChanges(raw json.RawMessage) (EditChanges, bool) {
+	return parseChanges(raw, true)
+}
+
+func parseChanges(raw json.RawMessage, summary bool) (EditChanges, bool) {
 	var ch EditChanges
 	if len(raw) == 0 || jsonIsNull(raw) {
 		return EditChanges{}, false
@@ -350,14 +364,25 @@ func parseEditChanges(raw json.RawMessage) (EditChanges, bool) {
 		var pw struct {
 			Value  *string `json:"value"`
 			Handle *string `json:"handle"`
+			Set    *bool   `json:"set"`
 		}
-		if json.Unmarshal(r, &pw) != nil || (pw.Value == nil) == (pw.Handle == nil) {
+		if json.Unmarshal(r, &pw) != nil {
 			return EditChanges{}, false
 		}
-		if pw.Handle != nil && !validDuxID(*pw.Handle) {
-			return EditChanges{}, false
+		if pw.Set != nil && *pw.Set {
+			if !summary || pw.Value != nil || pw.Handle != nil {
+				return EditChanges{}, false
+			}
+			ch.Password = &EditPassword{Set: true}
+		} else {
+			if (pw.Value == nil) == (pw.Handle == nil) {
+				return EditChanges{}, false
+			}
+			if pw.Handle != nil && !validDuxID(*pw.Handle) {
+				return EditChanges{}, false
+			}
+			ch.Password = &EditPassword{Value: pw.Value, Handle: pw.Handle}
 		}
-		ch.Password = &EditPassword{Value: pw.Value, Handle: pw.Handle}
 	}
 	if r, has := f["folderId"]; has {
 		ch.SetFolder = true
@@ -421,33 +446,57 @@ func parseEditChanges(raw json.RawMessage) (EditChanges, bool) {
 		if json.Unmarshal(r, &t) != nil || t == nil {
 			return EditChanges{}, false
 		}
-		var value, clear *json.RawMessage
+		var value, clear, set *json.RawMessage
 		if v, ok := t["value"]; ok {
 			value = &v
 		}
 		if c, ok := t["clear"]; ok {
 			clear = &c
 		}
-		for k := range t {
-			if k != "value" && k != "clear" {
-				return EditChanges{}, false
-			}
+		if s, ok := t["set"]; ok {
+			set = &s
 		}
-		if (value == nil) == (clear == nil) {
+		for k := range t {
+			if k == "value" || k == "clear" {
+				continue
+			}
+			if k == "set" && summary {
+				continue
+			}
 			return EditChanges{}, false
 		}
+		count := 0
 		if value != nil {
+			count++
+		}
+		if clear != nil {
+			count++
+		}
+		if set != nil {
+			count++
+		}
+		if count != 1 {
+			return EditChanges{}, false
+		}
+		switch {
+		case value != nil:
 			var s string
 			if json.Unmarshal(*value, &s) != nil {
 				return EditChanges{}, false
 			}
 			ch.TOTP = &EditTOTP{Value: &s}
-		} else {
+		case clear != nil:
 			var b bool
 			if json.Unmarshal(*clear, &b) != nil || !b {
 				return EditChanges{}, false
 			}
 			ch.TOTP = &EditTOTP{Clear: true}
+		default:
+			var b bool
+			if json.Unmarshal(*set, &b) != nil || !b {
+				return EditChanges{}, false
+			}
+			ch.TOTP = &EditTOTP{Set: true}
 		}
 	}
 	return ch, true
@@ -585,10 +634,11 @@ type editSavedMsg struct {
 }
 
 type itemCreatedMsg struct {
-	Version string       `json:"version"`
-	Type    string       `json:"type"`
-	ID      string       `json:"id"`
-	Item    ExplorerItem `json:"item"`
+	Version string        `json:"version"`
+	Type    string        `json:"type"`
+	ID      string        `json:"id"`
+	Item    *ExplorerItem `json:"item,omitempty"`
+	Warning string        `json:"warning,omitempty"`
 }
 
 type itemDeletedMsg struct {
@@ -596,6 +646,7 @@ type itemDeletedMsg struct {
 	Type    string `json:"type"`
 	ID      string `json:"id"`
 	ItemID  string `json:"itemId"`
+	Warning string `json:"warning,omitempty"`
 }
 
 type editErrMsg struct {
@@ -735,17 +786,23 @@ func (d *DuxServer) runItemCreate(c *duxConn, ed DuxEditor, req duxEditReq) {
 	if c.ctx.Err() != nil {
 		return
 	}
-	if code != "" {
+	if code != "" && !isEditWarning(code) {
 		d.writeEditErr(c, req.id, code)
 		return
 	}
+	var itemPtr *ExplorerItem
+	if item.ID != "" {
+		it := item
+		itemPtr = &it
+	}
 	c.wmu.Lock()
-	_ = c.write(itemCreatedMsg{duxVersion, "item-created", req.id, item})
+	_ = c.write(itemCreatedMsg{Version: duxVersion, Type: "item-created", ID: req.id, Item: itemPtr, Warning: code})
 	c.wmu.Unlock()
 }
 
 func (d *DuxServer) runItemDelete(c *duxConn, ed DuxEditor, req duxEditReq) {
-	if code := ed.ItemDelete(c.ctx, req.itemID); code != "" {
+	code := ed.ItemDelete(c.ctx, req.itemID)
+	if code != "" && !isEditWarning(code) {
 		if c.ctx.Err() != nil {
 			return
 		}
@@ -756,6 +813,17 @@ func (d *DuxServer) runItemDelete(c *duxConn, ed DuxEditor, req duxEditReq) {
 		return
 	}
 	c.wmu.Lock()
-	_ = c.write(itemDeletedMsg{duxVersion, "item-deleted", req.id, req.itemID})
+	_ = c.write(itemDeletedMsg{Version: duxVersion, Type: "item-deleted", ID: req.id, ItemID: req.itemID, Warning: code})
 	c.wmu.Unlock()
+}
+
+// isEditWarning reports whether a create or delete code is a success that the
+// user must be warned about (the write happened but the vault did not refresh,
+// or the new item produced no row). These are not errors.
+func isEditWarning(code string) bool {
+	switch code {
+	case "saved-with-warning", "created-no-row", "deleted-with-warning":
+		return true
+	}
+	return false
 }

@@ -24,6 +24,8 @@ Item {
     property bool statusIsError: false
     // The New item type chooser is open (Login / Secure Note).
     property bool choosingType: false
+    // The type highlighted in the chooser: 0 = Login, 1 = Secure Note.
+    property int chooserIndex: 0
 
     signal itemOpened(string itemId)
     signal siteRemoved()
@@ -169,7 +171,26 @@ Item {
 
     // New item: ask the service to show the type choice.
     function startNewItem() {
+        root.chooserIndex = 0;
         root.newItemRequested();
+    }
+
+    // Keys while the type chooser is open: Up/Down/Tab toggle Login and Secure
+    // Note, Enter picks, Escape closes. Any other key falls through.
+    function handleChooserKey(event) {
+        if (event.key === Qt.Key_Up || event.key === Qt.Key_Down || event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) {
+            root.chooserIndex = root.chooserIndex === 0 ? 1 : 0;
+            return true;
+        }
+        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+            root.chooseType(root.chooserIndex === 0 ? "login" : "note");
+            return true;
+        }
+        if (event.key === Qt.Key_Escape) {
+            root.cancelTypeChoice();
+            return true;
+        }
+        return false;
     }
 
     function chooseType(itemType) {
@@ -203,7 +224,9 @@ Item {
     // search box is typing and only Alt+letter runs a shortcut.
     function handleListKey(event, listActive) {
         const alt = (event.modifiers & Qt.AltModifier) !== 0;
-        if (event.key === Qt.Key_Up) {
+        if (root.choosingType && root.handleChooserKey(event)) {
+            return true;
+        } else if (event.key === Qt.Key_Up) {
             root.move(-1);
         } else if (event.key === Qt.Key_Down) {
             root.move(1);
@@ -241,6 +264,8 @@ Item {
             root.copyUser();
         } else if ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_L) {
             root.lockRequested();
+        } else if ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_N) {
+            root.startNewItem();
         } else if (event.key === Qt.Key_Backspace && root.filterText === "" && root.siteEnabled) {
             root.removeSite();
         } else if (listActive || alt) {
@@ -251,7 +276,6 @@ Item {
             else if (listActive && (t === "u" || t === "c")) root.copyUser();
             else if (listActive && t === "m") root.copyTotp();
             else if (listActive && t === "e") root.openCurrent();
-            else if (listActive && t === "n") root.startNewItem();
             else if (alt && t === "l") root.lockRequested();
             else if (alt && t === "r") root.syncRequested();
             else if (t === "f") root.toggleGroup("folders");
@@ -416,7 +440,7 @@ Item {
                 Button {
                     objectName: "passmanNewTypeLogin"
                     anchors.verticalCenter: parent.verticalCenter
-                    text: "Login"
+                    text: root.chooserIndex === 0 ? "\u25B8 Login" : "Login"
                     iconText: "\u{F030B}"
                     fontFamily: "Symbols Nerd Font"
                     fontSize: Style.font.caption
@@ -427,7 +451,7 @@ Item {
                 Button {
                     objectName: "passmanNewTypeNote"
                     anchors.verticalCenter: parent.verticalCenter
-                    text: "Secure Note"
+                    text: root.chooserIndex === 1 ? "\u25B8 Secure Note" : "Secure Note"
                     iconText: "\u{F0219}"
                     fontFamily: "Symbols Nerd Font"
                     fontSize: Style.font.caption

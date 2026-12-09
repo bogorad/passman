@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -499,7 +500,11 @@ func validateChanges(ch EditChanges, typ string) string {
 		}
 	}
 	if ch.TOTP != nil {
-		if ch.TOTP.Clear {
+		if ch.TOTP.Set {
+			if ch.TOTP.Value != nil || ch.TOTP.Clear {
+				return "invalid-request"
+			}
+		} else if ch.TOTP.Clear {
 			if ch.TOTP.Value != nil {
 				return "invalid-request"
 			}
@@ -512,22 +517,74 @@ func validateChanges(ch EditChanges, typ string) string {
 	return ""
 }
 
-// cleanTOTPSecret normalizes a TOTP secret for login.totp. It accepts a base32
-// secret (spaces removed, optional trailing padding) or an otpauth://totp/ URI
-// with a secret= parameter, and returns the bare base32 secret. Anything else,
-// or a length outside 16..128, is refused.
+// cleanTOTPSecret returns the value to store in login.totp and whether it is
+// valid. Only a bare base32 secret is normalized (whitespace removed, upper-
+// cased, padding trimmed). An otpauth://totp/... URI or a steam:// secret is
+// validated and kept byte-for-byte, so its digits, period and algorithm
+// survive. Anything else, or a bad base32 core outside 16..128, is refused.
 func cleanTOTPSecret(in string) (string, bool) {
 	s := strings.TrimSpace(in)
 	if len(s) == 0 {
 		return "", false
 	}
-	if strings.HasPrefix(strings.ToLower(s), "otpauth://totp/") {
-		u, err := url.Parse(s)
-		if err != nil || !strings.EqualFold(u.Scheme, "otpauth") || !strings.EqualFold(u.Host, "totp") {
+	lower := strings.ToLower(s)
+	if strings.HasPrefix(lower, "otpauth://totp/") {
+		if !validOtpAuthTOTP(s) {
 			return "", false
 		}
-		s = u.Query().Get("secret")
+		return in, true
 	}
+	if strings.HasPrefix(lower, "steam://") {
+		if !validBase32Secret(s[len("steam://"):]) {
+			return "", false
+		}
+		return in, true
+	}
+	return normalizeBase32Secret(s)
+}
+
+// validOtpAuthTOTP checks an otpauth://totp/ URI: a base32 secret and, when
+// present, a 6- or 8-digit code, a positive period and a SHA1/256/512 hash.
+func validOtpAuthTOTP(s string) bool {
+	u, err := url.Parse(s)
+	if err != nil || !strings.EqualFold(u.Scheme, "otpauth") || !strings.EqualFold(u.Host, "totp") {
+		return false
+	}
+	q := u.Query()
+	if !validBase32Secret(q.Get("secret")) {
+		return false
+	}
+	if v := q.Get("digits"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || (n != 6 && n != 8) {
+			return false
+		}
+	}
+	if v := q.Get("period"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 86400 {
+			return false
+		}
+	}
+	if v := q.Get("algorithm"); v != "" {
+		switch strings.ToUpper(v) {
+		case "SHA1", "SHA256", "SHA512":
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// validBase32Secret reports whether s is a base32 secret of 16..128 chars.
+func validBase32Secret(s string) bool {
+	_, ok := normalizeBase32Secret(s)
+	return ok
+}
+
+// normalizeBase32Secret removes whitespace, uppercases, trims padding and
+// checks the base32 alphabet and the 16..128 core length.
+func normalizeBase32Secret(s string) (string, bool) {
 	s = strings.ToUpper(strings.Map(func(r rune) rune {
 		switch r {
 		case ' ', '\t', '\r', '\n':
@@ -1019,13 +1076,13 @@ func applyChanges(fresh []byte, ch EditChanges, pw []byte, typ string) ([]byte, 
 			loginRaw, _ := json.Marshal(uris)
 			login["uris"] = loginRaw
 		}
-		if ch.TOTP != nil {
+		if ch.TOTP != nil && !ch.TOTP.Set {
 			if ch.TOTP.Clear {
 				login["totp"] = json.RawMessage("null")
 				if _, has := login["hasTotp"]; has {
 					login["hasTotp"] = json.RawMessage("false")
 				}
-			} else {
+			} else if ch.TOTP.Value != nil {
 				secret, ok := cleanTOTPSecret(*ch.TOTP.Value)
 				if !ok {
 					return nil, "invalid-request"
@@ -1260,6 +1317,11 @@ func validateCreate(ch EditChanges, typ string, sess *editSession) string {
 	if code := validateChanges(ch, typ); code != "" {
 		return code
 	}
+	// A new item has no saved secret to clear; only a value (or a summary
+	// set-marker) is meaningful.
+	if ch.TOTP != nil && ch.TOTP.Clear {
+		return "invalid-request"
+	}
 	if ch.SetURIs {
 		for _, u := range ch.URIs {
 			if u.Keep != nil || u.Index != nil {
@@ -1311,7 +1373,7 @@ func createLabels(ch EditChanges) []string {
 	if ch.SetFields {
 		labels = append(labels, "custom fields")
 	}
-	if ch.TOTP != nil {
+	if ch.TOTP != nil && !ch.TOTP.Clear {
 		labels = append(labels, "TOTP secret")
 	}
 	if len(labels) == 0 {
@@ -1404,7 +1466,7 @@ func buildNewItem(typ string, ch EditChanges, pw []byte) ([]byte, string) {
 		}
 		ura, _ := json.Marshal(uris)
 		login["uris"] = ura
-		if ch.TOTP != nil && !ch.TOTP.Clear && ch.TOTP.Value != nil {
+		if ch.TOTP != nil && !ch.TOTP.Clear && !ch.TOTP.Set && ch.TOTP.Value != nil {
 			secret, ok := cleanTOTPSecret(*ch.TOTP.Value)
 			if !ok {
 				return nil, "invalid-request"
@@ -1481,14 +1543,34 @@ func (a *editAdapter) ItemCreate(ctx context.Context, itemType string, changes E
 	out, err := r.ItemCreate(ctx, doc)
 	clear(doc)
 	if err != nil {
+		code := a.editWriteCode(ctx, err)
+		if code != "saved-with-warning" {
+			clear(out)
+			return ExplorerItem{}, code
+		}
+		// local_state: `rbw item create` wrote the item. Drop the create
+		// session, refresh the index and report success so Dux closes the form;
+		// no path may let a second Save create a second item.
+		row, ok := a.buildRow(out, sess)
 		clear(out)
-		return ExplorerItem{}, a.editWriteCode(ctx, err)
+		a.mu.Lock()
+		if a.sess == sess {
+			a.dropSessLocked()
+		}
+		a.mu.Unlock()
+		if ri, ok2 := a.b.backend.(indexRefresher); ok2 {
+			ri.RefreshIndex()
+		}
+		if ok && row.ID != "" {
+			if a.b.explorer != nil {
+				a.b.explorer.addItem(row.ID, sess.typ)
+			}
+			return row, "saved-with-warning"
+		}
+		return ExplorerItem{}, "saved-with-warning"
 	}
 	row, ok := a.buildRow(out, sess)
 	clear(out)
-	if ok && row.ID != "" && a.b.explorer != nil {
-		a.b.explorer.addItem(row.ID, sess.typ)
-	}
 	a.mu.Lock()
 	if a.sess == sess {
 		a.dropSessLocked()
@@ -1497,8 +1579,13 @@ func (a *editAdapter) ItemCreate(ctx context.Context, itemType string, changes E
 	if ri, ok := a.b.backend.(indexRefresher); ok {
 		ri.RefreshIndex()
 	}
-	if !ok {
-		return ExplorerItem{Name: changes.Name}, ""
+	if !ok || row.ID == "" {
+		// The item was created but no usable row came back. Finish the save
+		// with a warning instead of sending an empty-ID row.
+		return ExplorerItem{}, "created-no-row"
+	}
+	if a.b.explorer != nil {
+		a.b.explorer.addItem(row.ID, sess.typ)
 	}
 	return row, ""
 }
@@ -1523,11 +1610,30 @@ func (a *editAdapter) ItemDelete(ctx context.Context, itemID string) string {
 	var doc struct {
 		Name     *string `json:"name"`
 		Reprompt int     `json:"reprompt"`
+		Type     int     `json:"type"`
 	}
 	bad := json.Unmarshal(raw, &doc) != nil || doc.Name == nil
 	clear(raw)
 	if bad {
 		return "unavailable"
+	}
+	// Only a Login or a Secure Note can be deleted (ADR scope).
+	var typ string
+	switch doc.Type {
+	case 1:
+		typ = "login"
+	case 2:
+		typ = "note"
+	}
+	if typ == "" {
+		return "invalid-request"
+	}
+	if a.b.explorer != nil {
+		if _, isExplorer := a.b.backend.(explorerBackend); isExplorer {
+			if _, code := a.b.explorer.checkItem(ctx, itemID, "login", "note"); code != "" {
+				return code
+			}
+		}
 	}
 	if doc.Reprompt != 0 {
 		return "reprompt-required"
@@ -1545,15 +1651,33 @@ func (a *editAdapter) ItemDelete(ctx context.Context, itemID string) string {
 	out, err := r.ItemDelete(ctx, itemID)
 	clear(out)
 	if err != nil {
-		return a.editWriteCode(ctx, err)
+		code := a.editWriteCode(ctx, err)
+		if code != "saved-with-warning" {
+			return code
+		}
+		// local_state: the item is moved to the trash. Refresh, drop the row
+		// and report success with the delete-warning code.
+		a.finishDelete(itemID)
+		return "deleted-with-warning"
 	}
+	a.finishDelete(itemID)
+	return ""
+}
+
+// finishDelete refreshes the index, drops the item from the open explorer
+// session and drops an open edit session that holds it.
+func (a *editAdapter) finishDelete(itemID string) {
 	if ri, ok := a.b.backend.(indexRefresher); ok {
 		ri.RefreshIndex()
 	}
 	if a.b.explorer != nil {
 		a.b.explorer.removeItem(itemID)
 	}
-	return ""
+	a.mu.Lock()
+	if a.sess != nil && a.sess.itemID == itemID {
+		a.dropSessLocked()
+	}
+	a.mu.Unlock()
 }
 
 // CreateSummary returns the approval labels of a new item without writing. It

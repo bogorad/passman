@@ -3,6 +3,7 @@ package broker
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -72,8 +73,70 @@ func TestEditSaveTOTPAcceptsOtpAuthURI(t *testing.T) {
 			TOTP *string `json:"totp"`
 		} `json:"login"`
 	}
-	if json.Unmarshal(r.be.lastApplied, &top) != nil || top.Login.TOTP == nil || *top.Login.TOTP != "JBSWY3DPEHPK3PXP" {
-		t.Fatalf("otpauth secret not stored bare: %s", r.be.lastApplied)
+	if json.Unmarshal(r.be.lastApplied, &top) != nil || top.Login.TOTP == nil || *top.Login.TOTP != uri {
+		t.Fatalf("otpauth URI not kept byte-for-byte: %s", r.be.lastApplied)
+	}
+}
+
+// TestEditSaveTOTPKeepsOtpAuthParameters proves an otpauth URI keeps every
+// parameter (digits, period, algorithm) byte-for-byte, so a non-default code
+// length survives.
+func TestEditSaveTOTPKeepsOtpAuthParameters(t *testing.T) {
+	r := newEditRig(t)
+	r.open(t)
+	uri := "otpauth://totp/Acme:me?secret=JBSWY3DPEHPK3PXP&digits=8&period=60&algorithm=SHA256"
+	_, code := r.a.EditSave(context.Background(), r.id, r.rev, EditChanges{TOTP: totpValue(uri)})
+	if code != "" {
+		t.Fatalf("code %q", code)
+	}
+	var top struct {
+		Login struct {
+			TOTP *string `json:"totp"`
+		} `json:"login"`
+	}
+	if json.Unmarshal(r.be.lastApplied, &top) != nil || top.Login.TOTP == nil || *top.Login.TOTP != uri {
+		t.Fatalf("otpauth parameters lost: %s", r.be.lastApplied)
+	}
+}
+
+// TestCreateTOTPAcceptsSteamAndOtpAuth proves a steam:// secret and an otpauth
+// URI are accepted unchanged on the create path, and a bad one is refused.
+func TestCreateTOTPAcceptsSteamAndOtpAuth(t *testing.T) {
+	uri := "otpauth://totp/Acme:me?secret=JBSWY3DPEHPK3PXP&digits=8&period=60&algorithm=SHA256"
+	steam := "steam://JBSWY3DPEHPK3PXP"
+	for _, secret := range []string{uri, steam} {
+		r := newEditRig(t)
+		if _, code := r.a.CreateOpen(context.Background(), "login"); code != "" {
+			t.Fatalf("open code %q", code)
+		}
+		if _, code := r.a.ItemCreate(context.Background(), "login", EditChanges{SetName: true, Name: "N", TOTP: totpValue(secret)}); code != "" {
+			t.Fatalf("secret %q code %q", secret, code)
+		}
+		var top struct {
+			Login struct {
+				TOTP *string `json:"totp"`
+			} `json:"login"`
+		}
+		if json.Unmarshal(r.be.lastCreated, &top) != nil || top.Login.TOTP == nil || *top.Login.TOTP != secret {
+			t.Fatalf("secret %q not kept unchanged: %s", secret, r.be.lastCreated)
+		}
+	}
+	// A bad otpauth parameter is refused.
+	bad := []string{
+		"otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&digits=7",
+		"otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&period=0",
+		"otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&algorithm=MD5",
+		"otpauth://totp/x?secret=notbase32!!",
+		"steam://notbase32!!",
+	}
+	for _, secret := range bad {
+		r := newEditRig(t)
+		if _, code := r.a.CreateOpen(context.Background(), "login"); code != "" {
+			t.Fatalf("open code %q", code)
+		}
+		if _, code := r.a.ItemCreate(context.Background(), "login", EditChanges{SetName: true, Name: "N", TOTP: totpValue(secret)}); code != "invalid-request" {
+			t.Fatalf("secret %q: code %q want invalid-request", secret, code)
+		}
 	}
 }
 
@@ -271,6 +334,27 @@ func TestCreateOpenRejectsBadType(t *testing.T) {
 	// ItemCreate without a create session is refused.
 	if _, code := r.a.ItemCreate(context.Background(), "login", EditChanges{SetName: true, Name: "x"}); code != "invalid-request" {
 		t.Fatalf("no-session code %q", code)
+	}
+}
+
+// A new item has nothing to clear: validateCreate refuses a totp.clear and
+// createLabels never lists one as a TOTP secret change.
+func TestCreateRefusesTOTPClear(t *testing.T) {
+	r := newEditRig(t)
+	if _, code := r.a.CreateOpen(context.Background(), "login"); code != "" {
+		t.Fatalf("open code %q", code)
+	}
+	ch := EditChanges{SetName: true, Name: "N", TOTP: &EditTOTP{Clear: true}}
+	if _, code := r.a.ItemCreate(context.Background(), "login", ch); code != "invalid-request" {
+		t.Fatalf("create with totp.clear code %q", code)
+	}
+	if r.be.createCalls != 0 {
+		t.Fatal("created an item with a totp.clear")
+	}
+	for _, label := range createLabels(ch) {
+		if label == "TOTP secret" {
+			t.Fatalf("createLabels listed a clear as a TOTP secret change: %v", createLabels(ch))
+		}
 	}
 }
 
@@ -481,5 +565,215 @@ func TestCreateAndDeleteUpdateExplorerSession(t *testing.T) {
 	}
 	if _, ok := r.b.explorer.itemType(row.ID); ok {
 		t.Fatal("deleted item still in session")
+	}
+}
+
+// TestCreateLocalStateNoDuplicate proves a local_state create is a success with
+// a warning: the create session is dropped and the index refreshed, so a second
+// ItemCreate cannot create a second item.
+func TestCreateLocalStateNoDuplicate(t *testing.T) {
+	r := newEditRig(t)
+	r.be.mu.Lock()
+	r.be.createErr = &CommandError{Code: "local_state"}
+	r.be.mu.Unlock()
+	if _, code := r.a.CreateOpen(context.Background(), "login"); code != "" {
+		t.Fatalf("open code %q", code)
+	}
+	ch := EditChanges{SetName: true, Name: "Dup"}
+	if _, code := r.a.ItemCreate(context.Background(), "login", ch); code != "saved-with-warning" {
+		t.Fatalf("create code %q want saved-with-warning", code)
+	}
+	if r.be.createCalls != 1 {
+		t.Fatalf("createCalls %d, the write was retried", r.be.createCalls)
+	}
+	if r.be.refreshed == 0 {
+		t.Fatal("index was not refreshed after a local_state create")
+	}
+	// The create session is gone: a second save is refused, never a duplicate.
+	if _, code := r.a.ItemCreate(context.Background(), "login", ch); code != "invalid-request" {
+		t.Fatalf("second create code %q want invalid-request", code)
+	}
+	if r.be.createCalls != 1 {
+		t.Fatalf("a second item was written: %d", r.be.createCalls)
+	}
+}
+
+// TestCreateWithoutRowWarns proves a create whose reply has no usable row is a
+// success with a warning, never an empty-ID row.
+func TestCreateWithoutRowWarns(t *testing.T) {
+	r := newEditRig(t)
+	r.be.mu.Lock()
+	r.be.createReply = []byte(`{"id":"","type":1}`) // no name: buildRow fails
+	r.be.mu.Unlock()
+	r.b.explorer = &explorerAdapter{b: r.b, session: map[string]string{}}
+	if _, code := r.a.CreateOpen(context.Background(), "login"); code != "" {
+		t.Fatalf("open code %q", code)
+	}
+	row, code := r.a.ItemCreate(context.Background(), "login", EditChanges{SetName: true, Name: "NoRow"})
+	if code != "created-no-row" {
+		t.Fatalf("create code %q want created-no-row", code)
+	}
+	if row.ID != "" {
+		t.Fatalf("returned an empty-ID row would be pushed: %+v", row)
+	}
+	if len(r.b.explorer.session) != 0 {
+		t.Fatalf("an empty-ID row joined the session: %+v", r.b.explorer.session)
+	}
+}
+
+// TestDeleteLocalStateWarns proves a local_state delete is a success with a
+// warning: the index refreshes and the row leaves the explorer session.
+func TestDeleteLocalStateWarns(t *testing.T) {
+	r := newEditRig(t)
+	r.be.mu.Lock()
+	r.be.deleteErr = &CommandError{Code: "local_state"}
+	r.be.mu.Unlock()
+	r.b.explorer = &explorerAdapter{b: r.b, session: map[string]string{r.id: "login"}}
+	if code := r.a.ItemDelete(context.Background(), r.id); code != "deleted-with-warning" {
+		t.Fatalf("delete code %q want deleted-with-warning", code)
+	}
+	if r.be.deleteCalls != 1 {
+		t.Fatalf("deleteCalls %d", r.be.deleteCalls)
+	}
+	if r.be.refreshed == 0 {
+		t.Fatal("index was not refreshed after a local_state delete")
+	}
+	if _, ok := r.b.explorer.itemType(r.id); ok {
+		t.Fatal("deleted item stayed in the explorer session")
+	}
+}
+
+// TestDeleteRefusesOtherTypes proves only Login and Secure Note can be deleted.
+func TestDeleteRefusesOtherTypes(t *testing.T) {
+	r := newEditRig(t)
+	card := strings.Replace(syntheticItemJSON(r.id), `"type":1}`, `"type":3}`, 1)
+	r.be.setItem(r.id, card)
+	if code := r.a.ItemDelete(context.Background(), r.id); code != "invalid-request" {
+		t.Fatalf("card delete code %q want invalid-request", code)
+	}
+	if r.be.deleteCalls != 0 {
+		t.Fatal("deleted a non Login/Note item")
+	}
+}
+
+// TestDeleteDropsOpenEditSession proves a delete drops an open edit of the item.
+func TestDeleteDropsOpenEditSession(t *testing.T) {
+	r := newEditRig(t)
+	r.open(t)
+	if r.a.sess == nil {
+		t.Fatal("no edit session after open")
+	}
+	if code := r.a.ItemDelete(context.Background(), r.id); code != "" {
+		t.Fatalf("delete code %q", code)
+	}
+	r.a.mu.Lock()
+	gone := r.a.sess == nil
+	r.a.mu.Unlock()
+	if !gone {
+		t.Fatal("an open edit session survived the delete of its item")
+	}
+}
+
+// TestEditSummaryWithoutSecretValues proves the summary path carries marker
+// changes (no secret value) and still reports the changed parts.
+func TestEditSummaryWithoutSecretValues(t *testing.T) {
+	r := newEditRig(t)
+	r.open(t)
+	labels, code := r.a.EditSummary(r.id, EditChanges{
+		Password: &EditPassword{Set: true},
+		TOTP:     &EditTOTP{Set: true},
+	})
+	if code != "" {
+		t.Fatalf("summary code %q", code)
+	}
+	joined := strings.Join(labels, ",")
+	if !strings.Contains(joined, "password") || !strings.Contains(joined, "TOTP secret") {
+		t.Fatalf("labels %v", labels)
+	}
+	if r.be.itemCount() != 0 {
+		t.Fatal("a summary wrote to the vault")
+	}
+}
+
+// TestTenKiBNoteSummaryAndSave proves a 10 KiB note gets a summary and saves on
+// both the create and edit paths.
+func TestTenKiBNoteSummaryAndSave(t *testing.T) {
+	note := strings.Repeat("n", 10*1024)
+
+	t.Run("create", func(t *testing.T) {
+		r := newEditRig(t)
+		if _, code := r.a.CreateOpen(context.Background(), "note"); code != "" {
+			t.Fatalf("open code %q", code)
+		}
+		ch := EditChanges{SetName: true, Name: "Big", SetNotes: true, Notes: note}
+		labels, code := r.a.CreateSummary("note", ch)
+		if code != "" || !strings.Contains(strings.Join(labels, ","), "notes") {
+			t.Fatalf("create summary %v code %q", labels, code)
+		}
+		if _, code := r.a.ItemCreate(context.Background(), "note", ch); code != "" {
+			t.Fatalf("create code %q", code)
+		}
+	})
+
+	t.Run("edit", func(t *testing.T) {
+		r := newEditRig(t)
+		noteDoc := `{"id":"` + r.id + `","type":2,"name":"N","revisionDate":"2024-01-01T00:00:00.000Z","reprompt":0,"notes":"body","folderId":null,"fields":[]}`
+		r.be.setItem(r.id, noteDoc)
+		r.open(t)
+		ch := EditChanges{SetNotes: true, Notes: note}
+		labels, code := r.a.EditSummary(r.id, ch)
+		if code != "" || !strings.Contains(strings.Join(labels, ","), "notes") {
+			t.Fatalf("edit summary %v code %q", labels, code)
+		}
+		if _, code := r.a.EditSave(context.Background(), r.id, r.rev, ch); code != "" {
+			t.Fatalf("save code %q", code)
+		}
+	})
+}
+
+// TestSummaryParseRejectsSecretInWrite proves the marker is accepted only for
+// edit-summary, never for a real edit-save or item-create.
+func TestSummaryParseRejectsSecretInWrite(t *testing.T) {
+	save := fmt.Sprintf(`{"version":%q,"type":"edit-save","id":%q,"itemId":%q,"revisionDate":"r1","changes":{"password":{"set":true}}}`, duxVersion, exID1, syntheticItemID)
+	if _, ok := parseDuxEditRequest([]byte(save)); ok {
+		t.Fatal("edit-save accepted a password set-marker")
+	}
+	create := fmt.Sprintf(`{"version":%q,"type":"item-create","id":%q,"itemType":"login","changes":{"totp":{"set":true}}}`, duxVersion, exID1)
+	if _, ok := parseDuxEditRequest([]byte(create)); ok {
+		t.Fatal("item-create accepted a totp set-marker")
+	}
+	summary := fmt.Sprintf(`{"version":%q,"type":"edit-summary","id":%q,"itemId":%q,"changes":{"password":{"set":true},"totp":{"set":true}}}`, duxVersion, exID1, syntheticItemID)
+	req, ok := parseDuxEditRequest([]byte(summary))
+	if !ok || !req.changes.Password.Set || !req.changes.TOTP.Set || req.changes.Password.Value != nil || req.changes.TOTP.Value != nil {
+		t.Fatalf("summary marker not parsed: ok=%v %+v", ok, req.changes)
+	}
+}
+
+// TestDuxEditSummaryBigNoSecretsKeepsConnection proves a large edit-summary line
+// with marker secrets gets a reply and leaves the connection up.
+func TestDuxEditSummaryBigNoSecretsKeepsConnection(t *testing.T) {
+	h := newDuxHarness(t)
+	fe := &fakeEditor{}
+	h.d.SetEditor(fe)
+	c := h.connect()
+	big := strings.Repeat("a", 10*1024)
+	line := fmt.Sprintf(`{"version":%q,"type":"edit-summary","id":%q,"itemId":%q,"changes":{"notes":%q,"password":{"set":true},"totp":{"set":true}}}`, duxVersion, exID1, syntheticItemID, big)
+	c.send(line)
+	if m := c.read(); m["type"] != "edit-summary" {
+		t.Fatalf("big edit-summary reply %v", m)
+	}
+	fe.mu.Lock()
+	ch := fe.lastChange
+	fe.mu.Unlock()
+	if !ch.Password.Set || ch.Password.Value != nil || !ch.TOTP.Set || ch.TOTP.Value != nil {
+		t.Fatalf("summary carried a secret value: %+v", ch)
+	}
+	if len(ch.Notes) != len(big) {
+		t.Fatalf("notes length %d want %d", len(ch.Notes), len(big))
+	}
+	// The connection is still usable.
+	c.send(fmt.Sprintf(`{"version":%q,"type":"edit-summary","id":%q,"itemId":%q,"changes":{"name":"Renamed"}}`, duxVersion, exID1, syntheticItemID))
+	if m := c.read(); m["type"] != "edit-summary" {
+		t.Fatalf("second edit-summary after a big line %v", m)
 	}
 }

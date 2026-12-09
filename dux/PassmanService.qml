@@ -690,6 +690,7 @@ Item {
     }
 
     function selectItem(itemId) {
+        svc.choosingType = false;
         svc.dropDetails();
         svc.selectedId = itemId;
         if (itemId === "" || svc.explorerId === "")
@@ -1152,9 +1153,11 @@ Item {
         svc.editSummaryLabels = [];
         svc.editSummaryWaiting = true;
         const creating = svc.editorForm.itemId === "";
+        // Never send a password or a TOTP value in a summary: only a marker.
+        const summary = Logic.summaryChanges(changes);
         const msg = creating
-            ? Logic.buildCreateSummary(svc.editSummaryId, svc.editorForm.itemType, changes)
-            : Logic.buildEditSummary(svc.editSummaryId, svc.editorForm.itemId, changes);
+            ? Logic.buildCreateSummary(svc.editSummaryId, svc.editorForm.itemType, summary)
+            : Logic.buildEditSummary(svc.editSummaryId, svc.editorForm.itemId, summary);
         if (!svc.send(msg)) {
             svc.editSummaryId = "";
             svc.editSummaryWaiting = false;
@@ -1222,6 +1225,32 @@ Item {
         if (msg.id !== svc.editSaveId)
             return;
         svc.editSaveId = "";
+        if (msg.warning && msg.warning !== "") {
+            // The item was created but the vault did not refresh (or produced
+            // no row). Close the form so a second Save cannot create again.
+            const warnRow = msg.item;
+            if (warnRow && warnRow.id !== "") {
+                let items = svc.explorerItems.slice();
+                let found = false;
+                for (let i = 0; i < items.length; i++) {
+                    if (items[i].id === warnRow.id) {
+                        items[i] = warnRow;
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found)
+                    items.push(warnRow);
+                svc.explorerItems = Logic.sortItems(items);
+            }
+            svc.endPrompt();
+            svc.autoOpened = false;
+            svc.dropEdit();
+            svc.setStatus(Logic.warningText(msg.warning), false, 0);
+            if (warnRow && warnRow.id !== "")
+                svc.selectItem(warnRow.id);
+            return;
+        }
         const row = msg.item;
         let items = svc.explorerItems.slice();
         let found = false;
@@ -1267,7 +1296,8 @@ Item {
         svc.autoOpened = false;
         if (svc.selectedId === msg.itemId)
             svc.dropDetails();
-        svc.setStatus("Moved to the trash.", false, 0);
+        const text = msg.warning && msg.warning !== "" ? Logic.warningText(msg.warning) : "Moved to the trash.";
+        svc.setStatus(text, false, 0);
     }
 
     function onEditError(msg) {

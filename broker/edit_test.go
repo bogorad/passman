@@ -28,9 +28,11 @@ type editBackendTest struct {
 	lastApplied []byte
 	lastCreated []byte
 	lastDeleted string
+	createReply []byte
 	createErr   error
 	deleteErr   error
 	synced      int
+	refreshed   int
 }
 
 func newEditBackendTest() *editBackendTest {
@@ -76,6 +78,9 @@ func (b *editBackendTest) ItemCreate(_ context.Context, doc []byte) ([]byte, err
 	if b.createErr != nil {
 		return nil, b.createErr
 	}
+	if b.createReply != nil {
+		return append([]byte(nil), b.createReply...), nil
+	}
 	id := "99999999-9999-4999-8999-999999999999"
 	var top map[string]json.RawMessage
 	if json.Unmarshal(doc, &top) == nil {
@@ -118,7 +123,11 @@ func (b *editBackendTest) Generate(_ context.Context, n int) ([]byte, error) {
 	return bytes.Repeat([]byte("P"), n), nil
 }
 
-func (b *editBackendTest) RefreshIndex() {}
+func (b *editBackendTest) RefreshIndex() {
+	b.mu.Lock()
+	b.refreshed++
+	b.mu.Unlock()
+}
 
 func (b *editBackendTest) Sync(context.Context) error {
 	b.mu.Lock()

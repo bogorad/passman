@@ -186,8 +186,10 @@ needs association and fresh approval.
 ## Dux socket (`passman-dux/9`)
 
 The Dux plugin connects to `dux.sock`. Each message is one JSON object on one
-line, ended by LF, in UTF-8. The version is `passman-dux/9`. Dux sends lines of
-at most 4,096 bytes. The broker sends lines of at most 65,536 bytes. The broker
+line, ended by LF, in UTF-8. The version is `passman-dux/9`. Dux sends ordinary
+lines of at most 4,096 bytes; the large write lines `edit-save`, `item-create`
+and `edit-summary` may reach 256 KiB (24 KiB of notes plus 50 x 4 KiB fields).
+The broker sends lines of at most 65,536 bytes. The broker
 rejects duplicate keys and unknown fields in a line from Dux. A bad line from
 Dux ends the connection. The `id` is 32 lowercase hex characters. The broker makes it for a
 prompt. Dux makes it for an explorer request.
@@ -503,11 +505,13 @@ write) and keeps the value under a random handle for the session. The reply is
 
 `edit-summary` asks only for the human change labels of a pending save, so the
 summary Dux shows before Confirm is exactly what the approval prompt will say.
-It carries `itemId` and the same `changes` object; the reply is
-`edit-summary` with the label list (`nothing` when no part is a real change).
+It carries `itemId` and the same `changes` object, but never the secret values:
+`password` and `totp` are sent as a marker (`{"set":true}` or, for TOTP,
+`{"clear":true}`) instead of a value or handle. The reply is `edit-summary`
+with the label list (`nothing` when no part is a real change).
 
 ```json
-{"version":"passman-dux/9","type":"edit-summary","id":"<hex>","itemId":"<UUID>","changes":{"password":{"handle":"<hex>"},"uris":[{"index":1,"uri":"https://paypal.com/","match":3}]}}
+{"version":"passman-dux/9","type":"edit-summary","id":"<hex>","itemId":"<UUID>","changes":{"password":{"set":true},"totp":{"set":true},"notes":"...","uris":[{"index":1,"uri":"https://paypal.com/","match":3}]}}
 {"version":"passman-dux/9","type":"edit-summary","id":"<hex>","labels":["password","URI 2 match type"]}
 ```
 
@@ -546,13 +550,18 @@ object; a name is required. After approval (a `prompt` of kind `create`) the
 broker builds the Bitwarden JSON (type 1 login or 2 secureNote with a
 `secureNote` marker, plus `login {username, password, uris, totp}`) and writes
 it with `rbw item create`, the JSON on stdin. The reply is `item-created` with
-the new list row.
+the new list row. The create session is closed before the row is built, so a
+second Save always gets `invalid-request`; no path creates a second item. When
+the write lands but the vault cannot refresh (`saved-with-warning`) or no usable
+row comes back (`created-no-row`), the reply omits `item` and carries a
+`warning` field; Dux then closes the form and shows a status.
 
 ```json
 {"version":"passman-dux/9","type":"create-open","id":"<hex>","itemType":"login"}
 {"version":"passman-dux/9","type":"edit-summary","id":"<hex>","itemType":"login","changes":{"name":"PayPal"}}
 {"version":"passman-dux/9","type":"item-create","id":"<hex>","itemType":"login","changes":{"name":"PayPal","username":"me","password":{"value":"..."},"totp":{"value":"JBSWY3DPEHPK3PXP"},"uris":[{"uri":"https://paypal.com/","match":3}]}}
 {"version":"passman-dux/9","type":"item-created","id":"<hex>","item":{"id":"<UUID>","name":"PayPal","user":"me","folder":null,"uris":["https://paypal.com/"],"type":"login","hasPassword":true,"hasTotp":true}}
+{"version":"passman-dux/9","type":"item-created","id":"<hex>","warning":"created-no-row"}
 ```
 
 #### Delete to the trash
@@ -560,11 +569,16 @@ the new list row.
 `item-delete` moves one item to the trash. After approval (a `prompt` of kind
 `delete`, no changes) the broker runs `rbw item delete -- <UUID>`, which marks
 the item deleted and leaves it out of the list. It never runs `rbw remove`,
-which would delete it permanently. The reply is `item-deleted`.
+which would delete it permanently. Only a Login or a Secure Note can be deleted
+(else `invalid-request`); deleting an item also drops an open edit session for
+it. The reply is `item-deleted`. A write that lands without a vault refresh
+(`saved-with-warning`) still removes the row and the reply carries a `warning`
+field.
 
 ```json
 {"version":"passman-dux/9","type":"item-delete","id":"<hex>","itemId":"<UUID>"}
 {"version":"passman-dux/9","type":"item-deleted","id":"<hex>","itemId":"<UUID>"}
+{"version":"passman-dux/9","type":"item-deleted","id":"<hex>","itemId":"<UUID>","warning":"deleted-with-warning"}
 ```
 
 An approval prompt has a `kind`: `fill` (the default, with a site), `edit`,

@@ -520,10 +520,50 @@ check("parse item-created and item-deleted", () => {
   assert.strictEqual(created.type, "item-created");
   assert.strictEqual(created.item.id, "n1");
   assert.strictEqual(created.item.name, "N");
+  assert.strictEqual(created.warning, "");
   assert.strictEqual(L.parseBrokerLine(line({ type: "item-created", id })), null, "item is required");
   const deleted = L.parseBrokerLine(line({ type: "item-deleted", id, itemId: "u" }));
-  assert.deepStrictEqual(plain(deleted), { type: "item-deleted", id, itemId: "u" });
+  assert.deepStrictEqual(plain(deleted), { type: "item-deleted", id, itemId: "u", warning: "" });
   assert.strictEqual(L.parseBrokerLine(line({ type: "item-deleted", id, itemId: "" })), null);
+});
+
+check("parse create/delete success warnings", () => {
+  // A create warning may carry no row at all.
+  const noRow = L.parseBrokerLine(line({ type: "item-created", id, warning: "created-no-row" }));
+  assert.deepStrictEqual(plain(noRow), { type: "item-created", id, item: null, warning: "created-no-row" });
+  const saved = L.parseBrokerLine(line({ type: "item-created", id, warning: "saved-with-warning",
+    item: { id: "n1", type: "login", name: "N", user: null, folder: null, uris: [], hasPassword: false, hasTotp: false } }));
+  assert.strictEqual(saved.item.id, "n1");
+  assert.strictEqual(saved.warning, "saved-with-warning");
+  const del = L.parseBrokerLine(line({ type: "item-deleted", id, itemId: "u", warning: "deleted-with-warning" }));
+  assert.deepStrictEqual(plain(del), { type: "item-deleted", id, itemId: "u", warning: "deleted-with-warning" });
+  // A bad warning type is refused.
+  assert.strictEqual(L.parseBrokerLine(line({ type: "item-created", id, warning: 1,
+    item: { id: "n1", type: "login", name: "N", user: null, folder: null, uris: [], hasPassword: false, hasTotp: false } })), null);
+  assert.strictEqual(L.parseBrokerLine(line({ type: "item-deleted", id, itemId: "u", warning: "" })), null);
+});
+
+check("summaryChanges strips secret values", () => {
+  const changes = { name: "x", password: { value: "hunter2" }, totp: { value: "JBSWY3DPEHPK3PXP" },
+    notes: "hi", uris: [{ uri: "https://a" }] };
+  const s = L.summaryChanges(changes);
+  assert.deepStrictEqual(plain(s.password), { set: true });
+  assert.deepStrictEqual(plain(s.totp), { set: true });
+  assert.strictEqual(s.name, "x");
+  assert.strictEqual(s.notes, "hi");
+  // The original object is not mutated.
+  assert.deepStrictEqual(plain(changes.password), { value: "hunter2" });
+  // A TOTP clear stays a clear marker.
+  assert.deepStrictEqual(plain(L.summaryChanges({ totp: { clear: true } }).totp), { clear: true });
+  // A password handle is also replaced by the marker.
+  assert.deepStrictEqual(plain(L.summaryChanges({ password: { handle: "0123456789abcdef0123456789abcdef" } }).password), { set: true });
+  assert.deepStrictEqual(plain(L.summaryChanges(null)), {});
+});
+
+check("warningText gives fixed text", () => {
+  assert.strictEqual(L.warningText("saved-with-warning"), "Saved, but the vault did not refresh. Run Sync.");
+  assert.strictEqual(L.warningText("created-no-row"), "Created. Run Sync to see it.");
+  assert.strictEqual(L.warningText("deleted-with-warning"), "Moved to the trash, but the vault did not refresh. Run Sync.");
 });
 
 check("prompt kinds create and delete", () => {

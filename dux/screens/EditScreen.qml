@@ -38,6 +38,7 @@ FocusScope {
     property string phase: "form" // form | summary
     property bool showPassword: false
     property bool showGenerated: false
+    property bool showTotp: false
     property int pickerOpen: 0
     property bool discardAsk: false
     property int rev: 0 // bumped on every change so `dirty` recomputes
@@ -91,6 +92,7 @@ FocusScope {
         root.discardAsk = false;
         root.showPassword = false;
         root.showGenerated = false;
+        root.showTotp = false;
         root.passwordHandled = false;
         root.localError = "";
         root.nameTouched = false;
@@ -646,7 +648,7 @@ FocusScope {
                 spacing: Style.space(6)
 
                 LineBox {
-                    width: parent.width - totpClearButton.width - Style.space(6)
+                    width: parent.width - totpShowButton.width - Style.space(12) - (root.creating ? 0 : totpClearButton.width)
                     DTextField {
                         id: totpField
                         objectName: "passmanEditTotp"
@@ -657,9 +659,20 @@ FocusScope {
                         anchors.rightMargin: Style.space(8)
                         height: implicitHeight
                         placeholderText: "Base32 secret or otpauth:// URI"
+                        echoMode: root.showTotp ? TextInput.Normal : TextInput.Password
                         text: root.totpSecret
                         onTextEdited: root.setTotp(text)
                     }
+                }
+
+                Button {
+                    id: totpShowButton
+                    objectName: "passmanEditTotpShow"
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: root.showTotp ? "\u{F070}" : "\u{F06E}"
+                    fontFamily: "Symbols Nerd Font"
+                    fontSize: Style.font.caption
+                    onClicked: root.showTotp = !root.showTotp
                 }
 
                 Button {
@@ -668,6 +681,7 @@ FocusScope {
                     anchors.verticalCenter: parent.verticalCenter
                     text: "Clear"
                     fontSize: Style.font.caption
+                    visible: !root.creating
                     onClicked: root.clearTotp()
                 }
             }

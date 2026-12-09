@@ -451,3 +451,114 @@ func TestSpinoBrokerDelete(t *testing.T) {
 	}
 	fmt.Printf("PASS  broker delete: item moved to the trash through rbw-ng\n")
 }
+
+// spinoBackend wraps spinoRBW so it can be the Broker's backend: the edit
+// methods come from the guarded wrapper, and the browser-fill methods are
+// stubs this create/delete adapter test never reaches.
+type spinoBackend struct{ spinoRBW }
+
+func (s spinoBackend) Matches(context.Context, string, string) ([]Item, error) {
+	return nil, nil
+}
+func (s spinoBackend) Extract(context.Context, string, []string) (map[string]string, error) {
+	return nil, nil
+}
+func (s spinoBackend) Ready(ctx context.Context) bool {
+	_, err := s.run(ctx, nil, "unlocked")
+	return err == nil
+}
+
+// TestSpinoBrokerAdapterCreateDelete drives the broker's real editAdapter
+// ItemCreate and ItemDelete -- including the approval prompt, the create
+// builder and the delete scope check -- against the disposable Vaultwarden.
+// The otpauth URI keeps its 8-digit parameters, so `rbw item code` must return
+// an 8-digit code. It only runs when PASSMAN_SPINO_RBW is set.
+func TestSpinoBrokerAdapterCreateDelete(t *testing.T) {
+	sh := os.Getenv("PASSMAN_SPINO_RBW")
+	if sh == "" {
+		t.Skip("spino e2e: set PASSMAN_SPINO_RBW")
+	}
+	ctx := context.Background()
+	be := spinoBackend{spinoRBW{sh: sh}}
+	d := &fakeDux{allow: true, pin: "123456"}
+	pin := &testPIN{version: "v1", allow: true}
+	logs := &logSink{}
+	b, err := New(Config{AllowedExtensions: map[string]bool{extension: true}, Attempts: &MemoryAttempts{}, Logf: logs.logf, Clipboard: &fakeClipboard{}}, be, pin, d)
+	if err != nil {
+		t.Fatalf("broker: %v", err)
+	}
+	a := &editAdapter{b: b}
+
+	// Create a login through the adapter. The first approval asks for the PIN,
+	// which fakeDux supplies like the in-process adapter tests do.
+	if _, code := a.CreateOpen(ctx, "login"); code != "" {
+		t.Fatalf("CreateOpen login: %s", code)
+	}
+	const otpauth = "otpauth://totp/Step2:adapter?secret=JBSWY3DPEHPK3PXP&digits=8&period=60&algorithm=SHA256"
+	ch := EditChanges{
+		SetName: true, Name: "adapter-e2e-login",
+		SetUsername: true, Username: "adapter-user",
+		Password: &EditPassword{Value: strp("Adapter-123!")},
+		SetURIs:  true, URIs: []EditURI{{URI: "https://adapter.example.invalid", Match: intp(0)}},
+		SetNotes: true, Notes: "adapter notes",
+		TOTP: totpValue(otpauth),
+	}
+	row, code := a.ItemCreate(ctx, "login", ch)
+	if code != "" {
+		t.Fatalf("ItemCreate login: %s", code)
+	}
+	if row.ID == "" {
+		t.Fatalf("ItemCreate returned an empty id")
+	}
+	fmt.Printf("PASS  broker adapter: item-create approved and written (%s)\n", row.ID)
+
+	// The stored TOTP is the otpauth URI byte for byte, parameters kept.
+	got, err := be.ItemGet(ctx, row.ID)
+	if err != nil {
+		t.Fatalf("item get: %v", err)
+	}
+	var check struct {
+		Login struct {
+			TOTP *string `json:"totp"`
+		} `json:"login"`
+	}
+	badTOTP := json.Unmarshal(got, &check) != nil || check.Login.TOTP == nil || *check.Login.TOTP != otpauth
+	clear(got)
+	if badTOTP {
+		t.Fatalf("stored TOTP is not the otpauth URI")
+	}
+	fmt.Printf("PASS  broker adapter: otpauth URI (digits=8) stored unchanged\n")
+
+	coderaw, err := be.ItemCode(ctx, row.ID)
+	if err != nil {
+		t.Fatalf("item code: %v", err)
+	}
+	var cr struct {
+		Code string `json:"code"`
+	}
+	eightOK := json.Unmarshal(coderaw, &cr) == nil && regexp.MustCompile(`^[0-9]{8}$`).MatchString(cr.Code)
+	clear(coderaw)
+	if !eightOK {
+		t.Fatalf("rbw item code did not return an 8-digit code")
+	}
+	fmt.Printf("PASS  broker adapter: rbw item code returned an 8-digit code\n")
+
+	// Delete the login through the adapter. The PIN was authorized by the create
+	// approval, so this prompt needs no PIN; either way fakeDux approves.
+	if code := a.ItemDelete(ctx, row.ID); code != "" {
+		t.Fatalf("ItemDelete: %s", code)
+	}
+	if _, err := be.ItemGet(ctx, row.ID); err == nil {
+		t.Fatalf("deleted item is still readable")
+	}
+	list, err := be.run(ctx, nil, "item", "list", "--secrets")
+	if err != nil {
+		t.Fatalf("item list: %v", err)
+	}
+	stillListed := bytes.Contains(list, []byte(row.ID))
+	clear(list)
+	if stillListed {
+		t.Fatalf("deleted item is still in item list")
+	}
+	fmt.Printf("PASS  broker adapter: item-delete moved the item to the trash\n")
+}

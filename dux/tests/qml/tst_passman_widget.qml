@@ -1132,9 +1132,17 @@ TestCase {
         svc().editing = true
         tryVerify(() => byName("passmanEditTotp") !== null)
         compare(byName("passmanEditTotpStatus").text, "Set")
+        compare(byName("passmanEditTotp").echoMode, TextInput.Password, "the TOTP secret is masked")
         const editRoot = screen()
         editRoot.setTotp("jbswy3dpehpk3pxp")
         compare(byName("passmanEditTotp").text, "jbswy3dpehpk3pxp", "the field shows the typed secret")
+        // The reveal eye unmasks and the field is masked again by default.
+        byName("passmanEditTotpShow").clicked()
+        wait(20)
+        compare(byName("passmanEditTotp").echoMode, TextInput.Normal, "the reveal eye shows the secret")
+        byName("passmanEditTotpShow").clicked()
+        wait(20)
+        compare(byName("passmanEditTotp").echoMode, TextInput.Password)
         compare(byName("passmanEditTotpStatus").text, "Set (new)")
         editRoot.save()
         respondSummary(["TOTP secret"])
@@ -1168,11 +1176,11 @@ TestCase {
         svc().editorForm = null
     }
 
-    function test_new_item_key_n_type_choice_and_create() {
+    function test_new_item_ctrl_n_type_choice_and_create() {
         key(Qt.Key_Down) // enter the list
-        key(Qt.Key_N)
+        key(Qt.Key_N, Qt.ControlModifier)
         tryVerify(() => byName("passmanNewItemChooser") !== null && byName("passmanNewItemChooser").visible)
-        compare(tc.escapes, 0, "n opens the type choice, it does not close the popout")
+        compare(tc.escapes, 0, "Ctrl+N opens the type choice, it does not close the popout")
         wait(50)
         mouseClick(byName("passmanNewTypeLogin"))
         tryVerify(() => svc().editing === true)
@@ -1249,5 +1257,95 @@ TestCase {
         tryVerify(() => byName("passmanDeleteLine") !== null && byName("passmanDeleteLine").visible)
         compare(byName("passmanPromptSite").visible, false)
         svc().prompt = null
+    }
+
+    function test_plain_n_types_into_search_not_chooser() {
+        key(Qt.Key_Down) // enter the list
+        key(Qt.Key_N)    // plain n: a search character, not New item
+        tryVerify(() => byName("passmanFilter").text === "n")
+        compare(svc().choosingType, false, "plain n must not open the New item chooser")
+    }
+
+    function test_chooser_keys_select_and_enter() {
+        key(Qt.Key_Down) // enter the list
+        key(Qt.Key_N, Qt.ControlModifier)
+        tryVerify(() => byName("passmanNewItemChooser") !== null && byName("passmanNewItemChooser").visible)
+        compare(screen().chooserIndex, 0, "Login is selected first")
+        key(Qt.Key_Down)
+        compare(screen().chooserIndex, 1, "Down selects Secure Note")
+        key(Qt.Key_Tab)
+        compare(screen().chooserIndex, 0, "Tab toggles back to Login")
+        key(Qt.Key_Down)
+        compare(screen().chooserIndex, 1)
+        clearWrites()
+        key(Qt.Key_Return)
+        tryVerify(() => svc().editing === true)
+        verify(sent("create-open", m => m.itemType === "note"), "Enter picks the selected type")
+    }
+
+    function test_create_hides_totp_clear() {
+        svc().editing = true
+        svc().editorForm = { itemId: "", revisionDate: "", itemType: "login", name: "", username: null,
+            uris: [], notes: null, folderId: null, folders: [], fields: [], hasPassword: false, hasTotp: false }
+        tryVerify(() => byName("passmanEditTotpClear") !== null)
+        compare(byName("passmanEditTotpClear").visible, false, "a new item has no saved secret to clear")
+        svc().editing = false
+        svc().editorForm = null
+    }
+
+    function test_summary_request_has_no_secret() {
+        openEdit()
+        byName("passmanEditName").text = "Renamed"
+        const editRoot = screen()
+        editRoot.setTotp("JBSWY3DPEHPK3PXP")
+        editRoot.save()
+        tryVerify(() => svc().editSummaryId !== "")
+        const sums = writesSince().filter(m => m.type === "edit-summary")
+        verify(sums.length >= 1, "a summary was requested")
+        const c = sums[sums.length - 1].changes
+        compare(c.totp.set, true, "the TOTP value is replaced by a marker")
+        compare(c.totp.value, undefined, "no TOTP value in the summary")
+        svc().editing = false
+        svc().editorForm = null
+    }
+
+    function test_create_warning_closes_form() {
+        key(Qt.Key_Down) // enter the list
+        key(Qt.Key_N, Qt.ControlModifier)
+        wait(50) // let the explorer refocus settle after the list switch
+        tryVerify(() => { const c = byName("passmanNewItemChooser"); return c !== null && c.visible })
+        mouseClick(byName("passmanNewTypeLogin"))
+        tryVerify(() => svc().editing === true)
+        feedCreateForm("login")
+        tryVerify(() => byName("passmanEditName") !== null)
+        byName("passmanEditName").text = "Warned"
+        const editRoot = screen()
+        editRoot.save()
+        respondSummary(["name"])
+        tryVerify(() => byName("passmanEditSummary").visible)
+        clearWrites()
+        editRoot.confirm()
+        tryVerify(() => sent("item-create"))
+        const create = writesSince().filter(m => m.type === "item-create")[0]
+        // local_state create with no row: the form closes, no second save.
+        feedJson({ version: "passman-dux/9", type: "item-created", id: create.id, warning: "created-no-row" })
+        // The form closes on a create warning; no second Save is possible.
+        tryVerify(() => svc().editing === false)
+        compare(svc().statusText, "Created. Run Sync to see it.")
+    }
+
+    function test_delete_warning_status() {
+        openItem(0) // Alpha, id "a"
+        key(Qt.Key_X)
+        tryVerify(() => byName("passmanDeleteConfirm").visible)
+        wait(50)
+        clearWrites()
+        mouseClick(byName("passmanDeleteConfirmYes"))
+        tryVerify(() => sent("item-delete", m => m.itemId === "a"))
+        const del = writesSince().filter(m => m.type === "item-delete")[0]
+        feedJson({ version: "passman-dux/9", type: "item-deleted", id: del.id, itemId: "a", warning: "deleted-with-warning" })
+        tryVerify(() => daemon.selectedId === "")
+        compare(svc().statusText, "Moved to the trash, but the vault did not refresh. Run Sync.")
+        compare(svc().explorerItems.some(it => it.id === "a"), false, "the row leaves the list")
     }
 }

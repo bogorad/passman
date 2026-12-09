@@ -165,6 +165,20 @@ function errorText(code) {
     return unknownText(code);
 }
 
+// Text of a create or delete success warning: the write happened but the vault
+// did not refresh, or the new item produced no row.
+function warningText(code) {
+    switch (code) {
+    case "saved-with-warning":
+        return "Saved, but the vault did not refresh. Run Sync.";
+    case "created-no-row":
+        return "Created. Run Sync to see it.";
+    case "deleted-with-warning":
+        return "Moved to the trash, but the vault did not refresh. Run Sync.";
+    }
+    return "Saved. Run Sync to see it.";
+}
+
 // Text of one notice. `notice` is a parsed notice message.
 function noticeText(notice) {
     if (notice === null || typeof notice !== "object")
@@ -814,21 +828,39 @@ function parseBrokerLine(line) {
             return null;
         return { type: "edit-error", id: m.id, code: m.code };
     case "item-created": {
-        if (!fieldsAllowed(m, ["version", "type", "id", "item"], ["version", "type", "id", "item"]))
+        if (!fieldsAllowed(m, ["version", "type", "id", "item", "warning"], ["version", "type", "id"]))
             return null;
         if (!isId(m.id))
             return null;
-        var created = normalizeItem(m.item);
-        if (created === null)
+        var createdWarning = "";
+        if (m.warning !== undefined) {
+            if (typeof m.warning !== "string" || m.warning === "")
+                return null;
+            createdWarning = m.warning;
+        }
+        var created = null;
+        if (m.item !== undefined && m.item !== null) {
+            created = normalizeItem(m.item);
+            if (created === null)
+                return null;
+        } else if (createdWarning === "") {
             return null;
-        return { type: "item-created", id: m.id, item: created };
+        }
+        return { type: "item-created", id: m.id, item: created, warning: createdWarning };
     }
-    case "item-deleted":
-        if (!fieldsAllowed(m, ["version", "type", "id", "itemId"], ["version", "type", "id", "itemId"]))
+    case "item-deleted": {
+        if (!fieldsAllowed(m, ["version", "type", "id", "itemId", "warning"], ["version", "type", "id", "itemId"]))
             return null;
         if (!isId(m.id) || typeof m.itemId !== "string" || m.itemId === "")
             return null;
-        return { type: "item-deleted", id: m.id, itemId: m.itemId };
+        var deletedWarning = "";
+        if (m.warning !== undefined) {
+            if (typeof m.warning !== "string" || m.warning === "")
+                return null;
+            deletedWarning = m.warning;
+        }
+        return { type: "item-deleted", id: m.id, itemId: m.itemId, warning: deletedWarning };
+    }
     case "synced":
         if (!fieldsAllowed(m, ["version", "type", "id"], ["version", "type", "id"]) || !isId(m.id))
             return null;
@@ -941,6 +973,26 @@ function buildGeneratedReveal(id, handle) {
 
 function buildEditSummary(id, itemId, changes) {
     return { version: VERSION, type: "edit-summary", id: id, itemId: itemId, changes: changes };
+}
+
+// A copy of `changes` for an edit-summary request: a password and a TOTP secret
+// carry only a marker ({set:true} or {clear:true}), never the value, so the
+// summary line stays small and holds no secret.
+function summaryChanges(changes) {
+    var out = {};
+    if (changes === null || typeof changes !== "object")
+        return out;
+    for (var k in changes) {
+        if (Object.prototype.hasOwnProperty.call(changes, k))
+            out[k] = changes[k];
+    }
+    if (Object.prototype.hasOwnProperty.call(out, "password"))
+        out.password = { set: true };
+    if (Object.prototype.hasOwnProperty.call(out, "totp")) {
+        var t = out.totp;
+        out.totp = t !== null && typeof t === "object" && t.clear === true ? { clear: true } : { set: true };
+    }
+    return out;
 }
 
 function buildEditSave(id, itemId, revisionDate, changes) {
