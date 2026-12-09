@@ -3,8 +3,9 @@
 This directory contains the Go broker, the relay, the wire protocols, and the
 synthetic test hosts. See the [design](../docs/design.md) for the approval path.
 See [implementation status](../docs/implementation-status.md) for the gap between
-that design and the current code. A live test harness ran the broker with
-socket activation, a synthetic `rbw` and a fake `logind`. The broker is not
+that design and the current code. The
+[live test](../tests/live/README.md) runs the broker with socket activation, a
+synthetic `rbw` and a fake `logind`. The broker is not
 installed as a service on a real desktop yet.
 
 The Go module is `passsman/broker`. Build and test commands are in
@@ -739,7 +740,7 @@ go build ./cmd/...
 
 Go tests cover framing, origin authorization, matching, denial, concurrent
 replay, item revision changes, attempt persistence, the Dux socket, the
-explorer, the relay peer check, and the sleep watcher on a fake bus. The live
-harness (see [tests/live](../tests/live/README.md)) checked Dux approval with a
-fake `logind` and a synthetic `rbw`. PIN provisioning, the installed units,
+explorer, the relay peer check, and the sleep watcher on a fake bus. The
+[live test](../tests/live/README.md) checks Dux approval with a fake `logind` and
+a synthetic `rbw`. PIN provisioning, the installed units,
 and the real `logind` need separate checks.

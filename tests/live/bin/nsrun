@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# nsrun CMD [ARGS...]: run CMD as the calling user in a private user and mount
+# namespace. In that namespace /etc is an overlay, and /etc/passsman/ holds
+# root-owned copies of T/etc/passsman/*.json. The broker and the relay read
+# their config only from /etc/passsman and require root ownership, so this is
+# how the harness gives them a test config without sudo and without changing
+# their code. Namespace uid 0 maps to the first subordinate uid; the calling
+# uid maps to itself, so the command runs as the real user (kernel uid), and
+# D-Bus, SO_PEERCRED and file ownership checks see the real uid.
+# Nothing outside the namespace changes. The tmpfs and overlay vanish with it.
+set -euo pipefail
+self=$(readlink -f -- "${BASH_SOURCE[0]}")
+T=${PASSMAN_LIVETEST:?nsrun: PASSMAN_LIVETEST is not set}
+SYS=${PASSMAN_LIVE_SYS:-/run/current-system/sw/bin}
+
+if [[ ${1-} != --inner ]]; then
+  [[ $# -ge 1 ]] || { echo "usage: nsrun CMD [ARGS...]" >&2; exit 2; }
+  uid=$(id -u) gid=$(id -g) user=$(id -un)
+  subuid=$(awk -F: -v u="$user" '$1 == u { print $2; exit }' /etc/subuid)
+  subgid=$(awk -F: -v u="$user" '$1 == u { print $2; exit }' /etc/subgid)
+  [[ -n $subuid && -n $subgid ]] || { echo "nsrun: no subuid/subgid range for $user" >&2; exit 2; }
+  # unshare runs newuidmap/newgidmap from PATH; only /run/wrappers has the
+  # privileged ones. The command gets the caller PATH back (NSRUN_PATH).
+  export NSRUN_UID=$uid NSRUN_GID=$gid NSRUN_PATH=$PATH
+  PATH=/run/wrappers/bin:$PATH exec "$SYS/unshare" --user --mount \
+    --map-users="0:$subuid:1" --map-users="$uid:$uid:1" \
+    --map-groups="0:$subgid:1" --map-groups="$gid:$gid:1" \
+    --keep-caps -- "$SYS/setpriv" --reuid=0 --regid=0 --clear-groups -- \
+    "$SYS/bash" "$self" --inner "$@"
+fi
+shift
+# The overlay root takes the mode of the upper dir: keep it 0755 even when the
+# caller (the broker start) runs with umask 077. Restore the umask at exec.
+old_umask=$(umask)
+umask 022
+# Namespace root from here. Use util-linux mount directly: the setuid wrapper
+# in /run/wrappers refuses to run here.
+"$SYS/mount" -t tmpfs -o mode=0755,size=1m nsrun-tmp "$T/ns" || { echo "nsrun: tmpfs mount failed" >&2; exit 3; }
+mkdir -m 0755 "$T/ns/up" "$T/ns/wk" || exit 3
+"$SYS/mount" -t overlay overlay -o "lowerdir=/etc,upperdir=$T/ns/up,workdir=$T/ns/wk" /etc || { echo "nsrun: /etc overlay failed" >&2; exit 3; }
+rm -rf /etc/passsman
+mkdir -m 0755 /etc/passsman || exit 3
+for f in "$T"/etc/passsman/*.json; do
+  [[ -e $f ]] || continue
+  install -m 0644 -- "$f" "/etc/passsman/${f##*/}" || exit 3
+done
+cd "${NSRUN_CWD:-$T}" || exit 3
+uid=$NSRUN_UID gid=$NSRUN_GID
+export PATH=$NSRUN_PATH
+unset NSRUN_UID NSRUN_GID NSRUN_CWD NSRUN_PATH
+umask "$old_umask"
+exec "$SYS/setpriv" --reuid="$uid" --regid="$gid" --groups="$gid" -- "$@"

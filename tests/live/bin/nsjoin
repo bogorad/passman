@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# nsjoin CMD [ARGS...]: run CMD as the calling user inside the user and mount
+# namespaces of the running broker (made by nsrun at start). The relay must run
+# there: the broker reads the relay's /proc/<pid>/exe, and the kernel allows
+# that only for a process in the same user namespace (capability LSM ptrace
+# rule), and the relay also needs the root-owned /etc/passsman of that
+# namespace. --preserve-credentials keeps the real uid; caps drop at exec.
+set -euo pipefail
+# shellcheck source=common.sh
+source "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/common.sh"
+[[ $# -ge 1 ]] || die "usage: nsjoin CMD [ARGS...]"
+bp=$(pid_of broker)
+[[ -n $bp && $(cat "/proc/$bp/comm" 2>/dev/null) == passsman-host ]] || die "broker is not running"
+exec "$SYS/nsenter" --target "$bp" --user --mount --preserve-credentials --wd="$T" -- "$@"

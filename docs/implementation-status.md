@@ -2,12 +2,10 @@
 
 Source snapshot for 2026-12-09 (version 0.4.0). The [ADRs](adr/README.md) and
 [design](design.md) describe the target. This page reports code paths.
-Installed behavior needs separate verification. A live test harness on a test
-host ran the broker with socket activation, Dux Shell 2.1.2 and Chromium with
-the packaged extension. It used a synthetic `rbw` and a fake `logind` (see the
-[activity note](activity/2026-12-09-00-39-dux-livetest-harness.md)). The user
-service, the socket units and the relay are not installed on a real desktop
-yet.
+Installed behavior needs separate verification. The
+[live test](../tests/live/README.md) runs the broker with socket activation, Dux Shell and Chromium with the packaged
+extension, using a synthetic `rbw` and a fake `logind`. The user service, the
+socket units and the relay are not installed on a real desktop yet.
 
 ## In the code
 
@@ -55,7 +53,6 @@ yet.
 - Pick the native host manifest install path. The extension ID is fixed by
   the `key` in the manifest. See [open decisions](open-decisions.md).
 - Package the `dux/` plugin from this repository in nix-config.
-- Move the live test harness into [`tests/live/`](../tests/live/README.md).
 - Run the browser suite with the packaged UI in desktop Chrome. The suite in
   [`tests/chromium/native.spec.ts`](../extension/tests/chromium/native.spec.ts) uses the
   synthetic hosts and Chromium. Check popup keyboard focus on Sway.

@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# fake-rbw: a synthetic stand-in for rbw. It serves the test vault in
+# shellcheck disable=SC2016 # the jq programs are single-quoted on purpose
+# T/vault/items.json. All values are fake. It never calls the real rbw.
+#
+# Supported: unlocked | unlock | lock | sync | list --raw |
+#            get --raw -- <UUID> | code -- <UUID> | --version
+# Harness only: _bump (change the cache file), _reseed (copy vault-seed).
+set -euo pipefail
+self=$(readlink -f -- "${BASH_SOURCE[0]}")
+HARNESS_DIR=$(dirname -- "$(dirname -- "$self")")
+T=${PASSMAN_LIVETEST:?fake-rbw: PASSMAN_LIVETEST is not set}
+V=$T/vault
+SEED=$HARNESS_DIR/fixtures/vault-seed/items.json
+JQ=${FAKE_RBW_JQ:-jq}
+LOG=$T/logs/fake-rbw.log
+uuid_re='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+
+log() { mkdir -p "$T/logs"; printf '%s pid=%s ppid=%s %s\n' "$(date +%T.%3N)" "$$" "$PPID" "$*" >>"$LOG" 2>/dev/null || true; }
+fail() { printf 'rbw: %s\n' "$1" >&2; log "fail: $1"; exit "${2:-1}"; }
+bump() {
+  ( umask 077; date +%s%N >"$V/rbw-cache.json" ) || fail "cannot write cache file"
+  chmod 0600 "$V/rbw-cache.json"
+}
+need_unlocked() { [[ -e $V/unlocked ]] || fail "vault is locked"; }
+need_items() { [[ -r $V/items.json ]] || fail "no vault items (run _reseed)"; }
+
+cmd=${1-}
+[[ $# -gt 0 ]] && shift
+case $cmd in
+  unlocked)
+    log unlocked
+    if [[ -e $V/unlocked ]]; then exit 0; else exit 1; fi
+    ;;
+  unlock)
+    log unlock
+    touch "$V/unlocked" || fail "cannot unlock"
+    bump
+    exit 0
+    ;;
+  lock)
+    log lock
+    rm -f -- "$V/unlocked"
+    exit 0
+    ;;
+  sync)
+    log sync
+    need_unlocked
+    bump
+    exit 0
+    ;;
+  list)
+    [[ $# -eq 1 && $1 == --raw ]] || fail "fake-rbw supports only: list --raw" 2
+    log "list --raw"
+    need_unlocked
+    need_items
+    "$JQ" -c '[.[] | {id, name, user: (if .type == "Login" then (.data.username // null) else null end),
+      folder, uris: (if .type == "Login" then [.data.uris[]?.uri] else [] end), type}]' "$V/items.json"
+    exit "${PIPESTATUS[0]}"
+    ;;
+  get)
+    [[ $# -eq 3 && $1 == --raw && $2 == -- && $3 =~ $uuid_re ]] || fail "fake-rbw supports only: get --raw -- <UUID>" 2
+    log "get --raw -- $3"
+    need_unlocked
+    need_items
+    out=$("$JQ" -c --arg id "$3" '[.[] | select(.id == $id)] | if length == 1 then .[0] | del(.type) else empty end' "$V/items.json")
+    [[ -n $out ]] || fail "no entry found"
+    printf '%s\n' "$out"
+    exit 0
+    ;;
+  code)
+    [[ $# -eq 2 && $1 == -- && $2 =~ $uuid_re ]] || fail "fake-rbw supports only: code -- <UUID>" 2
+    log "code -- $2"
+    need_unlocked
+    need_items
+    has=$("$JQ" -r --arg id "$2" '[.[] | select(.id == $id and .type == "Login" and (.data.totp | type) == "string")] | length' "$V/items.json")
+    [[ $has == 1 ]] || fail "not a totp entry"
+    printf '123456\n'
+    exit 0
+    ;;
+  --version)
+    printf 'rbw 1.13.2 (fake-rbw livetest)\n'
+    exit 0
+    ;;
+  _bump)
+    log _bump
+    bump
+    exit 0
+    ;;
+  _reseed)
+    log _reseed
+    cp -- "$SEED" "$V/items.json" || fail "cannot copy seed"
+    chmod 0600 "$V/items.json"
+    bump
+    exit 0
+    ;;
+  *)
+    fail "unsupported command: ${cmd:-<none>}" 2
+    ;;
+esac

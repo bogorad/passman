@@ -1,12 +1,94 @@
-# Passman live tests
+# Passman live test
 
-This directory is reserved for the live test of the broker, the Dux plugin
-and the extension together. It holds no test yet.
+This folder holds the isolated live test of the three Passman parts together:
+the Go broker, the Dux plugin and the Chrome extension. The test needs no
+desktop session and no real vault.
 
-The current harness runs on a separate test host. It uses a synthetic `rbw`,
-headless Sway, Dux Shell, the real broker with socket activation, and
-Chromium with the packaged extension. It is not in this repository yet. See
-the [harness activity note](../../docs/activity/2026-12-09-00-39-dux-livetest-harness.md)
-and the [0.3.0 activity note](../../docs/activity/2026-12-09-01-44-passman-0.3.0-dux-redesign.md).
+The test starts these parts in user space:
 
-Do not use Python in a live test. See [AGENTS.md](../../AGENTS.md#no-python).
+- A headless Sway session with a private D-Bus session bus.
+- The real broker, `passsman-host`, with socket activation.
+- The real Dux shell with the Passman plugin in one bar.
+- A fake `rbw` with a synthetic vault.
+- A fake `logind` on a private system bus.
+- Optionally Chromium with the packaged extension.
+
+The broker and the relay read `/etc/passsman/*.json` and need root-owned
+files. A user and mount namespace gives them that config without sudo. The
+broker code and the plugin code do not change.
+
+## What it needs
+
+- Linux on x86_64 or aarch64.
+- Nix with the `nixpkgs` flake. The scripts build the runtime packages.
+- Go for the broker and the small Go tools.
+- Node.js and npm for the extension, when the flake packages are absent.
+- No desktop session, no GPU and no sudo.
+
+## Parameters
+
+The scripts read three environment variables.
+
+| Name | Meaning | Default |
+| --- | --- | --- |
+| `T` | The work dir. All state, logs and shots go here. | `${XDG_CACHE_HOME:-$HOME/.cache}/passman-live` |
+| `DUX_SHELL` | The Dux shell QML tree, or the Dux package. | Derived from `command -v dms`. The script stops with a clear message when neither is present. |
+| `PASSMAN_SRC` | The Passman repository root. | The root of this repository. |
+
+The scripts use the flake packages `.#broker`, `.#dux-plugin` and
+`.#extension` when Nix can build them. If not, they build the broker with
+`go build`, the plugin from `dux/`, and the extension with
+`npm run build:extension`.
+
+## Run
+
+```bash
+tests/live/bin/smoke.sh          # start, run the baseline checks, stop
+tests/live/bin/start.sh          # start only, then drive it by hand
+. "$T/env.sh"                    # isolated env for manual swaymsg, qs, wl-paste
+tests/live/bin/stop.sh           # stop all, prove that no process is left
+```
+
+`T` is not known in a new shell. Set it first, for example
+`export T="$HOME/.cache/passman-live"`, or read the line that `start.sh`
+prints.
+
+`start.sh` options: `--renderer auto|pixman`, `--dux dms|qs`,
+`--logind fake|system`, `--clear N` (plugin `clipboardClear`),
+`--keep-vault`, `--reset-pin`.
+
+## Helpers
+
+| Script | Use |
+| --- | --- |
+| `shot.sh NAME [GEOM]` | Screenshot to `T/shots/NAME.png`. Bar: `"1200,0 720x60"`. |
+| `key.sh ARGS` | Send keys with `wtype`, for example `key.sh 000000`. |
+| `click.sh [move] X Y [button]` | Pointer click through `vptr`. |
+| `ipc.sh ARGS` | Quickshell IPC, for example `ipc.sh call widget toggle passman`. |
+| `dux-log.sh [N] [REGEX]` | Tail of `T/logs/dux.log`. |
+| `prompt.sh [flags]` | Run one fill approval from the Chrome side. |
+| `chrome.sh [URL]` | Start Chromium with the extension and the fixture pages. |
+| `broker.sh start\|stop\|restart` | Control only the broker. |
+| `fakebroker.sh VERSION` | Serve `dux.sock` with a version mismatch. |
+| `fake-rbw` | The synthetic `rbw`. It also serves `_bump` and `_reseed`. |
+
+`smoke.sh` checks the lock colors, the `rbw unlock` click, the explorer, a fill
+approval with the PIN `000000`, the one-time code on the clipboard, and a clean
+stop.
+
+## Safety rules
+
+- Every process runs with `HOME` and `XDG_RUNTIME_DIR` under `T`.
+- Nothing outside `T` changes.
+- `stop.sh` prints a proof that no process is left. It exits 1 if one is.
+- The vault is synthetic. The fake `rbw` never calls the real `rbw`.
+- Never point the test at a real `rbw`, a real vault or a real home folder.
+
+## Known limits
+
+- The fake `logind` replaces the real logind and polkit path.
+- The fake `rbw` has no unlock dialog and no pinentry dialog.
+- The headless output has no GPU, no multi-monitor and no fractional scale.
+- The broker unit hardening is not applied.
+- Dux runs without UPower, portals, PipeWire, bluez and GeoClue.
+- Stage 2 uses Chromium, not Google Chrome.

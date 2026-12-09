@@ -51,8 +51,8 @@ two wire protocols. This catalog covers all three components.
 - [Test README](extension/tests/README.md) explains how to run the unit and browser
   suites. The [corpus](extension/tests/corpus.ts) owns variant coverage.
 - The Dux plugin tests are in the [Dux README](dux/README.md#tests).
-- [Live tests](tests/live/README.md) is the place for the live test of all
-  three parts. The harness is not in the repository yet.
+- [Live tests](tests/live/README.md) hold the isolated live test of all three
+  parts together: the broker, the Dux plugin and the extension.
 - [Sources](SOURCES.md) records dependency pins and provenance.
   [Research](research/README.md) identifies the external input.
 

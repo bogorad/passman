@@ -1,0 +1,13 @@
+{
+  "barConfigs": [
+    {
+      "leftWidgets": ["workspaceSwitcher"],
+      "centerWidgets": [],
+      "rightWidgets": [
+        {"id": "passman", "enabled": true},
+        {"id": "clock"}
+      ]
+    }
+  ],
+  "useAutoLocation": false
+}

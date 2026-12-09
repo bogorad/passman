@@ -133,8 +133,8 @@ See the [vault states and PIN ADR](docs/adr/vault-states-and-pin.md).
   [threat model](docs/threat-model.md), the
   [implementation status](docs/implementation-status.md), the
   [open decisions](docs/open-decisions.md), and the [ADRs](docs/adr/README.md).
-- [tests/live/](tests/live/README.md) is reserved for the live test of the
-  broker, the Dux plugin and the extension. The harness moves here later.
+- [tests/live/](tests/live/README.md) holds the isolated live test of the
+  broker, the Dux plugin and the extension together.
 - [research/](research/README.md) holds the external research input.
 
 ## Work of others

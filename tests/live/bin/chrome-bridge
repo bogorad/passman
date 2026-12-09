@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# chrome-bridge: the native host path in the test Chromium profile. Chrome runs
+# it with the extension origin as argv[1]. It runs the real relay inside the
+# broker namespaces (see nsjoin), so the broker's peer check sees the
+# configured relay executable. Each run is logged (argv, stderr, exit code) to
+# T/logs/chrome-bridge.log. No frame content is logged.
+set -euo pipefail
+self=$(readlink -f -- "${BASH_SOURCE[0]}")
+HARNESS_DIR=$(dirname -- "$(dirname -- "$self")")
+T=${PASSMAN_LIVETEST:?chrome-bridge: PASSMAN_LIVETEST is not set}
+log=$T/logs/chrome-bridge.log
+mkdir -p "$T/logs"
+printf '%s start pid=%s argv=%s\n' "$(date +%T.%3N)" "$$" "$*" >>"$log"
+rc=0
+"$HARNESS_DIR/bin/nsjoin" "$T/bin/passsman-bridge" "$@" 2>>"$log" || rc=$?
+printf '%s exit pid=%s rc=%s\n' "$(date +%T.%3N)" "$$" "$rc" >>"$log"
+exit "$rc"
