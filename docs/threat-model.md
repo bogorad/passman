@@ -84,23 +84,6 @@ this risk for requests that the user starts.
   A wrong mapping can only change which field of a page gets a value that the user
   approved in Dux Shell.
 
-## Diagnostic events
-
-With `diagnostics: true` in the host config, the extension reports detection
-summaries, fill outcomes and page changes during a pending fill, and the broker
-writes journal lines for each (`journalctl --user -u passsman-host`): one
-summary line, plus one `diag: detect-group` line per listed group for a
-`detect` event. The default is off. Then the extension sends nothing. The
-journal holds origins (scheme, host and port, with no path, query or fragment)
-and fixed codes: flow, candidates with scores, blockers, context flags, field
-type, role, evidence codes, visibility flags, status, reason, phase, tag name,
-attribute name and counts. The broker checks every text field against a strict
-pattern, so a label, name, id, value, URL path, item name or key cannot get in.
-Private windows send nothing.
-The journal is local, and a same-user program can read it. The origins show which
-sites the user filled. The broker accepts 20 events in a minute for each
-connection.
-
 ## Host and PIN
 
 Version 1 trusts all programs of the desktop user. A program of that user can

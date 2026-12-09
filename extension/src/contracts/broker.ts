@@ -52,131 +52,10 @@ export const MAX_MAPPING_BYTES = 12_000;
 export const MAX_MAPPING_PAGES = 64;
 export type MappingObject = Readonly<Record<string, unknown>>;
 
-/** Diagnostic events. The host writes one journal line for each, only when its
- * config turns diagnostics on. An event has origins and fixed codes. It never has a
- * label, a name, an id, a value, a URL path, an item name or a key. */
-export const MAX_DIAG_FIELDS = 32;
-export const MAX_DIAG_GROUPS = 8;
-export const MAX_DIAG_CANDIDATES = 3;
-export const MAX_DIAG_BLOCKERS = 8;
-export const MAX_DIAG_SCORE = 10_000;
-export const DIAG_PER_MINUTE = 20;
 const DIAG_CODE = /^[a-z0-9][a-z0-9:_.-]{0,47}$/;
-const DIAG_TAG = /^[a-z][a-z0-9-]{0,31}$/;
-const DIAG_ATTRIBUTE = /^[a-z][a-z0-9:_-]{0,47}$/;
-const DIAG_FLOWS = ['none', 'login', 'identifier-first', 'reauthentication', 'registration', 'password-change', 'password-reset', 'otp-challenge', 'recovery-challenge', 'non-authentication', 'ambiguous'];
-export const DIAG_GROUP_FLOWS = ['login', 'identifier-first', 'reauthentication', 'registration', 'password-change', 'password-reset', 'otp-challenge', 'recovery-challenge', 'non-authentication', 'ambiguous'];
-export const DIAG_CONTEXT_FLAGS = ['login', 'register', 'reset', 'change', 'challenge', 'negative', 'mixed'];
-const DIAG_ROLES = ['username', 'email-identifier', 'current-password', 'new-password', 'confirm-new-password', 'otp', 'otp-slot', 'pin', 'recovery-code', 'other'];
-const DIAG_STATUSES = ['filled', 'partial', 'cancelled', 'abstained'];
-const DIAG_MUTATIONS = ['attributes', 'childList', 'characterData'];
-export interface DiagField { readonly index: number; readonly type: string; readonly role: string | null; readonly features: readonly string[] }
-export interface DiagCandidate { readonly flow: string; readonly score: number }
-export interface DiagGroupField { readonly index: number; readonly type: string; readonly role: string | null; readonly features: readonly string[]; readonly visible: boolean; readonly editable: boolean }
-export interface DiagGroup { readonly flow: string; readonly candidates: readonly DiagCandidate[]; readonly blockers: readonly string[]; readonly context: readonly string[]; readonly fields: readonly DiagGroupField[] }
-export interface DiagMutation { readonly type: string; readonly tag: string; readonly attribute: string | null; readonly added: number; readonly removed: number; readonly relevant: boolean }
-/** The part of an event that a document or the worker supplies. Origins are added by the worker. */
-export type DiagBody =
-  | { readonly kind: 'detect'; readonly flow: string; readonly groups: number; readonly fields: readonly DiagField[]; readonly allGroups: readonly DiagGroup[] }
-  | { readonly kind: 'fill'; readonly status: FillReportStatus; readonly reason: string | null; readonly phase: string; readonly roles: readonly string[]; readonly targets: number }
-  | { readonly kind: 'invalidate'; readonly why: string; readonly pending: boolean; readonly mutation: DiagMutation | null };
-export type DiagEvent = DiagBody & { readonly origin: string; readonly top: string };
-
 /** Make a code from any text: the text becomes a safe code, or the fallback. */
 export function diagCode(value: unknown, fallback = 'other'): string {
   return typeof value === 'string' && DIAG_CODE.test(value) ? value : fallback;
-}
-function code(value: unknown): string {
-  if (typeof value !== 'string' || !DIAG_CODE.test(value)) throw new TypeError('invalid diag code');
-  return value;
-}
-function count(value: unknown, max: number): number {
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > max) throw new TypeError('invalid diag count');
-  return value;
-}
-export function parseDiagBody(value: unknown): DiagBody {
-  const base = record(value, ['kind', 'flow', 'groups', 'fields', 'allGroups', 'status', 'reason', 'phase', 'roles', 'targets', 'why', 'pending', 'mutation', 'origin', 'top']);
-  const only = (...keys: string[]): void => { record(value, ['kind', 'origin', 'top', ...keys]); };
-  if (base.kind === 'detect') {
-    only('flow', 'groups', 'fields', 'allGroups');
-    if (typeof base.flow !== 'string' || !DIAG_FLOWS.includes(base.flow) || !Array.isArray(base.fields) || base.fields.length > MAX_DIAG_FIELDS) throw new TypeError('invalid diag detect');
-    if (!Array.isArray(base.allGroups) || base.allGroups.length > MAX_DIAG_GROUPS) throw new TypeError('invalid diag groups');
-    const seen = new Set<number>();
-    const fields = base.fields.map((entry): DiagField => {
-      const field = record(entry, ['index', 'type', 'role', 'features']);
-      const index = count(field.index, MAX_DIAG_FIELDS);
-      if (index < 1 || seen.has(index) || !Array.isArray(field.features) || field.features.length > 16) throw new TypeError('invalid diag field');
-      seen.add(index);
-      if (field.role !== null && (typeof field.role !== 'string' || !(DIAG_ROLES.includes(field.role) || field.role === 'unknown'))) throw new TypeError('invalid diag role');
-      return { index, type: code(field.type), role: field.role as string | null, features: field.features.map(code) };
-    });
-    const allGroups = base.allGroups.map((entry): DiagGroup => {
-      const group = record(entry, ['flow', 'candidates', 'blockers', 'context', 'fields']);
-      if (typeof group.flow !== 'string' || !DIAG_GROUP_FLOWS.includes(group.flow)) throw new TypeError('invalid diag group flow');
-      if (!Array.isArray(group.candidates) || group.candidates.length > MAX_DIAG_CANDIDATES) throw new TypeError('invalid diag candidates');
-      const candidates = group.candidates.map((item): DiagCandidate => {
-        const cand = record(item, ['flow', 'score']);
-        if (typeof cand.flow !== 'string' || !DIAG_GROUP_FLOWS.includes(cand.flow)) throw new TypeError('invalid diag candidate flow');
-        return { flow: cand.flow, score: count(cand.score, MAX_DIAG_SCORE) };
-      });
-      if (!Array.isArray(group.blockers) || group.blockers.length > MAX_DIAG_BLOCKERS) throw new TypeError('invalid diag blockers');
-      if (!Array.isArray(group.context) || group.context.length > DIAG_CONTEXT_FLAGS.length) throw new TypeError('invalid diag context');
-      const context = group.context.map((flag): string => {
-        if (typeof flag !== 'string' || !DIAG_CONTEXT_FLAGS.includes(flag)) throw new TypeError('invalid diag context flag');
-        return flag;
-      });
-      if (new Set(context).size !== context.length) throw new TypeError('duplicate diag context flag');
-      if (!Array.isArray(group.fields) || group.fields.length > MAX_DIAG_FIELDS) throw new TypeError('invalid diag group fields');
-      const seenGroup = new Set<number>();
-      const groupFields = (group.fields as unknown[]).map((item): DiagGroupField => {
-        const field = record(item, ['index', 'type', 'role', 'features', 'visible', 'editable']);
-        const index = count(field.index, MAX_DIAG_FIELDS);
-        if (index < 1 || seenGroup.has(index) || !Array.isArray(field.features) || field.features.length > 16) throw new TypeError('invalid diag group field');
-        seenGroup.add(index);
-        if (typeof field.visible !== 'boolean' || typeof field.editable !== 'boolean') throw new TypeError('invalid diag visibility');
-        if (field.role !== null && (typeof field.role !== 'string' || !(DIAG_ROLES.includes(field.role) || field.role === 'unknown'))) throw new TypeError('invalid diag role');
-        return { index, type: code(field.type), role: field.role as string | null, features: (field.features as unknown[]).map(code), visible: field.visible, editable: field.editable };
-      });
-      return { flow: group.flow, candidates, blockers: (group.blockers as unknown[]).map(code), context, fields: groupFields };
-    });
-    return { kind: 'detect', flow: base.flow, groups: count(base.groups, 64), fields, allGroups };
-  }
-  if (base.kind === 'fill') {
-    only('status', 'reason', 'phase', 'roles', 'targets');
-    if (typeof base.status !== 'string' || !DIAG_STATUSES.includes(base.status) || !Array.isArray(base.roles) || base.roles.length > 32 || base.roles.some((role) => typeof role !== 'string' || !DIAG_ROLES.includes(role))) throw new TypeError('invalid diag fill');
-    return { kind: 'fill', status: base.status as FillReportStatus, reason: base.reason === null ? null : code(base.reason), phase: code(base.phase), roles: base.roles as string[], targets: count(base.targets, 32) };
-  }
-  if (base.kind === 'invalidate') {
-    only('why', 'pending', 'mutation');
-    if (typeof base.pending !== 'boolean') throw new TypeError('invalid diag invalidate');
-    let mutation: DiagMutation | null = null;
-    if (base.mutation !== null) {
-      const m = record(base.mutation, ['type', 'tag', 'attribute', 'added', 'removed', 'relevant']);
-      if (typeof m.type !== 'string' || !DIAG_MUTATIONS.includes(m.type) || typeof m.tag !== 'string' || !DIAG_TAG.test(m.tag) || typeof m.relevant !== 'boolean'
-        || !(m.attribute === null || (typeof m.attribute === 'string' && DIAG_ATTRIBUTE.test(m.attribute)))) throw new TypeError('invalid diag mutation');
-      mutation = { type: m.type, tag: m.tag, attribute: m.attribute as string | null, added: count(m.added, 100_000), removed: count(m.removed, 100_000), relevant: m.relevant };
-    }
-    return { kind: 'invalidate', why: code(base.why), pending: base.pending, mutation };
-  }
-  throw new TypeError('invalid diag kind');
-}
-/** A full event: the body and the two origins. Both are exact web origins. */
-export function parseDiagEvent(value: unknown): DiagEvent {
-  const v = record(value, ['kind', 'flow', 'groups', 'fields', 'allGroups', 'status', 'reason', 'phase', 'roles', 'targets', 'why', 'pending', 'mutation', 'origin', 'top']);
-  const origin = text(v.origin, 512), top = text(v.top, 512);
-  if (canonicalWebOrigin(origin) !== origin || canonicalWebOrigin(top) !== top) throw new TypeError('invalid diag origin');
-  return { ...parseDiagBody(value), origin, top };
-}
-/** At most DIAG_PER_MINUTE events in any minute. The host enforces the same limit. */
-export class DiagLimiter {
-  private times: number[] = [];
-  constructor(private readonly limit = DIAG_PER_MINUTE - 2, private readonly windowMs = 60_000) {}
-  allow(now: number): boolean {
-    this.times = this.times.filter((time) => now - time < this.windowMs);
-    if (this.times.length >= this.limit) return false;
-    this.times.push(now);
-    return true;
-  }
 }
 
 /** This is the native transport, not a page-facing authority interface.
@@ -189,8 +68,6 @@ export type BrokerRequest = {
   | { readonly type: 'native-match' | 'native-count'; readonly context: BrowserContext; readonly frameUrl: string }
   | { readonly type: 'native-approve'; readonly context: BrowserContext; readonly plan: FillPlan; readonly itemId: string; readonly frameUrl: string; readonly jevRoles?: true }
   /** Ask Jev for the roles of the inputs of one frame. Sent only after a click in the toolbar popup. */
-  /** One diagnostic event. Sent only when the host said that diagnostics are on. */
-  | { readonly type: 'native-diag'; readonly diag: DiagEvent }
   | { readonly type: 'native-ask-jev'; readonly context: BrowserContext; readonly form: JevForm }
   | { readonly type: 'native-mappings-list'; readonly origin?: string; readonly after?: string }
   | { readonly type: 'native-mapping-put'; readonly mapping: MappingObject }
@@ -212,8 +89,7 @@ export type BrokerResponse = {
   | { readonly type: 'native-mappings'; readonly items: readonly MappingObject[]; readonly next: string | null }
   | { readonly type: 'native-mapping-saved' | 'native-mapping-deleted' }
   | { readonly type: 'native-released'; readonly grant: FillGrant; readonly values: Readonly<Record<string, string>> }
-  | { readonly type: 'native-status'; readonly lock: LockStateMessage; readonly diagnostics: boolean; readonly pin?: 'needed' | 'given' }
-  | { readonly type: 'native-diagnosed' }
+  | { readonly type: 'native-status'; readonly lock: LockStateMessage; readonly pin?: 'needed' | 'given' }
   | { readonly type: 'native-cancelled' }
   | { readonly type: 'native-filled' }
   | { readonly type: 'native-error'; readonly code: string }
@@ -310,7 +186,7 @@ function jevCode(value: unknown, max = 96): string {
 }
 
 export function parseBrokerRequest(value: unknown): BrokerRequest {
-  const header = record(value, ['version', 'requestId', 'type', 'context', 'operation', 'plan', 'grantId', 'itemId', 'frameUrl', 'status', 'completedHandles', 'jevRoles', 'form', 'origin', 'after', 'mapping', 'mappingId', 'diag']);
+  const header = record(value, ['version', 'requestId', 'type', 'context', 'operation', 'plan', 'grantId', 'itemId', 'frameUrl', 'status', 'completedHandles', 'jevRoles', 'form', 'origin', 'after', 'mapping', 'mappingId']);
   if (header.version !== CONTRACT_VERSION) throw new TypeError('invalid native version');
   const base = { version: CONTRACT_VERSION, requestId: text(header.requestId) };
   const simple = ['native-associate', 'native-status', 'native-lock', 'native-unlock'] as const;
@@ -326,9 +202,6 @@ export function parseBrokerRequest(value: unknown): BrokerRequest {
       record(value, ['version', 'requestId', 'type', 'context', 'plan', 'itemId', 'frameUrl', 'jevRoles']);
       if (header.jevRoles !== undefined && header.jevRoles !== true) throw new TypeError('invalid jev flag');
       { const context = parseBrowserContext(header.context); return { ...base, type: header.type, context, plan: parseFillPlan(header.plan), itemId: itemText(header.itemId), frameUrl: frameUrl(context, header.frameUrl), ...(header.jevRoles === true ? { jevRoles: true as const } : {}) }; }
-    case 'native-diag':
-      record(value, ['version', 'requestId', 'type', 'diag']);
-      return { ...base, type: header.type, diag: parseDiagEvent(header.diag) };
     case 'native-ask-jev':
       record(value, ['version', 'requestId', 'type', 'context', 'form']);
       return { ...base, type: header.type, context: parseBrowserContext(header.context), form: parseJevForm(header.form) };
@@ -360,7 +233,7 @@ export function parseBrokerRequest(value: unknown): BrokerRequest {
 }
 
 export function parseBrokerResponse(value: unknown): BrokerResponse {
-  const header = record(value, ['version', 'requestId', 'type', 'grantId', 'grant', 'values', 'lock', 'code', 'items', 'count', 'jev', 'next', 'diagnostics', 'pin']);
+  const header = record(value, ['version', 'requestId', 'type', 'grantId', 'grant', 'values', 'lock', 'code', 'items', 'count', 'jev', 'next', 'pin']);
   if (header.version !== CONTRACT_VERSION) throw new TypeError('invalid native version');
   const base = { version: CONTRACT_VERSION, requestId: text(header.requestId) };
   switch (header.type) {
@@ -402,16 +275,14 @@ export function parseBrokerResponse(value: unknown): BrokerResponse {
       return { ...base, type: header.type, grant: parseFillGrant(header.grant), values };
     }
     case 'native-status': {
-      record(value, ['version', 'requestId', 'type', 'lock', 'diagnostics', 'pin']);
-      if (typeof header.diagnostics !== 'boolean') throw new TypeError('invalid diagnostics flag');
+      record(value, ['version', 'requestId', 'type', 'lock', 'pin']);
       const lock = record(header.lock, ['version', 'type', 'locked', 'expiresAt']);
       if (lock.version !== CONTRACT_VERSION || lock.type !== 'lock-state' || typeof lock.locked !== 'boolean' ||
           !(lock.expiresAt === null || (Number.isSafeInteger(lock.expiresAt) && (lock.expiresAt as number) >= 0))) throw new TypeError('invalid lock state');
       const pin = header.pin === undefined ? undefined : pinString(header.pin);
-      return { ...base, type: header.type, lock: { version: CONTRACT_VERSION, type: 'lock-state', locked: lock.locked, expiresAt: lock.expiresAt as number | null }, diagnostics: header.diagnostics, ...(pin === undefined ? {} : { pin }) };
+      return { ...base, type: header.type, lock: { version: CONTRACT_VERSION, type: 'lock-state', locked: lock.locked, expiresAt: lock.expiresAt as number | null }, ...(pin === undefined ? {} : { pin }) };
     }
     case 'native-cancelled':
-    case 'native-diagnosed':
     case 'native-filled':
       record(value, ['version', 'requestId', 'type']);
       return { ...base, type: header.type };

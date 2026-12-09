@@ -2,7 +2,7 @@
  * host broker, and tests. Page observations are deliberately separate from
  * value-bearing host messages. */
 
-export const CONTRACT_VERSION = "passsman/7" as const;
+export const CONTRACT_VERSION = "passsman/8" as const;
 
 export type FieldRole =
   | "username" | "email-identifier" | "current-password" | "new-password"
@@ -213,18 +213,9 @@ export interface NativeMessage {
   readonly grantId?: string;
 }
 
-export interface DiagnosticEvent {
-  readonly version: typeof CONTRACT_VERSION;
-  readonly type: "diagnostic";
-  readonly code: string;
-  readonly status: "info" | "warning" | "error";
-  readonly operationId?: string;
-  readonly durationMs?: number;
-}
-
 export type SecretFreeMessage =
   | { readonly version: typeof CONTRACT_VERSION; readonly type: "observation"; readonly context: BrowserContext; readonly assessment: GroupAssessment }
-  | FillPlan | CaptureRequest | SaveUpdateRequest | LockStateMessage | NativeMessage | DiagnosticEvent;
+  | FillPlan | CaptureRequest | SaveUpdateRequest | LockStateMessage | NativeMessage;
 
 export type ValueBearingMessage = GenerationResult | CaptureResult;
 
@@ -391,18 +382,9 @@ export function parseObservation(value: unknown): { readonly version: typeof CON
   return { version: CONTRACT_VERSION, type: "observation", context: parseBrowserContext(v.context), assessment: parseGroupAssessment(v.assessment) };
 }
 
-export function parseDiagnostic(value: unknown): DiagnosticEvent {
-  const v = strict(value, ["version", "type", "code", "status", "operationId", "durationMs"]);
-  if (v.version !== CONTRACT_VERSION || v.type !== "diagnostic") throw new TypeError("invalid diagnostic header");
-  const operationId = optionalString(v.operationId, "operationId");
-  const durationMs = v.durationMs === undefined ? undefined : integer(v.durationMs, "durationMs");
-  return { version: CONTRACT_VERSION, type: "diagnostic", code: string(v.code, "code", 96), status: oneOf(v.status, ["info", "warning", "error"], "status"), ...(operationId === undefined ? {} : { operationId }), ...(durationMs === undefined ? {} : { durationMs }) };
-}
-
 export function parseMessage(value: unknown): SecretFreeMessage | ValueBearingMessage {
   if (!isRecord(value)) throw new TypeError("message must be an object");
   if (value.type === "observation") return parseObservation(value);
-  if (value.type === "diagnostic") return parseDiagnostic(value);
   throw new TypeError("unsupported message type; use a typed parser for operation payloads");
 }
 

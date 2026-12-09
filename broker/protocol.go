@@ -17,8 +17,8 @@ import (
 // Version 5 carries the active tab URL for the explorer site hint.
 // Version 6 reports every detection group with blockers, context, scores and visibility.
 // Version 7 adds native-state, pin in native-status, hasTotp in native-matches
-// and the no-totp code for one-time code fills.
-const Version = "passsman/7"
+// and the no-totp code for one-time code fills. Version 8 removes native-diag.
+const Version = "passsman/8"
 const MaxMessageBytes = 64_000
 
 type DocumentIdentity struct {
@@ -89,8 +89,6 @@ type Request struct {
 	// Origin and After select a page of field mappings. Only native-mappings-list has them.
 	Origin string `json:"origin,omitempty"`
 	After  string `json:"after,omitempty"`
-	// Diag is one diagnostic event. Only native-diag has it. It holds origins and fixed codes.
-	Diag *DiagEvent `json:"diag,omitempty"`
 	// Mapping is one field mapping to store. MappingID names one to delete.
 	Mapping   *MappingDefinition `json:"mapping,omitempty"`
 	MappingID string             `json:"mappingId,omitempty"`
@@ -134,8 +132,6 @@ type Response struct {
 	Items []MatchItem `json:"-"`
 	// Count is sent only for native-count (also when 0).
 	Count int `json:"-"`
-	// Diagnostics is sent with native-status: true when the host logs diagnostic events.
-	Diagnostics bool `json:"-"`
 	// Pin is sent with native-status: needed or given.
 	Pin string `json:"pin,omitempty"`
 	// Mappings and Next are sent only for native-mappings. Next is null at the end.
@@ -162,11 +158,6 @@ func (r Response) MarshalJSON() ([]byte, error) {
 			plain
 			Count int `json:"count"`
 		}{plain(r), r.Count})
-	case "native-status":
-		return json.Marshal(struct {
-			plain
-			Diagnostics bool `json:"diagnostics"`
-		}{plain(r), r.Diagnostics})
 	case "native-mappings":
 		items := r.Mappings
 		if items == nil {
@@ -245,7 +236,7 @@ func validateRequest(r Request, fixtureIDs bool) error {
 	if (r.Status != "" || r.CompletedHandles != nil) && r.Type != "native-filled" {
 		return errInvalid
 	}
-	if (r.Form != nil && r.Type != "native-ask-jev") || (r.JevRoles && r.Type != "native-approve") || ((r.Origin != "" || r.After != "") && r.Type != "native-mappings-list") || (r.Mapping != nil && r.Type != "native-mapping-put") || (r.MappingID != "" && r.Type != "native-mapping-delete") || (r.Diag != nil && r.Type != "native-diag") {
+	if (r.Form != nil && r.Type != "native-ask-jev") || (r.JevRoles && r.Type != "native-approve") || ((r.Origin != "" || r.After != "") && r.Type != "native-mappings-list") || (r.Mapping != nil && r.Type != "native-mapping-put") || (r.MappingID != "" && r.Type != "native-mapping-delete") {
 		return errInvalid
 	}
 	// The four lookup and fill requests carry the frame URL. No other request may.
@@ -284,10 +275,6 @@ func validateRequest(r Request, fixtureIDs bool) error {
 		}
 	case "native-ask-jev":
 		if r.Context == nil || !validDocument(r.Context.DocumentIdentity) || r.Context.TabID < 0 || r.Context.FrameID < 0 || r.Form == nil || !r.Form.Valid() || r.Operation != nil || r.Plan != nil || r.GrantID != "" {
-			return errInvalid
-		}
-	case "native-diag":
-		if r.Context != nil || r.Operation != nil || r.Plan != nil || r.GrantID != "" || r.Diag == nil {
 			return errInvalid
 		}
 	case "native-mappings-list":
@@ -508,8 +495,6 @@ func decodeRequest(data []byte, fixtureIDs bool) (Request, error) {
 	case "native-ask-jev":
 		allowed["context"] = true
 		allowed["form"] = true
-	case "native-diag":
-		allowed["diag"] = true
 	case "native-mappings-list":
 		allowed["origin"] = true
 		allowed["after"] = true

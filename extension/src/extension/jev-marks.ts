@@ -11,7 +11,7 @@ export class JevMarks {
     this.host = document.createElement('div');
     this.root = this.host.attachShadow({ mode: 'closed' });
     const style = document.createElement('style');
-    style.textContent = ':host{all:initial!important;position:fixed!important;inset:0!important;z-index:2147483646!important;pointer-events:none!important}.box{position:fixed;box-sizing:border-box;border:3px solid #f9a825;border-radius:4px;box-shadow:0 0 0 2px #0008}.tag{position:absolute;left:-3px;top:-24px;padding:2px 6px;border-radius:4px 4px 0 0;background:#f9a825;color:#202124;font:600 12px/1.4 sans-serif;white-space:nowrap}';
+    style.textContent = ':host{all:initial!important;position:fixed!important;inset:0!important;z-index:2147483646!important;pointer-events:none!important}.box{position:fixed;box-sizing:border-box;border:3px solid #fab387;border-radius:4px;box-shadow:0 0 0 2px #0008}.tag{position:absolute;left:-3px;top:-24px;padding:2px 6px;border-radius:4px 4px 0 0;background:#fab387;color:#1e1e2e;font:600 12px/1.4 sans-serif;white-space:nowrap}';
     this.root.append(style);
     document.defaultView?.addEventListener('scroll', this.position, true);
     document.defaultView?.addEventListener('resize', this.position);

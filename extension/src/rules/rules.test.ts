@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { DocumentIdentity, FieldObservation, GroupAssessment } from "../contracts/index.js";
-import { LOCALIZED_PATTERNS, localizedRoleEvidence, normalizeLocalizedText, MappingRepository, ManualSelectionSession, exactOrigin, fieldFingerprint, parseRuleDefinition, resolveRule, type RuleContext, type RuleDefinition } from "./index.js";
+import { LOCALIZED_PATTERNS, localizedRoleEvidence, normalizeLocalizedText, MappingRepository, exactOrigin, fieldFingerprint, parseRuleDefinition, resolveRule, type RuleContext, type RuleDefinition } from "./index.js";
 
 const document: DocumentIdentity = { documentId: "doc", registeredNonce: "nonce", navigationEpoch: 1, topOrigin: "https://example.test", frameOrigin: "https://example.test", privateContext: false };
 const field: FieldObservation = {
@@ -67,66 +67,6 @@ test("fingerprints contain roles and ownership without entered values", () => {
   assert.notEqual(fieldFingerprint(field), fieldFingerprint({ ...field, nativeFormHandle: null }));
   assert.equal(fieldFingerprint(field), fieldFingerprint({ ...field, handle: "replacement", emptyAtCollection: false }));
   assert(!fieldFingerprint(field).includes("replacement"));
-});
-
-test("manual confirmation creates one value-free plan and never a grant", () => {
-  const selections = new ManualSelectionSession();
-  const preview = selections.prepare({ document, field, role: "current-password", source: "saved-password", overwrite: "empty-only", now: 10 });
-  assert.equal(preview.topOrigin, document.topOrigin);
-  assert.equal(preview.role, "current-password");
-  const plan = selections.confirm(preview.selectionId, { document, field, now: 11 }, { operationId: "operation", planDigest: "digest" });
-  assert.equal(plan.operation, "manual-single-field");
-  assert.deepEqual(plan.assignments, [{ handle: field.handle, role: "current-password", source: "saved-password" }]);
-  assert.equal(plan.submit, false);
-  assert.equal("grant" in plan, false);
-  assert.throws(() => selections.confirm(preview.selectionId, { document, field, now: 12 }, { operationId: "operation", planDigest: "digest" }), /selection-unavailable/u);
-});
-
-test("manual selection refuses incompatible secret roles and preserves edits", () => {
-  const selections = new ManualSelectionSession();
-  for (const semanticRole of ["new-password", "confirm-new-password", "otp", "pin", "recovery-code", "other"] as const) {
-    assert.throws(() => selections.prepare({ document, field: { ...field, semanticRole }, role: "current-password", source: "saved-password", overwrite: "empty-only", now: 10 }), /role-conflict/u);
-  }
-  assert.throws(() => selections.prepare({ document, field, role: "current-password", source: "otp", overwrite: "empty-only", now: 10 }), /role-conflict/u);
-  assert.throws(() => selections.prepare({ document, field: { ...field, semanticRole: null, featureIds: ["contradictory-semantics"] }, role: "current-password", source: "saved-password", overwrite: "empty-only", now: 10 }), /role-conflict/u);
-  assert.throws(() => selections.prepare({ document, field: { ...field, semanticRole: null, autocomplete: { ...field.autocomplete, detail: "new-password" } }, role: "current-password", source: "saved-password", overwrite: "empty-only", now: 10 }), /role-conflict/u);
-  assert.throws(() => selections.prepare({ document, field: { ...field, emptyAtCollection: false }, role: "current-password", source: "saved-password", overwrite: "empty-only", now: 10 }), /nonempty-field/u);
-  const preview = selections.prepare({ document, field, role: "current-password", source: "saved-password", overwrite: "empty-only", now: 10 });
-  assert.throws(() => selections.confirm(preview.selectionId, { document, field: { ...field, emptyAtCollection: false }, now: 11 }, { operationId: "operation", planDigest: "digest" }), /nonempty-field/u);
-});
-
-test("manual selection cancels on identity, root, owner, group, or role change", () => {
-  const selections = new ManualSelectionSession();
-  const prepare = () => selections.prepare({ document, field, role: "current-password", source: "saved-password", overwrite: "empty-only", now: 10 });
-  const operation = { operationId: "operation", planDigest: "digest" };
-  for (const changed of [{ ...document, documentId: "other" }, { ...document, registeredNonce: "other" }, { ...document, navigationEpoch: 2 }, { ...document, privateContext: true }, { ...document, frameOrigin: "https://idp.test" }]) {
-    assert.throws(() => selections.confirm(prepare().selectionId, { document: changed, field, now: 11 }, operation), /document-changed/u);
-  }
-  for (const changed of [{ ...field, handle: "replacement" }, { ...field, rootHandle: "other" }, { ...field, nativeFormHandle: "other" }, { ...field, groupHandle: "other" }, { ...field, revision: 2 }, { ...field, semanticRole: "new-password" as const }]) {
-    assert.throws(() => selections.confirm(prepare().selectionId, { document, field: changed, now: 11 }, operation), /target-changed/u);
-  }
-  assert.throws(() => selections.confirm(prepare().selectionId, { document, field, now: 120_010 }, operation), /selection-expired/u);
-  const cancelled = prepare();
-  selections.cancel(cancelled.selectionId);
-  assert.throws(() => selections.confirm(cancelled.selectionId, { document, field, now: 11 }, operation), /selection-unavailable/u);
-  const cleared = prepare();
-  selections.clear();
-  assert.throws(() => selections.confirm(cleared.selectionId, { document, field, now: 11 }, operation), /selection-unavailable/u);
-});
-
-test("confirmed manual role projects only the same live unknown target", () => {
-  const selections = new ManualSelectionSession();
-  const unknown: FieldObservation = { ...field, inputType: "text", semanticRole: null, autocomplete: { valid: false, detail: null, section: null, webauthn: false } };
-  const preview = selections.prepare({ document, field: unknown, role: "username", source: "username", overwrite: "empty-only", now: 10 });
-  const plan = selections.confirm(preview.selectionId, { document, field: unknown, now: 11 }, { operationId: "operation", planDigest: "digest" });
-  assert.equal(selections.project(plan, document, unknown, 12)?.semanticRole, "username");
-  const group: GroupAssessment = { groupHandle: field.groupHandle, revision: field.revision, fields: [unknown], selectedFlow: "non-authentication", hypotheses: [], need: "no-secret-control-observed", blockers: [], ruleState: "heuristic", contextFlags: [] };
-  assert.equal(selections.projectGroup(plan, document, group, 12), null);
-  assert.equal(selections.projectGroup(plan, document, group, 12, mapped => ({ ...group, fields: [mapped], selectedFlow: "identifier-first", need: "identifier-only" }))?.ruleState, "targeted");
-  assert.equal(selections.projectGroup(plan, document, group, 12, mapped => ({ ...group, fields: [mapped], blockers: ["contradictory-flow"] })), null);
-  assert.equal(selections.project({ ...plan, planDigest: "other" }, document, unknown, 12), null);
-  assert.equal(selections.project(plan, document, { ...unknown, handle: "replacement" }, 12), null);
-  assert.equal(selections.project(plan, document, unknown, 12), null);
 });
 
 test("mapping persistence supports inspect, disable, delete and context isolation", async () => {

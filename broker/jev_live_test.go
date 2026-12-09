@@ -2,14 +2,15 @@ package broker
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"testing"
 )
 
 // TestLiveJev sends ONE synthetic payload to the real service with the real key
 // file. It runs only when PASSSMAN_LIVE_JEV=1. The payload has made-up generic
-// fields: no site data. It prints the Diag line only: choices, confidences, the
-// model and the token counts. Never the key, never the payload.
+// fields: no site data. It prints the fixed-reason log lines only. Never the
+// key, never the payload.
 func TestLiveJev(t *testing.T) {
 	if os.Getenv("PASSSMAN_LIVE_JEV") != "1" {
 		t.Skip("set PASSSMAN_LIVE_JEV=1 for the one live check")
@@ -22,9 +23,8 @@ func TestLiveJev(t *testing.T) {
 	}}
 	var lines []string
 	client := &JevClient{KeyFile: DefaultJevKeyFile, Model: DefaultJevModel, MinConfidence: DefaultJevMinConfidence,
-		Logf: func(format string, args ...any) { lines = append(lines, "log: "+sprintf(format, args...)) },
-		Diag: func(format string, args ...any) { lines = append(lines, sprintf(format, args...)) }}
-	got, err := client.Ask(withDiagOrigin(context.Background(), "https://live-check.example.invalid"), form)
+		Logf: func(format string, args ...any) { lines = append(lines, "log: "+fmt.Sprintf(format, args...)) }}
+	got, err := client.Ask(context.Background(), form)
 	for _, line := range lines {
 		t.Log(line)
 	}

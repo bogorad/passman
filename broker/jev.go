@@ -190,9 +190,6 @@ type JevClient struct {
 	HTTP *http.Client
 	// Logf writes one fixed-reason line per failure. Nil is silent.
 	Logf func(format string, args ...any)
-	// Diag writes one "diag:" line for every request, with the confidences. Nil
-	// is silent. It never gets the payload, a label, a name or the key.
-	Diag func(format string, args ...any)
 	// Timeout is for tests. Zero means 10 s.
 	Timeout time.Duration
 }
@@ -201,18 +198,12 @@ func (c *JevClient) fail(ctx context.Context, reason string) error {
 	if c.Logf != nil {
 		c.Logf("jev: failed reason=%s", reason)
 	}
-	if c.Diag != nil {
-		c.Diag("diag: jev origin=%s result=%s", diagOrigin(ctx), reason)
-	}
 	return ErrJevUnavailable
 }
 
 func (c *JevClient) noFields(ctx context.Context, reason string, user, pass string) error {
 	if c.Logf != nil {
 		c.Logf("jev: no-fields reason=%s", reason)
-	}
-	if c.Diag != nil {
-		c.Diag("diag: jev origin=%s result=%s username=%s password=%s", diagOrigin(ctx), reason, user, pass)
 	}
 	return ErrJevNoFields
 }
@@ -435,10 +426,6 @@ func (c *JevClient) parse(ctx context.Context, form JevForm, data []byte) (JevRe
 	if user == 0 && pass == 0 {
 		return JevResult{}, c.noFields(ctx, reason, fmt.Sprintf("%s@%.2f", userChoice, userConfidence), fmt.Sprintf("%s@%.2f", passChoice, passConfidence))
 	}
-	if c.Diag != nil {
-		c.Diag("diag: jev origin=%s result=ok username=%s@%.2f password=%s@%.2f sign-in=%.2f model=%s tokens=%d/%d", diagOrigin(ctx),
-			userChoice, userConfidence, passChoice, passConfidence, result.SignIn, result.Model, result.InputTokens, result.OutputTokens)
-	}
 	return result, nil
 }
 
@@ -453,7 +440,7 @@ func (s *Session) askJev(ctx context.Context, origin string, form JevForm) (*Jev
 		return nil, "jev-unavailable"
 	}
 	defer b.jevBusy.Store(false)
-	result, err := b.config.Jev.Ask(withDiagOrigin(ctx, origin), form)
+	result, err := b.config.Jev.Ask(ctx, form)
 	switch {
 	case errors.Is(err, ErrJevNoFields):
 		return nil, "jev-no-fields"

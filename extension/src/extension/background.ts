@@ -1,17 +1,16 @@
 import { ChromeFrameRegistry, canonicalWebOrigin, frameUrlWithoutFragment, sameContext } from '../chrome/index.js';
-import { parseBrowserContext, parseFieldObservation, type BrowserContext, type FillGrant, type FillOutcome, type FillPlan } from '../contracts/index.js';
-import { DiagLimiter, diagCode, parseJevForm, type NativeState } from '../contracts/broker.js';
-import { ManualSelectionSession, MappingRepository, parseRuleDefinition, type MappingStore, type RuleDefinition } from '../rules/index.js';
+import { parseBrowserContext, type BrowserContext, type FillGrant, type FillOutcome, type FillPlan } from '../contracts/index.js';
+import { parseJevForm, type NativeState } from '../contracts/broker.js';
+import { MappingRepository, type MappingStore, type RuleDefinition } from '../rules/index.js';
 import { isJevRule, persistable } from '../jev/roles.js';
 import { BrokerMappings } from './broker-mappings.js';
-import { workerEvent } from './diag.js';
 import { migrateMappings } from './mapping-migration.js';
 import { FocusTracker, answerActiveOrigin } from './active-origin.js';
-import { BADGE_COLOR, BadgeScheduler, badgeText } from './badge.js';
+import { BADGE_COUNT_COLOR, BADGE_LOCKED, BADGE_LOCKED_COLOR, BADGE_OTP_COLOR, BADGE_TEXT_COLOR, BadgeScheduler, badgeText } from './badge.js';
 import { NativeClient, token } from './native.js';
 import { Reconnector, startKeepAlive } from './reconnect.js';
 import {
-  EXTENSION_VERSION, UNAVAILABLE, assertFillable, assertListed, parseOutcome, parseManualConfirm, parseManualPreview, parsePopupActivate, parsePopupAskJev, parsePopupMatches, parsePopupOtpMatches, planReply, popupGroup, record, reportFill, text,
+  EXTENSION_VERSION, UNAVAILABLE, assertFillable, assertListed, parseOutcome, parsePopupActivate, parsePopupAskJev, parsePopupMatches, parsePopupOtpMatches, planReply, popupGroup, record, reportFill, text,
   type CountReply, type FrameSummary,type GroupSummary, type JevReply, type MatchesReply, type PopupSnapshot, type Status,
 } from './protocol.js';
 
@@ -27,8 +26,6 @@ const LIST_FLOWS = new Set(['login', 'identifier-first', 'reauthentication', 'ot
 const contexts = new Map<string, BrowserContext>();
 interface ActiveOperation { context: BrowserContext; operationId: string; grantId: string | null; approved: boolean; flowPlan?: FillPlan }
 const active = new Map<string, ActiveOperation>();
-const manual = new ManualSelectionSession();
-const selections = new Map<string, BrowserContext>();
 const key = (context: BrowserContext): string => `${context.tabId}:${context.frameId}`;
 const MAPPING_KEY = 'passsman-mappings';
 // A private context keeps its mappings in session storage and never persists them.
@@ -85,7 +82,6 @@ const reconnector = new Reconnector(connectNow);
 const native = new NativeClient(() => {
   associated = false; status = UNAVAILABLE;
   active.clear();
-  manual.clear(); selections.clear();
   void broadcastStatus();
   if (keepOpen) reconnector.schedule();
 }, (query) => answerActiveOrigin(query, focus), (state) => applyNativeState(state));
@@ -93,11 +89,8 @@ const registry = new ChromeFrameRegistry(chrome, (context, reason) => {
   contexts.delete(key(context));
   if (context.frameId === 0) badges.schedule(context.tabId);
   const operation = active.get(key(context));
-  // The browser ended this document while a fill was pending: say why, if diagnostics are on.
-  if (operation) reportDiag(context, { kind: 'invalidate', why: diagCode(String(reason)), pending: true, mutation: null });
   if (operation?.grantId) void cancelOperation(operation);
   active.delete(key(context));
-  for (const [id, selected] of selections) if (sameContext(context, selected)) { manual.cancel(id); selections.delete(id); }
   void send(context, { type: 'invalidate', reason }).catch(() => {});
 });
 // All event listeners register during worker initialization.
@@ -144,16 +137,24 @@ let badgeStatus = '';
 let popupStateKey = '';
 /** The badge shows a number only for the top frame of each tab. Per-tab text
  * is set on the browser badge and nowhere else. */
+const badgeColors = new Map<number, string>();
 const badges = new BadgeScheduler(
   async (tabId) => {
     const context = registry.get(tabId, 0);
-    return context ? badgeText(await count(context)) : '';
+    if (!context) return '';
+    const { reply, otp } = await count(context);
+    const text = badgeText(reply);
+    badgeColors.set(tabId, text === BADGE_LOCKED ? BADGE_LOCKED_COLOR : otp && text !== '' ? BADGE_OTP_COLOR : BADGE_COUNT_COLOR);
+    return text;
   },
-  (tabId, text) => chrome.action.setBadgeText({ tabId, text }),
+  (tabId, text) => {
+    void chrome.action.setBadgeBackgroundColor({ tabId, color: badgeColors.get(tabId) ?? BADGE_COUNT_COLOR });
+    if (typeof chrome.action.setBadgeTextColor === 'function') void chrome.action.setBadgeTextColor({ tabId, color: BADGE_TEXT_COLOR });
+    return chrome.action.setBadgeText({ tabId, text });
+  },
 );
-void chrome.action.setBadgeBackgroundColor({ color: BADGE_COLOR });
 chrome.tabs.onActivated.addListener(({ tabId }) => badges.schedule(tabId));
-chrome.tabs.onRemoved.addListener((tabId) => { badges.forget(tabId); lastLoginFill.delete(tabId); });
+chrome.tabs.onRemoved.addListener((tabId) => { badges.forget(tabId); badgeColors.delete(tabId); lastLoginFill.delete(tabId); });
 /** Apply a broker-initiated vault state push. The lock change re-badges and the
  * popup shows the new state at once. */
 function applyNativeState(next: NativeState): void {
@@ -177,7 +178,7 @@ async function refreshStatus(): Promise<Status> {
       const locked = result.lock.locked || (result.lock.expiresAt !== null && result.lock.expiresAt <= Date.now());
       const becameLocked = !status.locked && locked;
       status = { available: true, locked, expiresAt: result.lock.expiresAt, code: locked ? 'vault-locked' : 'unlocked',
-        ...(result.diagnostics ? { diagnostics: true } : {}), ...(result.pin === undefined ? {} : { pin: result.pin }) };
+        ...(result.pin === undefined ? {} : { pin: result.pin }) };
       if (status.locked) {
         for (const [id, operation] of active) if (becameLocked || operation.approved) active.delete(id);
       }
@@ -269,40 +270,39 @@ async function otpMatches(context: BrowserContext): Promise<MatchesReply> {
 }
 /** Ask the host how many saved logins match this frame URL. Only a number
  * comes back. It is never stored or logged. */
-async function count(context: BrowserContext): Promise<CountReply> {
+async function count(context: BrowserContext): Promise<{ reply: CountReply; otp: boolean }> {
   try {
     const state = await refreshStatus();
-    if (!state.available) return { code: 'native-unavailable' };
-    if (!registry.matches(context)) return { code: 'stale-document' };
-    if (state.locked) return { code: 'vault-locked' };
+    if (!state.available) return { reply: { code: 'native-unavailable' }, otp: false };
+    if (!registry.matches(context)) return { reply: { code: 'stale-document' }, otp: false };
+    if (state.locked) return { reply: { code: 'vault-locked' }, otp: false };
     // OTP mode counts only the items with a one-time code.
     const frame = await collectFrame(context);
     const group = frame ? popupGroup({ context, groups: frame.groups, inputs: frame.inputs }, LIST_FLOWS) : null;
     if (group?.flow === 'otp-challenge') {
       const response = await native.request({ type: 'native-match', context, frameUrl: await frameUrl(context) });
-      if (!registry.matches(context)) return { code: 'stale-document' };
-      if (response.type === 'native-matches') return { count: response.items.filter((item) => item.hasTotp === true).length };
-      if (response.type === 'native-error' && SAFE_CODE.test(response.code)) return { code: response.code };
-      return { code: 'native-unavailable' };
+      if (!registry.matches(context)) return { reply: { code: 'stale-document' }, otp: false };
+      if (response.type === 'native-matches') return { reply: { count: response.items.filter((item) => item.hasTotp === true).length }, otp: true };
+      if (response.type === 'native-error' && SAFE_CODE.test(response.code)) return { reply: { code: response.code }, otp: false };
+      return { reply: { code: 'native-unavailable' }, otp: false };
     }
     const response = await native.request({ type: 'native-count', context, frameUrl: await frameUrl(context) });
-    if (!registry.matches(context)) return { code: 'stale-document' };
-    if (response.type === 'native-count') return { count: response.count };
-    if (response.type === 'native-error' && SAFE_CODE.test(response.code)) return { code: response.code };
+    if (!registry.matches(context)) return { reply: { code: 'stale-document' }, otp: false };
+    if (response.type === 'native-count') return { reply: { count: response.count }, otp: false };
+    if (response.type === 'native-error' && SAFE_CODE.test(response.code)) return { reply: { code: response.code }, otp: false };
   } catch { /* Fall through to the fixed unavailable code. */ }
-  return { code: 'native-unavailable' };
+  return { reply: { code: 'native-unavailable' }, otp: false };
 }
 /** Fill once for the item the user picked. The item must be in a fresh host
  * list for this exact context. The page never chooses the item or the context. */
-async function activate(context: BrowserContext, groupHandle: string, itemId: string, manualPlan?: FillPlan): Promise<FillOutcome> {
+async function activate(context: BrowserContext, groupHandle: string, itemId: string): Promise<FillOutcome> {
   if (active.has(key(context))) return { status: 'abstained', reason: 'operation-in-progress' };
-  const operation: ActiveOperation = { context, operationId: manualPlan?.operationId ?? token(), grantId: null, approved: false };
+  const operation: ActiveOperation = { context, operationId: token(), grantId: null, approved: false };
   active.set(key(context), operation);
   const fresh = (): void => {
     if (active.get(key(context)) !== operation || !registry.matches(context)) throw new Error('stale-document');
   };
   let phase = 'status';
-  let used: FillPlan | null = null;
   let result: FillOutcome | null = null;
   try {
     const state = await refreshStatus();
@@ -313,15 +313,14 @@ async function activate(context: BrowserContext, groupHandle: string, itemId: st
     assertListed(listed, itemId);
     fresh();
     phase = 'plan';
-    const selected = manualPlan ? null : planReply(await send(context, { type: 'plan', groupHandle, operationId: operation.operationId }));
-    let plan = manualPlan ?? selected!.plan;
+    const selected = planReply(await send(context, { type: 'plan', groupHandle, operationId: operation.operationId }));
+    let plan = selected.plan;
     // True when an assigned field got its role from Jev. Dux then says so.
-    const jev = selected?.jev ?? { used: false, save: [] };
+    const jev = selected.jev;
     if (plan.operationId !== operation.operationId || plan.groupHandle !== groupHandle || !sameContext(context, { ...plan.document, tabId: context.tabId, frameId: context.frameId })) throw new Error('stale-document');
-    // Version 1 fills saved logins and manual single fields. Password creation and change are not offered.
+    // Version 1 fills saved logins only. Password creation and change are not offered.
     assertFillable(plan.operation);
     plan = { ...plan, planDigest: await digest(plan) };
-    used = plan;
     fresh();
     phase = 'prepare';
     const prepared = record(await send(context, { type: 'prepare', plan }), ['status', 'reason']);
@@ -369,8 +368,6 @@ async function activate(context: BrowserContext, groupHandle: string, itemId: st
     result = { status: 'abstained', reason: error instanceof Error && SAFE_CODE.test(error.message) ? error.message : 'native-unavailable' };
     return result;
   } finally {
-    // One event for every fill: how it ended and where it stopped. Roles, not handles.
-    if (result) diagFill(context, used, result, phase === 'report' ? 'commit' : phase);
     if (active.get(key(context)) === operation) active.delete(key(context));
     if (operation.grantId) void cancelOperation(operation);
     void send(context, { type: 'cancel', operationId: operation.operationId }).catch(() => {});
@@ -387,18 +384,6 @@ async function saveJevRules(context: BrowserContext, definitions: readonly RuleD
     }
     await updateRules();
   } catch { /* No mapping is saved. */ }
-}
-const diagLimiter = new DiagLimiter();
-/** Send one diagnostic event, if the host asked for them. A private window sends none: its
- * origins stay out of the host journal. A bad or late event is dropped. */
-function reportDiag(context: BrowserContext, body: unknown): void {
-  const event = workerEvent({ state: status, incognitoContext: chrome.extension.inIncognitoContext, context, body, limiter: diagLimiter, now: Date.now() });
-  if (event) void native.request({ type: 'native-diag', diag: event }).catch(() => {});
-}
-function diagFill(context: BrowserContext, plan: FillPlan | null, outcome: FillOutcome, phase: string): void {
-  const written = outcome.status === 'filled' || outcome.status === 'partial' ? new Set(outcome.completedHandles) : new Set<string>();
-  reportDiag(context, { kind: 'fill', status: outcome.status, reason: outcome.status === 'filled' ? null : diagCode(outcome.reason),
-    phase, roles: (plan?.assignments ?? []).filter((assignment) => written.has(assignment.handle)).map((assignment) => assignment.role), targets: plan?.assignments.length ?? 0 });
 }
 const asking = new Set<string>();
 /** Ask Jev about the inputs of one frame. This runs only after a click in the toolbar popup.
@@ -481,7 +466,7 @@ async function snapshot(): Promise<PopupSnapshot> {
 chrome.runtime.onMessage.addListener((raw: unknown, sender, respond) => {
   if (sender.id !== chrome.runtime.id) return false;
   void (async () => {
-    const v = record(raw, ['version', 'type', 'nonce', 'groupHandle', 'context', 'definition', 'id', 'itemId', 'role', 'selectionId', 'overwrite', 'event']);
+    const v = record(raw, ['version', 'type', 'nonce', 'groupHandle', 'context', 'itemId']);
     if (v.version !== EXTENSION_VERSION) throw new Error('invalid-version');
     if (isPopup(sender)) {
       if (v.type === 'snapshot') return snapshot();
@@ -491,47 +476,6 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, respond) => {
       if (v.type === 'activate') {
         const picked = parsePopupActivate(raw);
         return activate(await selectedContext(picked.context), picked.groupHandle, picked.itemId);
-      }
-      if (v.type === 'manual-preview') {
-        const request = parseManualPreview(raw);
-        const context = await selectedContext(request.context);
-        const data = record(await send(context, { type: 'manual-field' }), ['field']);
-        const field = parseFieldObservation(data.field);
-        const { tabId: _tab, frameId: _frame, ...document } = context;
-        const preview = manual.prepare({ document, field, role: request.role, source: request.source, overwrite: request.overwrite, now: Date.now() });
-        selections.set(preview.selectionId, context);
-        return preview;
-      }
-      if (v.type === 'manual-confirm') {
-        // The item ID is required. Parse it before the selection is used up.
-        const confirm = parseManualConfirm(raw);
-        const context = selections.get(confirm.selectionId);
-        selections.delete(confirm.selectionId);
-        if (!context) throw new Error('selection-unavailable');
-        await selectedContext(context);
-        const data = record(await send(context, { type: 'manual-field' }), ['field']);
-        const { tabId: _tab, frameId: _frame, ...document } = context;
-        const plan = manual.confirm(confirm.selectionId, { document, field: parseFieldObservation(data.field), now: Date.now() }, { operationId: token(), planDigest: 'pending' });
-        return activate(context, plan.groupHandle, confirm.itemId, plan);
-      }
-      if (v.type === 'mappings-inspect') return { mappings: await mappings.inspect((await currentTab()).incognito) };
-      if (v.type === 'mapping-save') {
-        const tab = await currentTab();
-        const definition = parseRuleDefinition(v.definition);
-        const top = await chrome.webNavigation.getFrame({ tabId: tab.id!, frameId: 0 });
-        if (!top || new URL(top.url).origin !== definition.rule.exactOrigin) throw new Error('mapping-origin-mismatch');
-        const recipients = [...contexts.values()].filter((context) => context.tabId === tab.id && context.privateContext === tab.incognito
-          && context.topOrigin === definition.rule.exactOrigin && context.frameOrigin === (definition.rule.frameOrigin ?? definition.rule.exactOrigin));
-        if (recipients.length !== 1) throw new Error('mapping-frame-not-unique');
-        const preview = record(await send(recipients[0]!, { type: 'preview-rule', definition }), ['state']);
-        if (preview.state !== 'targeted' || !registry.matches(recipients[0]!)) throw new Error('mapping-target-not-unique');
-        await mappings.save(definition, tab.incognito); await updateRules(); return { ok: true };
-      }
-      if (v.type === 'mapping-delete' || v.type === 'mapping-disable') {
-        const privateContext = (await currentTab()).incognito;
-        if (v.type === 'mapping-delete') await mappings.remove(text(v.id), privateContext);
-        else await mappings.disable(text(v.id), privateContext);
-        await updateRules(); return { ok: true };
       }
       if (v.type === 'lock') {
         await refreshStatus();
@@ -553,7 +497,6 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, respond) => {
       return { context, status, rules: await rulesFor(context) };
     }
     const context = registered(sender);
-    if (v.type === 'diag') { record(raw, ['version', 'type', 'event']); reportDiag(context, v.event); return { ok: true }; }
     record(raw, ['version', 'type']);
     if (v.type === 'unregister') { registry.unregister(context); return { ok: true }; }
     if (v.type === 'status') return refreshStatus();

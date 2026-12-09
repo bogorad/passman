@@ -37,7 +37,7 @@ two wire protocols. This catalog covers all three components.
   [Packaging](extension/packaging/README.md) explains how to build and load it,
   and the native host manifest.
 - [Broker README](broker/README.md) describes the broker service, the relay,
-  the `passsman/7` native protocol, the `passman-dux/5` Dux socket wire format,
+  the `passsman/8` native protocol, the `passman-dux/5` Dux socket wire format,
   adapters, the PIN helper and the synthetic hosts.
 - [Dux plugin](dux/README.md) is the user interface for the Dux bar. It shows
   the vault icon, the fill approval and the vault explorer. Its derived files

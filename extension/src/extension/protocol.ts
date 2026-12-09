@@ -2,7 +2,7 @@ import { parseBrowserContext, parseFillPlan, type AuthFlow, type BrowserContext,
 import { diagCode, itemText, MAX_MATCH_ITEMS, type MatchItem, type PinState } from '../contracts/broker.js';
 import { parseRuleDefinition, type RuleDefinition } from '../rules/index.js';
 
-export const EXTENSION_VERSION = 'passsman-extension/1';
+export const EXTENSION_VERSION = 'passsman-extension/2';
 /** Exact text for a locked vault. The em dash is U+2014. */
 export const LOCKED_LINE = 'Vault locked — click the Passman icon in the Dux bar';
 export const EMPTY_LINE = 'No saved logins for this site';
@@ -13,8 +13,7 @@ export const OTP_DELIVERED_HINT = 'This page may expect a code from SMS or e-mai
 export const PIN_NEEDED_HINT = 'Dux will ask for your vault PIN.';
 /** A name list for one site, or one fixed error code. Names live in memory only. */
 export type MatchesReply = { readonly items: readonly MatchItem[] } | { readonly code: string };
-/** `diagnostics` is true when the host asked for diagnostic events. Absent means off. */
-export interface Status { readonly available: boolean; readonly locked: boolean; readonly expiresAt: number | null; readonly code: string; readonly diagnostics?: boolean; readonly pin?: PinState }
+export interface Status { readonly available: boolean; readonly locked: boolean; readonly expiresAt: number | null; readonly code: string; readonly pin?: PinState }
 export const UNAVAILABLE: Status = { available: false, locked: true, expiresAt: null, code: 'native-unavailable' };
 /** `identifier` is true when the group has a visible username or email field. */
 export interface GroupSummary {
@@ -103,13 +102,11 @@ export function text(value: unknown, max = 512): string {
   return value;
 }
 export function parseStatus(value: unknown): Status {
-  const v = record(value, ['available', 'locked', 'expiresAt', 'code', 'diagnostics', 'pin']);
-  if (v.diagnostics !== undefined && typeof v.diagnostics !== 'boolean') throw new TypeError('invalid-status');
+  const v = record(value, ['available', 'locked', 'expiresAt', 'code', 'pin']);
   if (typeof v.available !== 'boolean' || typeof v.locked !== 'boolean' || !(v.expiresAt === null || Number.isSafeInteger(v.expiresAt))) throw new TypeError('invalid-status');
   if (!v.available && !v.locked) throw new TypeError('invalid-status');
   if (v.pin !== undefined && v.pin !== 'needed' && v.pin !== 'given') throw new TypeError('invalid-status');
-  return { available: v.available, locked: v.locked, expiresAt: v.expiresAt as number | null, code: text(v.code, 96),
-    ...(v.diagnostics === true ? { diagnostics: true } : {}), ...(v.pin === undefined ? {} : { pin: v.pin }) };
+  return { available: v.available, locked: v.locked, expiresAt: v.expiresAt as number | null, code: text(v.code, 96), ...(v.pin === undefined ? {} : { pin: v.pin }) };
 }
 export function parseContextResponse(value: unknown): { context: BrowserContext; status: Status; rules: readonly unknown[] } {
   const v = record(value, ['context', 'status', 'rules']);
@@ -161,30 +158,7 @@ export function parsePopupActivate(raw: unknown): { context: unknown; groupHandl
   return { context: v.context, groupHandle: text(v.groupHandle), itemId: itemText(v.itemId) };
 }
 
-/** Manual single-field fill in version 1 has two sources only: username and
- * saved password. There is no one-time-code source. */
-export type ManualRole = 'username' | 'email-identifier' | 'current-password';
-export type ManualSource = 'username' | 'saved-password';
-export function manualSource(role: string): ManualSource {
-  if (role === 'username' || role === 'email-identifier') return 'username';
-  if (role === 'current-password') return 'saved-password';
-  throw new TypeError('unsupported-role');
-}
-export function parseManualPreview(raw: unknown): { context: unknown; role: ManualRole; source: ManualSource; overwrite: 'empty-only' | 'explicitly-approved' } {
-  const v = record(raw, ['version', 'type', 'context', 'role', 'overwrite']);
-  if (v.version !== EXTENSION_VERSION || v.type !== 'manual-preview') throw new TypeError('invalid-message');
-  const role = text(v.role, 64);
-  const source = manualSource(role);
-  if (v.overwrite !== 'empty-only' && v.overwrite !== 'explicitly-approved') throw new TypeError('invalid-overwrite');
-  return { context: v.context, role: role as ManualRole, source, overwrite: v.overwrite };
-}
-/** The item ID is required. A confirm without it is rejected. */
-export function parseManualConfirm(raw: unknown): { selectionId: string; itemId: string } {
-  const v = record(raw, ['version', 'type', 'selectionId', 'itemId']);
-  if (v.version !== EXTENSION_VERSION || v.type !== 'manual-confirm') throw new TypeError('invalid-message');
-  return { selectionId: text(v.selectionId, 128), itemId: itemText(v.itemId) };
-}
-/** Version 1 fills saved logins and manual single fields. It never creates or changes a password. */
+/** Version 1 fills saved logins only. It never creates or changes a password. */
 export function assertFillable(operation: string): void {
   if (operation === 'generate-new-password' || operation === 'change-password') throw new Error('unsupported-operation');
 }

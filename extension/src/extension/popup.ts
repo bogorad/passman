@@ -1,12 +1,11 @@
-import { EXTENSION_VERSION, OTP_DELIVERED_HINT, OTP_EMPTY_LINE, OTP_ROW_PREFIX, PIN_NEEDED_HINT, explain, explainOutcome, jevLine, jevOffered, jevSignInLine, parseJevReply, parseMatchesReply, parseOutcome, parseStatus, popupGroup, type FrameSummary, type PopupSnapshot } from './protocol.js';
-import type { ManualPreview } from '../rules/manual.js';
+import { EMPTY_LINE, EXTENSION_VERSION, OTP_DELIVERED_HINT, OTP_EMPTY_LINE, OTP_ROW_PREFIX, PIN_NEEDED_HINT, explain, explainOutcome, jevLine, jevOffered, jevSignInLine, matchesLine, parseJevReply, parseMatchesReply, parseOutcome, parseStatus, popupGroup, type FrameSummary, type PopupSnapshot, type Status } from './protocol.js';
 import { renderMatches } from './matches-ui.js';
-import { installMappingUI } from './mapping-ui.js';
 
-const status = document.getElementById('status')!;
+const statusView = document.getElementById('status')!;
 const forms = document.getElementById('forms')!;
 const jev = document.getElementById('jev')!;
 const jevNote = document.getElementById('jev-note')!;
+const vaultState = document.getElementById('vault-state')!;
 /** The last Ask Jev answer. It is plain text. It stays until the next ask or refresh. */
 let jevLines: string[] = [];
 const refresh = document.getElementById('refresh') as HTMLButtonElement;
@@ -18,13 +17,6 @@ let pendingState = false;
  * reload must hide a stale list: a lock or a lost host. A benign PIN change
  * keeps the fill result on screen. */
 let pendingStatus: unknown = null;
-let current: PopupSnapshot | null = null;
-let manualSelection: ManualPreview | null = null;
-const manualFrame = document.getElementById('manual-frame') as HTMLSelectElement;
-const manualRole = document.getElementById('manual-role') as HTMLSelectElement;
-const manualOverwrite = document.getElementById('manual-overwrite') as HTMLInputElement;
-const manualDetail = document.getElementById('manual-detail')!;
-const manualList = document.getElementById('manual-list')!;
 /** Version 1 fills saved logins only. Password creation and change are not offered. */
 const fillable = new Set(['login', 'identifier-first', 'reauthentication']);
 /** A frame offers a list when it has one of these flows. OTP challenge is the
@@ -36,17 +28,80 @@ function send(body: Readonly<Record<string, unknown>>): Promise<unknown> {
   return chrome.runtime.sendMessage({ version: EXTENSION_VERSION, ...body });
 }
 
-async function pick(context: unknown, groupHandle: string, itemId: string): Promise<void> {
+function setStatus(text: string, level: 'info' | 'error' | 'warning'): void {
+  statusView.textContent = text;
+  statusView.className = text ? `notice notice-${level}` : 'notice';
+}
+
+/** A centred state screen, like the Dux StatusScreen: one icon and one line in
+ * the main content area, used when there is no list to show. */
+function renderState(text: string, level: 'info' | 'error' | 'warning' = 'info'): void {
+  const state = document.createElement('p');
+  state.setAttribute('role', 'status');
+  state.className = level === 'info' ? 'state' : `state state-${level}`;
+  state.textContent = text;
+  forms.append(state);
+}
+
+/** Put keyboard focus on the first list row, like the Dux list. A call while
+ * the popup window is not yet focused does not stick in Chromium, so this also
+ * runs when the window gains focus and on the next frame. */
+function focusFirstRow(): void {
+  const row = forms.querySelector('[role="option"]') as HTMLElement | null;
+  if (row && document.activeElement !== row) row.focus();
+}
+
+function vaultLabel(state: Status): string {
+  if (!state.available) return 'Passman host not available';
+  if (state.locked) return 'Vault locked';
+  if (state.pin === 'needed') return 'PIN needed';
+  return 'Ready';
+}
+
+function applyVaultState(value: unknown): void {
+  try { vaultState.textContent = vaultLabel(parseStatus(value)); } catch { /* Keep the last label. */ }
+}
+
+/** The waiting and result view, like the Dux approval screen. */
+function renderWaiting(name: string, site: string, result: string | null, ok: boolean): void {
+  const view = document.createElement('div');
+  view.className = 'waiting';
+  if (result === null) {
+    const spinner = document.createElement('div');
+    spinner.className = 'spinner';
+    spinner.setAttribute('aria-hidden', 'true');
+    view.append(spinner);
+  }
+  const title = document.createElement('h2');
+  title.textContent = name;
+  const where = document.createElement('p');
+  where.textContent = site;
+  view.append(title, where);
+  if (result !== null) {
+    const line = document.createElement('p');
+    line.className = ok ? 'waiting-result' : 'waiting-result notice-error';
+    line.textContent = result;
+    view.append(line);
+  }
+  forms.replaceChildren(view);
+}
+
+async function pick(context: unknown, groupHandle: string, itemId: string, name: string, site: string): Promise<void> {
   if (busy) return;
   busy = true;
   // The list is dropped as soon as a row is picked. Only the result stays.
-  forms.replaceChildren();
-  status.textContent = 'Waiting for approval in Dux Shell…';
+  renderWaiting(name, site, null, false);
+  setStatus('Waiting for approval in Dux Shell…', 'info');
   try {
     const outcome = parseOutcome(await send({ type: 'activate', context, groupHandle, itemId }));
-    status.textContent = explainOutcome(outcome);
-  } catch { status.textContent = explain('native-unavailable'); }
-  finally { endBusy(); }
+    const ok = outcome.status === 'filled';
+    const line = explainOutcome(outcome);
+    setStatus(line, ok ? 'info' : 'error');
+    renderWaiting(name, site, line, ok);
+  } catch {
+    setStatus(explain('native-unavailable'), 'error');
+    renderWaiting(name, site, explain('native-unavailable'), false);
+  } finally { endBusy(); }
 }
 
 /** End a busy action and apply a state push that arrived during it. */
@@ -65,7 +120,7 @@ async function askJev(frame: FrameSummary): Promise<void> {
   if (busy) return;
   busy = true;
   jev.replaceChildren();
-  jevNote.textContent = 'Asking Jev…';
+  setJevNote('Asking Jev…');
   try {
     const reply = parseJevReply(await send({ type: 'ask-jev', context: frame.context }));
     jevLines = 'code' in reply ? [explain(reply.code)] : [jevLine(reply), jevSignInLine(reply.signIn)];
@@ -74,12 +129,18 @@ async function askJev(frame: FrameSummary): Promise<void> {
   await load();
 }
 
+function setJevNote(text: string): void {
+  jevNote.textContent = text;
+  jevNote.className = text ? 'notice notice-info' : 'notice';
+}
+
 function renderJev(frames: readonly FrameSummary[]): void {
   jev.replaceChildren();
   for (const frame of frames) {
     if (!jevOffered(frame, fillable)) continue;
     const button = document.createElement('button');
     button.type = 'button';
+    button.className = 'app-button';
     button.textContent = frame.context.frameOrigin === frame.context.topOrigin ? 'Ask Jev' : `Ask Jev — ${frame.context.frameOrigin}`;
     button.title = 'Send the field names and labels of this page to Jev. No field value and no address is sent.';
     button.addEventListener('click', () => { void askJev(frame); });
@@ -94,22 +155,15 @@ function renderJev(frames: readonly FrameSummary[]): void {
 }
 
 async function load(): Promise<void> {
-  status.textContent = '';
+  setStatus('', 'info');
   forms.replaceChildren();
   jev.replaceChildren();
-  jevNote.textContent = jevLines.join('\n');
+  setJevNote(jevLines.join('\n'));
   try {
     const snapshot = await send({ type: 'snapshot' }) as PopupSnapshot;
-    current = snapshot;
-    manualFrame.replaceChildren();
-    for (const frame of snapshot.frames) {
-      const option = document.createElement('option');
-      option.value = String(frame.context.frameId);
-      option.textContent = frame.context.frameOrigin;
-      manualFrame.append(option);
-    }
     const state = parseStatus(snapshot.status);
-    if (!state.available) { status.textContent = explain('native-unavailable'); return; }
+    vaultState.textContent = vaultLabel(state);
+    if (!state.available) { renderState(explain('native-unavailable'), 'error'); return; }
     let shown = false;
     let ambiguous = false;
     for (const frame of snapshot.frames) {
@@ -119,38 +173,54 @@ async function load(): Promise<void> {
         continue;
       }
       shown = true;
-      const section = document.createElement('section');
-      const title = document.createElement('h2');
       const suffix = frame.context.frameOrigin === frame.context.topOrigin ? '' : ` — ${frame.context.frameOrigin}`;
+      const site = frame.context.frameOrigin;
+      const otp = group.flow === 'otp-challenge';
+      const reply = parseMatchesReply(await send({ type: otp ? 'otp-matches' : 'matches', context: frame.context }));
+      const stateLine = 'code' in reply ? matchesLine(reply) : reply.items.length === 0 ? (otp ? OTP_EMPTY_LINE : EMPTY_LINE) : null;
+      if (stateLine !== null) {
+        // No list for this frame: show it as a centred state screen instead of
+        // an empty section, as the Dux StatusScreen does.
+        const level = 'code' in reply ? (reply.code === 'vault-locked' ? 'warning' : 'error') : 'info';
+        renderState(stateLine, level);
+        continue;
+      }
+      const section = document.createElement('section');
+      section.className = 'card';
+      const title = document.createElement('h2');
       const body = document.createElement('div');
-      if (group.flow === 'otp-challenge') {
+      if (otp) {
         title.textContent = `One-time code${suffix}`;
-        const reply = parseMatchesReply(await send({ type: 'otp-matches', context: frame.context }));
         renderMatches(document, body, reply, {
           labelPrefix: OTP_ROW_PREFIX,
           emptyLine: OTP_EMPTY_LINE,
-          onPick: (itemId) => { void pick(frame.context, group.groupHandle, itemId); },
+          onPick: (itemId) => {
+            const name = 'items' in reply ? reply.items.find((item) => item.id === itemId)?.name ?? '' : '';
+            void pick(frame.context, group.groupHandle, itemId, name, site);
+          },
           onClose: () => window.close(),
         });
         section.append(title, body);
         if (group.delivered) {
           const hint = document.createElement('p');
-          hint.className = 'hint';
+          hint.className = 'hint warning';
           hint.textContent = OTP_DELIVERED_HINT;
           section.append(hint);
         }
       } else {
         title.textContent = `${flowNames[group.flow] ?? 'Sign in'}${suffix}`;
-        const reply = parseMatchesReply(await send({ type: 'matches', context: frame.context }));
         renderMatches(document, body, reply, {
-          onPick: (itemId) => { void pick(frame.context, group.groupHandle, itemId); },
+          onPick: (itemId) => {
+            const name = 'items' in reply ? reply.items.find((item) => item.id === itemId)?.name ?? '' : '';
+            void pick(frame.context, group.groupHandle, itemId, name, site);
+          },
           onClose: () => window.close(),
         });
         section.append(title, body);
       }
       forms.append(section);
     }
-    if (!shown) status.textContent = explain(ambiguous ? 'ambiguous-group' : 'no-authentication-group');
+    if (!shown) renderState(explain(ambiguous ? 'ambiguous-group' : 'no-authentication-group'), 'error');
     if (state.pin === 'needed') {
       const hint = document.createElement('p');
       hint.className = 'hint';
@@ -158,51 +228,26 @@ async function load(): Promise<void> {
       forms.append(hint);
     }
     renderJev(snapshot.frames);
-  } catch { status.textContent = explain('missing-permission'); }
+    // Keyboard focus starts on the first row, the Dux list behaviour.
+    // Up/Down/Home/End move from there.
+    focusFirstRow();
+    requestAnimationFrame(focusFirstRow);
+  } catch { renderState(explain('missing-permission'), 'error'); }
 }
 
-installMappingUI(document.getElementById('mappings')!, (body) => send(body));
 refresh.addEventListener('click', () => { jevLines = []; void load(); });
+// When the popup window gains focus, put keyboard focus on the first row.
+window.addEventListener('focus', focusFirstRow);
 // The worker pushes a vault state change. Reload the view so the locked line,
 // the PIN hint and the list follow the pushed state without a page reload.
 chrome.runtime.onMessage.addListener((raw: unknown) => {
   if (!raw || typeof raw !== 'object' || (raw as { type?: unknown }).type !== 'state') return;
   pendingStatus = (raw as { status?: unknown }).status;
+  applyVaultState(pendingStatus);
   if (busy) pendingState = true; else void load();
 });
+// Escape closes the popup when a row is not handling it (Dux Back behaviour).
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && !event.defaultPrevented) window.close();
+});
 void load();
-
-function resetManual(): void {
-  manualSelection = null; manualDetail.textContent = ''; manualList.replaceChildren();
-}
-/** Manual single field: preview without values, then pick a name, then confirm. */
-document.getElementById('manual-preview')!.addEventListener('click', () => { void (async () => {
-  if (busy) return;
-  resetManual();
-  const frame = current?.frames.find((item) => item.context.frameId === Number(manualFrame.value));
-  if (!frame) { manualDetail.textContent = 'Select a field in a supported page first.'; return; }
-  try {
-    const preview = await send({ type: 'manual-preview', context: frame.context, role: manualRole.value,
-      overwrite: manualOverwrite.checked ? 'explicitly-approved' : 'empty-only' }) as ManualPreview;
-    if (!preview.selectionId) { manualDetail.textContent = 'The selected field does not match that role, or has changed.'; return; }
-    manualSelection = preview;
-    manualDetail.textContent = `${preview.role} in ${preview.frameOrigin}, inside ${preview.topOrigin}. ${preview.overwrite === 'empty-only' ? 'Existing values will be kept.' : 'The existing value will be replaced after host approval.'}`;
-    const reply = parseMatchesReply(await send({ type: 'matches', context: frame.context }));
-    renderMatches(document, manualList, reply, {
-      onPick: (itemId) => { void confirmManual(itemId); },
-      onClose: () => window.close(),
-    });
-  } catch { resetManual(); manualDetail.textContent = 'The selected field does not match that role, or has changed.'; }
-})(); });
-async function confirmManual(itemId: string): Promise<void> {
-  const selected = manualSelection;
-  if (busy || !selected) return;
-  busy = true; manualSelection = null; manualList.replaceChildren();
-  manualDetail.textContent = 'Waiting for approval in Dux Shell…';
-  try {
-    const result = parseOutcome(await send({ type: 'manual-confirm', selectionId: selected.selectionId, itemId }));
-    manualDetail.textContent = explainOutcome(result);
-  } catch { manualDetail.textContent = explain('native-unavailable'); }
-  finally { endBusy(); }
-}
-for (const control of [manualFrame, manualRole, manualOverwrite]) control.addEventListener('change', resetManual);

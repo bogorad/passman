@@ -96,8 +96,6 @@ type Config struct {
 	// Logf writes one broker log line. Nil prints to stderr. A line never holds
 	// a secret, a one-time code or an item name.
 	Logf func(format string, args ...any)
-	// Diagnostics turns on the native-diag events. The host config sets it.
-	Diagnostics bool
 	// Jev answers native-ask-jev. Nil refuses the request.
 	Jev JevAsker
 	// Mappings stores the field mappings. Nil refuses the mapping requests.
@@ -152,8 +150,6 @@ type Session struct {
 	// continuations maps a tab ID to its one-time code continuation. At most
 	// one continuation for each (session, tab ID). Guarded by broker.mu.
 	continuations map[int64]*continuation
-	// diagTimes holds the times of the recent diagnostic events. Guarded by broker.mu.
-	diagTimes []time.Time
 }
 
 // continuation is one saved one-time code approval for a login fill with two
@@ -257,7 +253,6 @@ func (s *Session) Handle(ctx context.Context, r Request) Response {
 		b.refresh(ctx)
 		result.Type = "native-status"
 		result.Lock = b.state(ctx)
-		result.Diagnostics = b.config.Diagnostics
 		result.Pin = b.pinString()
 		return result
 	}
@@ -274,13 +269,11 @@ func (s *Session) Handle(ctx context.Context, r Request) Response {
 		b.refresh(ctx)
 		result.Type = "native-status"
 		result.Lock = b.state(ctx)
-		result.Diagnostics = b.config.Diagnostics
 		result.Pin = b.pinString()
 	case "native-status":
 		b.refresh(ctx)
 		result.Type = "native-status"
 		result.Lock = b.state(ctx)
-		result.Diagnostics = b.config.Diagnostics
 		result.Pin = b.pinString()
 	case "native-unlock":
 		return reject("unsupported-operation")
@@ -298,11 +291,6 @@ func (s *Session) Handle(ctx context.Context, r Request) Response {
 		}
 		result.Type = "native-count"
 		result.Count = n
-	case "native-diag":
-		if code := s.handleDiag(*r.Diag); code != "" {
-			return reject(code)
-		}
-		result.Type = "native-diagnosed"
 	case "native-ask-jev":
 		jev, code := s.askJev(ctx, r.Context.FrameOrigin, *r.Form)
 		if code != "" {

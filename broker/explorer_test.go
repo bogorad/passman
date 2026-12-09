@@ -519,7 +519,6 @@ func TestExplorerOpenSendsAllItemsWithAndWithoutSiteHint(t *testing.T) {
 	b := exBroker(t, r)
 	var logs logSink
 	b.config.Logf = logs.logf
-	b.config.Diagnostics = true
 	h := newDuxHarness(t)
 	b.AttachExplorer(h.d)
 	c := h.connect()

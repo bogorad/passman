@@ -4,6 +4,7 @@ import { matchesLine, type MatchesReply } from './protocol.js';
 export interface UiElement {
   textContent: string | null;
   type?: string;
+  className?: string;
   tabIndex?: number;
   hidden?: boolean;
   setAttribute(name: string, value: string): void;
@@ -49,6 +50,7 @@ export function renderMatches(document: UiDocument, container: UiElement, reply:
     row.type = 'button';
     row.tabIndex = -1;
     row.setAttribute('role', 'option');
+    row.className = options.labelPrefix ? 'option option-otp' : 'option option-login';
     row.textContent = `${options.labelPrefix ?? ''}${item.name}`;
     row.addEventListener('click', (event) => {
       if (!event.isTrusted) return;
@@ -60,6 +62,8 @@ export function renderMatches(document: UiDocument, container: UiElement, reply:
   rows.forEach((row, index) => row.addEventListener('keydown', (event) => {
     if (event.key === 'ArrowDown') { event.preventDefault(); focusRow((index + 1) % rows.length); }
     else if (event.key === 'ArrowUp') { event.preventDefault(); focusRow((index + rows.length - 1) % rows.length); }
+    else if (event.key === 'Home') { event.preventDefault(); focusRow(0); }
+    else if (event.key === 'End') { event.preventDefault(); focusRow(rows.length - 1); }
     else if (event.key === 'Enter') {
       event.preventDefault(); event.stopPropagation();
       if (event.isTrusted) options.onPick(reply.items[index]!.id);

@@ -184,10 +184,10 @@ test('native-matches carries hasTotp as a boolean flag', () => {
 test('the native-status reply carries the PIN state', () => {
   const lock = { version: CONTRACT_VERSION, type: 'lock-state', locked: false, expiresAt: null };
   for (const pin of ['needed', 'given']) {
-    const response = { version: CONTRACT_VERSION, requestId: 'r', type: 'native-status', lock, diagnostics: false, pin };
+    const response = { version: CONTRACT_VERSION, requestId: 'r', type: 'native-status', lock, pin };
     assert.deepEqual(parseBrokerResponse(response), response);
   }
-  assert.throws(() => parseBrokerResponse({ version: CONTRACT_VERSION, requestId: 'r', type: 'native-status', lock, diagnostics: false, pin: 'maybe' }));
+  assert.throws(() => parseBrokerResponse({ version: CONTRACT_VERSION, requestId: 'r', type: 'native-status', lock, pin: 'maybe' }));
 });
 
 test('the no-totp code names a one-time code fill of an item without TOTP', () => {

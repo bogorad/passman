@@ -182,7 +182,7 @@ async function openPopup(session: BrowserSession, page: Page): Promise<Page> {
   return popup;
 }
 
-/** The popup name list. The manual field selects also contain option roles. */
+/** The popup name list. */
 function names(popup: Page) { return popup.locator('#forms'); }
 
 async function openPage(session: BrowserSession): Promise<Page> {
@@ -305,7 +305,7 @@ test('native: missing host shows the unavailable line and no list, and fills not
   try {
     const page = await openPage(session);
     const popup = await openPopup(session, page);
-    await expect(popup.locator('#status')).toHaveText(unavailable);
+    await expect(popup.locator('#forms [role=status]')).toHaveText(unavailable);
     await expect(names(popup).getByRole('option')).toHaveCount(0);
     await unchanged(page);
   } finally { await session.close(); }
@@ -370,6 +370,36 @@ test('native shim: the always-approve host fills after the pick despite disabled
   } finally { await session.close(); }
 });
 
+test('native: arrow, Home and End move between rows and Enter picks the focused row', async () => {
+  const session = await launch({ unlock: true, approve: true, multiple: true });
+  try {
+    const { page, popup } = await login(session);
+    const options = names(popup).getByRole('option');
+    await expect(options).toHaveCount(2);
+    await expect(options.first()).toBeFocused();
+    await options.first().press('ArrowDown');
+    await expect(options.nth(1)).toBeFocused();
+    await options.nth(1).press('Home');
+    await expect(options.first()).toBeFocused();
+    await options.first().press('End');
+    await expect(options.nth(1)).toBeFocused();
+    await options.nth(1).press('Enter');
+    await expect(popup.locator('#status')).toHaveText(filled);
+    await expect(page.locator('#user')).toHaveValue('synthetic-alt-user');
+  } finally { await session.close(); }
+});
+
+test('native: Escape closes the popup', async () => {
+  const session = await launch({ unlock: true, approve: true });
+  try {
+    const { popup } = await login(session);
+    await Promise.all([
+      popup.waitForEvent('close', { timeout: 5000 }),
+      popup.keyboard.press('Escape').catch(() => undefined),
+    ]);
+  } finally { await session.close(); }
+});
+
 // Ask Jev. The synthetic host answers with roles that it picks by input type only. It never
 // calls the real service. The page below has a form that the rules cannot read as a login.
 const opaqueForm = '<form id="gate"><h2>Zona</h2><label>Alfa<input id="fa" name="f1" type="text"></label>'
@@ -398,11 +428,6 @@ test('native: Ask Jev marks the fields, the pick fills with those roles, and the
     await expect(page.locator('#fb')).toHaveValue('synthetic-password-no-account');
     expect(await submitCount(page)).toBe(0);
     expect(await approvalCounts(session)).toEqual({ pinPrompts: 1, approvals: 1 });
-    // The fill used Jev roles, so the broker saved them as mappings. The list reads them from the broker.
-    await popup.getByText('Local field mappings').click();
-    await popup.getByRole('button', { name: 'Refresh mappings', exact: true }).click();
-    await expect(popup.locator('#mappings summary', { hasText: 'jev-' })).toHaveCount(2);
-    await expect(popup.locator('#mappings summary').first()).toContainText('jev-');
   } finally { await session.close(); }
 });
 
@@ -466,7 +491,7 @@ test('native: with the host missing, Ask Jev is not offered', async () => {
     const page = await openPage(session);
     await page.evaluate((markup) => { document.body.innerHTML = markup; }, opaqueForm);
     const popup = await openPopup(session, page);
-    await expect(popup.locator('#status')).toHaveText(unavailable);
+    await expect(popup.locator('#forms [role=status]')).toHaveText(unavailable);
     await expect(popup.getByRole('button', { name: 'Ask Jev', exact: true })).toHaveCount(0);
   } finally { await session.close(); }
 });

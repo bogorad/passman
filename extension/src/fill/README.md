@@ -6,7 +6,7 @@ opaque token locally. A serialized plan cannot recreate it. The current
 prepared state expires after two minutes. Commit, cancellation, destruction,
 or expiry retires it. It holds selected target identity and the overwrite
 baseline. Keep credential values out of observations, DOM attributes, event
-payloads, and diagnostics.
+payloads, and logs.
 
 After approval and before release, call `revalidate(prepared)` without values.
 It checks the retained targets, original baseline, current document, and
@@ -17,7 +17,7 @@ Commit repeats the checks after delivery.
 current `FieldObservation`, and current `GroupAssessment`. Recompute the
 group. For example, a change to a submitter's `.value` can change the flow
 without an attribute mutation. Re-resolve mappings in their original scope.
-Manual filling also needs a group with no blocking condition.
+A fill also needs a group with no blocking condition.
 
 The host owns matching, approval, and release. The content adapter checks
 that `isGrantActive` applies to the direct delivery being processed.
@@ -26,7 +26,7 @@ before focus, setters, or events. Replay fails. Document registration and
 host policy invalidate state after a restart.
 
 Values are keyed by approved handles. The set of handles must match the plan.
-A value source must match the field role, including in manual mode. The
+A value source must match the field role. The
 current library also validates generated-password confirmation and
 one-time-code payloads, in one field or in segmented slots. The one-time code
 fill (operation `otp`) is in version 1. Generation is outside version 1.

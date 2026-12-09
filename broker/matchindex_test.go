@@ -406,7 +406,7 @@ func TestFrameURLNeverLoggedStoredOrReturned(t *testing.T) {
 	if _, err := r.Matches(context.Background(), fixtureOrigin, "https://other.example.test/"+secret); err == nil || strings.Contains(err.Error(), secret) {
 		t.Fatal("error names the URL")
 	}
-	if _, err := decodeRequest([]byte(`{"version":"passsman/7","type":"native-match","requestId":"r","frameUrl":"`+frameURL+`#`+secret+`","context":{}}`), true); err == nil || strings.Contains(err.Error(), secret) {
+	if _, err := decodeRequest([]byte(`{"version":"passsman/8","type":"native-match","requestId":"r","frameUrl":"`+frameURL+`#`+secret+`","context":{}}`), true); err == nil || strings.Contains(err.Error(), secret) {
 		t.Fatal("decode error names the URL")
 	}
 	setRBWUnlocked(t, command, false)

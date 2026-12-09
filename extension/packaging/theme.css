@@ -1,0 +1,67 @@
+/* Dux theme tokens (Catppuccin Mocha + Mauve by default, Latte + Mauve in
+ * light). The values match the live Dux theme. Do not hard-code colors
+ * anywhere else. */
+:root {
+  color-scheme: dark;
+  --primary: #cba6f7;
+  --primary-text: #1e1e2e;
+  --primary-container: #55307f;
+  --secondary: #b4befe;
+  --surface-tint: #33293f;
+  --background: #1e1e2e;
+  --background-text: #cdd6f4;
+  --surface: #181825;
+  --surface-text: #cdd6f4;
+  --surface-variant: #1e1e2e;
+  --surface-variant-text: #a6adc8;
+  --surface-container: #1e1e2e;
+  --surface-container-high: #313244;
+  --surface-container-highest: #45475a;
+  --outline: #6c7086;
+  --error: #f38ba8;
+  --warning: #fab387;
+  --info: #89b4fa;
+
+  --space-xs: 4px;
+  --space-s: 8px;
+  --space-m: 12px;
+  --space-l: 16px;
+  --space-xl: 24px;
+
+  --radius-xs: 4px;
+  --radius-s: 8px;
+  --radius-m: 12px;
+  --radius-l: 16px;
+  --radius-xl: 28px;
+  --radius-full: 999px;
+
+  --font-small: 12px;
+  --font-medium: 14px;
+  --font-large: 16px;
+  --font-xlarge: 20px;
+  --font-family: "Google Sans Flex", "Google Sans", system-ui, sans-serif;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --primary: #8839ef;
+    --primary-text: #eff1f5;
+    --primary-container: #eadcff;
+    --secondary: #7287fd;
+    --surface-tint: #eadcff;
+    --background: #eff1f5;
+    --background-text: #4c4f69;
+    --surface: #e6e9ef;
+    --surface-text: #4c4f69;
+    --surface-variant: #eff1f5;
+    --surface-variant-text: #6c6f85;
+    --surface-container: #e6e9ef;
+    --surface-container-high: #ccd0da;
+    --surface-container-highest: #bcc0cc;
+    --outline: #9ca0b0;
+    --error: #d20f39;
+    --warning: #fe640b;
+    --info: #1e66f5;
+  }
+}

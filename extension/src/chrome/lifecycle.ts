@@ -11,23 +11,10 @@ export interface LifecycleSnapshot {
   readonly pending: boolean;
   readonly scanStats: { readonly visited: number; readonly slices: number; readonly maxSliceVisits: number };
 }
-/** What the page changed, for diagnostics. Names and counts only: no text, no value. */
-export interface MutationDetail {
-  readonly type: "attributes" | "childList" | "characterData";
-  readonly tag: string;
-  readonly attribute: string | null;
-  readonly added: number;
-  readonly removed: number;
-  /** True when the change invalidated the document. False when it was seen and ignored. */
-  readonly relevant: boolean;
-}
 export interface LifecycleOptions {
   readonly document: Document;
   readonly onChange: (snapshot: LifecycleSnapshot) => void;
-  /** `detail` is set when a page change caused the invalidation. */
-  readonly onInvalidate?: (reason: InvalidationReason, detail?: MutationDetail) => void;
-  /** Called for a batch of page changes that did not invalidate anything. */
-  readonly onMutation?: (detail: MutationDetail) => void;
+  readonly onInvalidate?: (reason: InvalidationReason) => void;
   readonly probeShadowRoot?: ShadowProbe;
 }
 
@@ -198,8 +185,6 @@ export class DocumentLifecycle {
   private mutations(records: readonly MutationRecord[]): void {
     if (this.state !== "active" || records.length === 0) return;
     let relevant = false, rescan = false;
-    let first: MutationRecord | null = null, firstRelevant: MutationRecord | null = null;
-    let added = 0, removed = 0;
     // The value of each attribute before the whole batch. A framework can write a value and
     // write it back inside one batch. Only a net change counts.
     const initial = new Map<Node, Map<string, string | null>>();
@@ -215,9 +200,6 @@ export class DocumentLifecycle {
         const before = initial.get(record.target)?.get(record.attributeName);
         if (before !== undefined && sameAttribute(record.attributeName, (record.target as Element).getAttribute(record.attributeName), before)) continue;
       }
-      first ??= record;
-      if (record.type === "childList") { added += record.addedNodes.length; removed += record.removedNodes.length; }
-      const before = relevant;
       const element = record.target.nodeType === 1 ? record.target as Element : record.target.parentElement;
       if (record.type === "childList") {
         if (![...record.addedNodes, ...record.removedNodes].some((node) => !this.registry.isOwned(node))) continue;
@@ -241,22 +223,16 @@ export class DocumentLifecycle {
         // Referenced ARIA text may live outside a native form.
         if (element && (this.registry.references(element) || element.closest("h1,h2,h3,h4,legend"))) relevant = true;
       }
-      if (relevant && !before) firstRelevant = record;
     }
-    const shown = firstRelevant ?? first;
-    const detail: MutationDetail | undefined = shown ? {
-      type: shown.type, tag: ((shown.target.nodeType === 1 ? shown.target as Element : shown.target.parentElement)?.localName ?? "unknown").toLowerCase(),
-      attribute: shown.type === "attributes" ? shown.attributeName?.toLowerCase() ?? null : null, added, removed, relevant } : undefined;
-    if (relevant) this.invalidate("mutation", detail);
-    else if (detail) this.options.onMutation?.(detail);
+    if (relevant) this.invalidate("mutation");
     this.prune();
     if (relevant || rescan || this.registry.pending) this.schedule();
   }
 
-  private invalidate(reason: InvalidationReason, detail?: MutationDetail): void {
+  private invalidate(reason: InvalidationReason): void {
     this.revision++;
     this.changed = true;
-    this.options.onInvalidate?.(reason, detail);
+    this.options.onInvalidate?.(reason);
   }
 
   private prune(): void {

@@ -35,10 +35,6 @@ type HostConfig struct {
 	JevModel string `json:"jevModel"`
 	// JevMinConfidence is optional, from 0.5 to 1. Default: 0.8.
 	JevMinConfidence float64 `json:"jevMinConfidence"`
-	// Diagnostics is optional. When true the extension reports detection, fill
-	// and page-change events, and the broker writes one "diag:" journal line for
-	// each. The lines hold origins and fixed codes only.
-	Diagnostics bool `json:"diagnostics"`
 	// MappingsPath is optional. It is the absolute path of the field mappings
 	// file. Default: mappings.json next to AttemptsPath.
 	MappingsPath string `json:"mappingsPath"`
@@ -179,11 +175,8 @@ func RunHost(ctx context.Context, cfg HostConfig, relay, duxListener *net.UnixLi
 	// A corrupt mappings file is logged now and never replaced. Fills still work.
 	_ = mappings.Check()
 	jev := &JevClient{KeyFile: cfg.JevKeyFile, Model: cfg.JevModel, MinConfidence: cfg.JevMinConfidence, Logf: logf}
-	if cfg.Diagnostics {
-		jev.Diag = logf
-	}
 	clipboard := NewExecClipboard(cfg.WLCopy, cfg.Timeout, env)
-	b, err := New(Config{AllowedExtensions: map[string]bool{cfg.ExtensionOrigin: true}, Attempts: attempts, RequireSleepWatch: true, Logf: logf, Jev: jev, Mappings: mappings, Diagnostics: cfg.Diagnostics, Clipboard: clipboard}, backend, pin, dux)
+	b, err := New(Config{AllowedExtensions: map[string]bool{cfg.ExtensionOrigin: true}, Attempts: attempts, RequireSleepWatch: true, Logf: logf, Jev: jev, Mappings: mappings, Clipboard: clipboard}, backend, pin, dux)
 	if err != nil {
 		return err
 	}

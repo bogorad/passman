@@ -3,7 +3,12 @@ import type { CountReply } from './protocol.js';
 /** Locked vault. A lock emoji may not render in a Chrome badge, so a plain
  * "!" is used. */
 export const BADGE_LOCKED = '!';
-export const BADGE_COLOR = '#5f6368';
+/** Dux theme colors: primary for a match count, error for a locked vault,
+ * secondary for the OTP-mode count, and the Mocha background for the text. */
+export const BADGE_COUNT_COLOR = '#cba6f7';
+export const BADGE_LOCKED_COLOR = '#f38ba8';
+export const BADGE_OTP_COLOR = '#b4befe';
+export const BADGE_TEXT_COLOR = '#1e1e2e';
 export const BADGE_DEBOUNCE_MS = 300;
 
 /** Badge text for one tab. Counts above 99 show as "99+". Anything but a

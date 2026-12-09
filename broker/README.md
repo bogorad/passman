@@ -65,7 +65,6 @@ has these fields. `host.json` rejects unknown fields.
 | `jevModel` | Optional. The pinned Jev model. Default `jev-1.14.0`. |
 | `jevMinConfidence` | Optional. A number from 0.5 to 1. The lowest confidence of an accepted Jev choice. Default `0.8`. |
 | `mappingsPath` | Optional. Absolute path of the [field mappings file](#field-mappings). Default `mappings.json` in the directory of `attemptsPath`. |
-| `diagnostics` | Optional. `true` turns on the [diagnostic events](#diagnostics). Default `false`. |
 | `wlCopy` | Optional. Absolute path of `wl-copy`. When empty the broker looks it up on `PATH` at start. See [One-time code](#one-time-code-after-a-fill). |
 | `timeout` | Optional. Absolute path of `timeout`. When empty the broker looks it up on `PATH` at start. |
 
@@ -80,7 +79,7 @@ are checked, to find a vault change. See [Matching](#matching).
 
 The [Go protocol](protocol.go) and [TypeScript contract](../extension/src/contracts/broker.ts)
 define bounded UTF-8 JSON with a four-byte little-endian length prefix. The
-maximum frame is 64,000 bytes. The version string is `passsman/7`. Version 2 added `frameUrl`. Version 3 added `native-filled`. Version 4 added `native-ask-jev`, the mapping messages, `native-diag`, the `jevRoles` flag of `native-approve`, and `diagnostics` in `native-status`. Version 5 changed the explorer hint answer from an origin to the active tab URL without its fragment. Version 6 reports every detection group (max 8) with flow, candidates, blockers, context flags and field visibility. Version 7 adds `native-state`, `pin` in `native-status`, `hasTotp` in `native-matches` and the `no-totp` code. The broker
+maximum frame is 64,000 bytes. The version string is `passsman/8`. Version 2 added `frameUrl`. Version 3 added `native-filled`. Version 4 added `native-ask-jev`, the mapping messages, `native-diag`, the `jevRoles` flag of `native-approve`, and `diagnostics` in `native-status`. Version 5 changed the explorer hint answer from an origin to the active tab URL without its fragment. Version 6 reports every detection group (max 8) with flow, candidates, blockers, context flags and field visibility. Version 7 adds `native-state`, `pin` in `native-status`, `hasTotp` in `native-matches` and the `no-totp` code. Version 8 removes `native-diag`, the `diagnostics` flag of `native-status`, the diagnostic events and the `diagnostics` host config key. The broker
 rejects duplicate keys and unknown fields. It closes the connection on a
 malformed frame. Requests cannot carry a PIN, a command, a socket path, an
 approval flag, or credential values.
@@ -90,7 +89,7 @@ Request types from the extension:
 | Type | Use |
 | --- | --- |
 | `native-associate` | Start a session. The reply is `native-status`. |
-| `native-status` | The reply is `native-status` with `lock.locked` and `pin`. `lock.locked` is true when `rbw unlocked` fails. `pin` is `needed` or `given`. It also has `diagnostics`: true when the host config turns on [diagnostic events](#diagnostics). |
+| `native-status` | The reply is `native-status` with `lock.locked` and `pin`. `lock.locked` is true when `rbw unlocked` fails. `pin` is `needed` or `given`. |
 | `native-count` | Needs `context` and `frameUrl`. The reply is `native-count` with `count`, an integer from 0 to 10000. It uses the same match rule and empty-item filter as `native-match`. It needs no PIN and no Dux. The broker answers from the [match index](#matching), which it builds again only when the `rbw` cache changes. |
 | `native-match` | Needs `context` and `frameUrl`. The reply is `native-matches` with `items`: a list of `{"id", "name", "hasTotp"}`. `hasTotp` comes from the match index flag. Items with neither a username nor a password are omitted. It needs no PIN and no Dux. |
 | `native-approve` | Needs `context`, `frameUrl`, `plan`, and `itemId`. May have `jevRoles: true` (only the value `true`) when an assigned field got its role from Jev. The broker then sets `jev` in the Dux prompt. The reply is `native-approved` with `grantId` and `grant`. |
@@ -98,7 +97,6 @@ Request types from the extension:
 | `native-mappings-list` | May have `origin` (an exact web origin) and `after` (a mapping ID). The reply is `native-mappings` with `items` and `next`. See [Field mappings](#field-mappings). |
 | `native-mapping-put` | Needs `mapping`. The reply is `native-mapping-saved`. |
 | `native-mapping-delete` | Needs `mappingId`. The reply is `native-mapping-deleted`. It is not an error when the ID is absent. |
-| `native-diag` | Needs `diag`. The reply is `native-diagnosed`. See [Diagnostics](#diagnostics). |
 | `native-release` | Needs `context`, `frameUrl`, `operation`, and `grantId`. The reply is `native-released` with `values`. |
 | `native-cancel` | Needs `grantId`. The reply is `native-cancelled`. |
 | `native-filled` | Needs `grantId`, `status` (`filled`, `partial`, `cancelled` or `abstained`), and `completedHandles`: the plan handles that the page wrote. `filled` and `partial` list at least one handle. `cancelled` and `abstained` list none. The extension sends it after the commit reply and before `native-cancel`. The grant must be consumed, and one report is accepted for each grant (a second one gets `replayed`; a handle that is not in the plan gets `invalid-request`). The reply is `native-filled` with no other field. See [One-time code](#one-time-code-after-a-fill). |
@@ -108,8 +106,8 @@ Request types from the extension:
 Example `native-match` exchange:
 
 ```json
-{"version":"passsman/7","type":"native-match","requestId":"1","context":{"...":"..."},"frameUrl":"https://www.example.com/login?next=1"}
-{"version":"passsman/7","type":"native-matches","requestId":"1","items":[{"id":"<item UUID>","name":"Example","hasTotp":false}]}
+{"version":"passsman/8","type":"native-match","requestId":"1","context":{"...":"..."},"frameUrl":"https://www.example.com/login?next=1"}
+{"version":"passsman/8","type":"native-matches","requestId":"1","items":[{"id":"<item UUID>","name":"Example","hasTotp":false}]}
 ```
 
 A reply has at most 64 items. A name is the `.name` of the item in
@@ -138,7 +136,6 @@ the pick-then-approve flow are:
 | `jev-unavailable` | Ask Jev failed: no key, network error, timeout (10 s), HTTP error, a bad answer, or another request is running. |
 | `jev-no-fields` | Jev answered, and no choice passed the checks. |
 | `mappings-unavailable`, `mappings-full` | The mappings file cannot be read or written (a corrupt file is never reset), or a bound is reached. |
-| `diagnostics-off` | A `native-diag` came while the host config has diagnostics off. |
 | `denied` | The user denied the fill, or the PIN was wrong. |
 | `rate-limited` | The PIN attempt delay is active, or another PIN prompt runs. |
 | `sleep-watch-unavailable` | The sleep watcher does not hold its inhibitor lock yet, so PIN approval is refused. |
@@ -152,8 +149,8 @@ The broker also sends one request of its own on the same port. The extension
 answers it. The answer is a filter hint for the explorer. It grants nothing.
 
 ```json
-{"version":"passsman/7","type":"native-active-origin-query","requestId":"h-<hex>"}
-{"version":"passsman/7","type":"native-active-origin","requestId":"h-<hex>","url":"https://example.com/login?next=1","focusedAt":1790000000000}
+{"version":"passsman/8","type":"native-active-origin-query","requestId":"h-<hex>"}
+{"version":"passsman/8","type":"native-active-origin","requestId":"h-<hex>","url":"https://example.com/login?next=1","focusedAt":1790000000000}
 ```
 
 The extension answers with `"url":null,"focusedAt":null` when it has no
@@ -173,7 +170,7 @@ write deadline and drops an older state message. One relay that does not read
 does not block the poll, a PIN expiry or a new Dux connection.
 
 ```json
-{"version":"passsman/7","type":"native-state","lock":{"locked":true},"pin":"needed"}
+{"version":"passsman/8","type":"native-state","lock":{"locked":true},"pin":"needed"}
 ```
 
 Approval binds the plan to the session, origin, document, field handles, and
@@ -436,8 +433,8 @@ has `index` (1 to 32), `tag` (`input`), `type` (`text`, `email`, `password`,
 unknown field.
 
 ```json
-{"version":"passsman/7","type":"native-ask-jev","requestId":"7","context":{"...":"..."},"form":{"title":"Sign in","submit":"Continue","inputs":[{"index":1,"tag":"input","type":"text","name":"ident","id":"","autocomplete":"","placeholder":"","ariaLabel":"","label":"Phone number or email","inContainer":true,"flags":[]}]}}
-{"version":"passsman/7","type":"native-jev","requestId":"7","jev":{"username":1,"password":2,"signIn":0.75}}
+{"version":"passsman/8","type":"native-ask-jev","requestId":"7","context":{"...":"..."},"form":{"title":"Sign in","submit":"Continue","inputs":[{"index":1,"tag":"input","type":"text","name":"ident","id":"","autocomplete":"","placeholder":"","ariaLabel":"","label":"Phone number or email","inContainer":true,"flags":[]}]}}
+{"version":"passsman/8","type":"native-jev","requestId":"7","jev":{"username":1,"password":2,"signIn":0.75}}
 ```
 
 The reply has input numbers only, or `null`. `signIn` is shown to the user and
@@ -501,49 +498,6 @@ never uses the broker: it keeps its mappings in session storage.
   storage into the broker. It removes the old key only after every entry is stored or
   refused for good (`invalid-request`, `mappings-full`). Otherwise it tries again
   at the next connect.
-
-## Diagnostics
-
-With `"diagnostics": true` the broker tells the extension so in `native-status`,
-the extension sends `native-diag` events, and the broker writes journal lines
-for each. Read them with `journalctl --user -u passsman-host`. With the default
-(`false`), the extension sends nothing, and the broker answers a `native-diag` with
-`diagnostics-off` and writes nothing. A private (incognito) window sends nothing.
-
-An event has `kind` (`detect`, `fill` or `invalidate`), `origin` (the frame
-origin) and `top` (the top origin), and only the fields of its kind. The origins
-are exact origins: scheme, host and port, with no path, query or fragment. All other
-text fields are fixed codes (lowercase letters, digits, `:`, `_`, `.`, `-`, at most
-48 characters) or values from a fixed list. The broker rejects any other text, so a
-label, name, id, value, URL path, item name or key cannot reach the journal.
-
-| Kind | Fields | Journal line |
-| --- | --- | --- |
-| `detect` | `flow`, `groups`, `fields` (`index`, `type`, `role`, `features`), `allGroups` (max 8: `flow`, `candidates` (`flow`, `score`), `blockers`, `context`, `fields` with `visible`, `editable`) | `diag: detect origin=… flow=login groups=2 fields=[1:text:username:identifier-compound-username 2:password:current-password:]` plus `diag: detect-group origin=… group=1 flow=login candidates=login:100 blockers= context=login fields=[1:text:username:identifier-compound-username:true:true]` |
-| `fill` | `status`, `reason`, `phase`, `roles`, `targets` | `diag: fill origin=… status=partial reason=changed-group phase=commit roles=username targets=2` |
-| `invalidate` | `why`, `pending`, `mutation` (`type`, `tag`, `attribute`, `added`, `removed`, `relevant`) | `diag: invalidate origin=… why=mutation pending=true mutation=attributes tag=input attribute=name added=0 removed=0 relevant=true` |
-
-A `detect` group lists its selected `flow`, the top 3 `candidates` with scores,
-`blockers`, `context` flags (`login`, `register`, `reset`, `change`,
-`challenge`, `negative`, `mixed`, only the true ones) and its fields with
-`visible` and `editable` as the classifier uses them. `flow=none` with empty
-`fields` means no group was selected; the `detect-group` lines then say why.
-
-`phase` is where the fill stopped: `status`, `list`, `plan`, `prepare`, `approve`,
-`ready`, `release` or `commit`. `roles` lists the roles of the fields that were
-written. An `invalidate` event comes only while a fill waits. `why` is the lifecycle
-reason, `ignored` for a page change that did not invalidate, or the frame reason from
-the browser.
-
-The broker accepts 20 events in a minute for each connection (more give
-`rate-limited`). The extension sends at most 18. The extension sends a `detect` event
-only when the summary changes, at most every 3 s.
-
-The Jev client writes its own line for each request, with the origin and the
-confidences, for example
-`diag: jev origin=… result=ok username=input 2@0.97 password=input 3@0.99 sign-in=0.75 model=jev-1.14.0 tokens=412/51`.
-The `result` is `ok`, `low-confidence`, `rejected`, `none-chosen`, or a failure
-reason such as `timeout` or `http-server`.
 
 ## Lock and PIN model
 

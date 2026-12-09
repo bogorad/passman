@@ -1,6 +1,5 @@
 import { test, expect, chromium, type Browser, type Page } from '@playwright/test';
 import { build } from 'esbuild';
-import { readFile } from 'node:fs/promises';
 import { startFixtureServer } from '../fixture-server.js';
 
 // Real-DOM proof of the production rule APIs. This is deliberately separate
@@ -15,9 +14,7 @@ test.beforeAll(async () => {
     stdin: { resolveDir: process.cwd(), loader: 'ts', contents: `
       import { collectDocument, assignFields } from './src/detector/index.ts';
       import { DocumentLifecycle } from './src/chrome/index.ts';
-      import { createFiller } from './src/fill/index.ts';
-      import { installMappingUI } from './src/extension/mapping-ui.ts';
-      import { ManualSelectionSession, resolveRule, fieldFingerprint, applyRuleToAssessment } from './src/rules/index.ts';
+      import { resolveRule, fieldFingerprint, applyRuleToAssessment } from './src/rules/index.ts';
       let groups = [];
       const lifecycle = new DocumentLifecycle({ document,
         onChange: snapshot => { groups = collectDocument(document, snapshot); },
@@ -44,22 +41,6 @@ test.beforeAll(async () => {
           role:applyRuleToAssessment(collect().find(g=>g.groupHandle===result.field.groupHandle),definition,context()).fields.find(f=>f.handle===result.field.handle).semanticRole }
           : result;
       }
-      export function manual(id,mutation='none') {
-        const element=document.getElementById(id), initial=observed(element);
-        const sessions=new ManualSelectionSession();
-        const source=initial.semanticRole==='current-password'?'saved-password':'username';
-        const preview=sessions.prepare({document:identity(),field:initial,role:initial.semanticRole,source,overwrite:'empty-only',now:100});
-        if(mutation==='replace') element.replaceWith(element.cloneNode(true));
-        if(mutation==='edit') element.value='synthetic-person-edit';
-        if(mutation==='role') element.autocomplete='new-password';
-        if(mutation==='hide') element.hidden=true;
-        if(mutation==='cancel') sessions.cancel(preview.selectionId);
-        const current=observed(document.getElementById(id));
-        try {
-          const plan=sessions.confirm(preview.selectionId,{document:identity(),field:current,now:101},{operationId:'fixture-operation',planDigest:'fixture-digest'});
-          return {status:'prepared',preview,plan,ids:plan.assignments.map(a=>lifecycle.resolve(a.handle)?.id)};
-        } catch(error) { return {status:'cancelled',reason:error.message}; }
-      }
       export function shadowRule(mutation='none') {
         document.body.innerHTML='<div id="mapped-host"></div>';
         const host=document.getElementById('mapped-host');
@@ -72,26 +53,6 @@ test.beforeAll(async () => {
         if(mutation==='replace-role')host.shadowRoot.querySelector('input').autocomplete='new-password';
         const result=resolveRule(rule,context());
         return result.state==='targeted'?{state:result.state,id:result.element.id}:result;
-      }
-      export function manualFill(mutation='none') {
-        document.body.innerHTML='<form><h2>Sign in</h2><label>Access<input id="opaque" type="text"></label><input id="unselected" type="text"><input type="submit" value="Sign in"></form>';
-        lifecycle.retry();
-        const element=document.getElementById('opaque'), raw=observed(element), sessions=new ManualSelectionSession();
-        const preview=sessions.prepare({document:identity(),field:raw,role:'current-password',source:'saved-password',overwrite:'empty-only',now:100});
-        const plan=sessions.confirm(preview.selectionId,{document:identity(),field:raw,now:101},{operationId:'manual-operation',planDigest:'manual-digest'});
-        const binding={...identity(),tabId:1,frameId:0};
-        const filler=createFiller({currentContext:()=>binding,now:()=>102,isGrantActive:()=>true,
-          resolve:handle=>{const group=collect().find(group=>group.fields.some(field=>field.handle===handle));
-            if(!group)return null;
-            const projected=sessions.projectGroup(plan,identity(),group,102, mapped=>collectDocument(document,{...lifecycle.flush(),mapField:field=>field.handle===mapped.handle?mapped:field}).find(item=>item.groupHandle===group.groupHandle)),target=lifecycle.resolve(handle);
-            return projected&&target?{element:target,observation:projected.fields[0],group:projected}:null;}});
-        const prepared=filler.prepare(plan);
-        if(prepared.status!=='prepared'){filler.destroy();return prepared;}
-        if(mutation==='replace')element.replaceWith(element.cloneNode(true));
-        if(mutation==='flow')document.querySelector('h2').textContent='Create account';
-        if(mutation==='property-flow')document.querySelector('input[type=submit]').value='Create account';
-        const result=filler.commit(prepared.prepared,{operationId:plan.operationId,planDigest:plan.planDigest,binding:{...binding,groupHandle:plan.groupHandle,revision:plan.revision},itemId:'synthetic',expiresAt:1000,state:'reserved'}, {[raw.handle]:'synthetic-manual-password'});
-        filler.destroy();sessions.clear();return {...result,selected:document.getElementById('opaque').value,unselected:document.getElementById('unselected').value};
       }
       export function unavailableRule() {
         const field=observed(document.getElementById('password'));
@@ -110,10 +71,6 @@ test.beforeAll(async () => {
         const original=collect()[0],projected=applyRuleToAssessment(original,definition,context());
         const mapped=collectDocument(document,{...lifecycle.flush(),mapField:field=>projected.fields.find(item=>item.handle===field.handle)||field})[0];
         return {originalRole:field.semanticRole,flow:mapped.selectedFlow,blockers:mapped.blockers,assignment:assignFields({...mapped,ruleState:projected.ruleState},'login')};
-      }
-      export function mappingEditor() {
-        const container=document.createElement('div');container.id='mapping-editor';document.body.append(container);
-        installMappingUI(container,async body=>body.type==='mappings-inspect'?{mappings:[]}:{ok:true});
       }
     ` },
   });
@@ -141,12 +98,9 @@ declare global {
     RulesFixture: {
       inspect(): { fields: { id: string; semanticRole: string }[]; assignment: { assignments: unknown[]; reason: string | null }; selectedFlow: string }[];
       resolve(selector: string, mode?: string): { state: string; reason?: string; id?: string; role?: string };
-      manual(id: string, mutation?: string): { status: string; reason?: string; ids?: string[]; plan?: { operation: string; assignments: unknown[] } };
       shadowRule(mutation?: string): { state: string; reason?: string; id?: string };
-      manualFill(mutation?: string): { status: string; reason?: string; selected?: string; unselected?: string };
       unavailableRule(): { state: string; assignments: unknown[] };
       ruleRescue(mode?: string): { originalRole: string | null; flow: string; blockers: string[]; assignment: { assignments: unknown[]; reason: string | null } };
-      mappingEditor(): void;
     };
   }
 }
@@ -190,17 +144,6 @@ test('behavior: G10/ambiguous-identifiers', async () => {
   } finally { await page.close(); }
 });
 
-test('behavior: G10/explicit-identifier', async () => {
-  const page = await fixture('G10', 'explicit-identifier');
-  try {
-    const result = await page.evaluate(() => window.RulesFixture.manual('alternate'));
-    expect(result.status).toBe('prepared');
-    expect(result.ids).toEqual(['alternate']);
-    expect(result.plan?.operation).toBe('manual-single-field');
-    await expect(page.locator('#user')).toHaveValue('');
-  } finally { await page.close(); }
-});
-
 test('rules browser: exact target, invalid selectors, disabled rules and changed fingerprint', async () => {
   const page = await fixture('F01', 'labeled');
   try {
@@ -211,33 +154,12 @@ test('rules browser: exact target, invalid selectors, disabled rules and changed
   } finally { await page.close(); }
 });
 
-for (const mutation of ['replace', 'edit', 'role', 'hide', 'cancel']) {
-  test(`rules browser: manual ${mutation} cancels`, async () => {
-    const page = await fixture('F01', 'labeled');
-    try {
-      expect((await page.evaluate((value) => window.RulesFixture.manual('password', value), mutation)).status).toBe('cancelled');
-    } finally { await page.close(); }
-  });
-}
-
 test('rules browser: shadow chain uniqueness and role changes', async () => {
   for (const mutation of ['none', 'duplicate-host', 'duplicate-field', 'replace-role']) {
     const page = await fixture('F01', 'labeled');
     try {
       const result = await page.evaluate((value) => window.RulesFixture.shadowRule(value), mutation);
       expect(result.state).toBe(mutation === 'none' ? 'targeted' : 'blocked');
-    } finally { await page.close(); }
-  }
-});
-
-test('rules browser: confirmed unknown field fills once and replacement cancels', async () => {
-  for (const mutation of ['none', 'replace', 'flow', 'property-flow']) {
-    const page = await fixture('F01', 'labeled');
-    try {
-      const result = await page.evaluate((value) => window.RulesFixture.manualFill(value), mutation);
-      expect(result.status).toBe(mutation === 'none' ? 'filled' : 'cancelled');
-      expect(result.selected).toBe(mutation === 'none' ? 'synthetic-manual-password' : '');
-      expect(result.unselected).toBe('');
     } finally { await page.close(); }
   }
 });
@@ -262,26 +184,3 @@ test('rules browser: mapped unknown role reclassifies while registration still b
   }
 });
 
-test('rules browser: mapping editor requires preview and renders text safely', async () => {
-  const page = await fixture('F01', 'labeled');
-  try {
-    // The editor lives in the popup. Fixture form styles force all buttons to
-    // display:block, overriding HTML hidden; use its actual package CSS here.
-    await page.evaluate(() => document.querySelectorAll('style').forEach((style) => style.remove()));
-    await page.addStyleTag({ content: await readFile('packaging/popup.css', 'utf8') });
-    await page.evaluate(() => window.RulesFixture.mappingEditor());
-    await expect(page.getByText('No saved mappings in this browser context.')).toBeVisible();
-    await page.getByText('Import a reviewed rule').click();
-    await page.locator('#reviewed-mapping').fill('{"value":"must-not-be-stored"}');
-    await page.getByRole('button', { name: 'Preview mapping', exact: true }).click();
-    await expect(page.getByText('This mapping is invalid. No mapping was saved.')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Confirm and save mapping', exact: true })).toBeHidden();
-    await page.locator('#reviewed-mapping').fill(JSON.stringify({ id: 'fixture-rule', rule: { version: 1, exactOrigin: server.origin, fieldFingerprint: 'synthetic', expectedRole: 'current-password', uniqueMatch: true, explanation: '<img src=x onerror=alert(1)>', expiresAt: 100_000 }, selector: '#password', ownerSelector: '#login', expectedFlow: 'login', fixtures: { positive: 'P08/single', negative: 'P08/duplicate' }, reviewedAt: 1, enabled: true }));
-    await page.getByRole('button', { name: 'Preview mapping', exact: true }).click();
-    await expect(page.locator('#mapping-editor pre')).toContainText('<img src=x onerror=alert(1)>');
-    await expect(page.locator('#mapping-editor img')).toHaveCount(0);
-    await page.locator('#reviewed-mapping').press('End');
-    await page.locator('#reviewed-mapping').press('Space');
-    await expect(page.getByRole('button', { name: 'Confirm and save mapping', exact: true })).toBeHidden();
-  } finally { await page.close(); }
-});

@@ -1,12 +1,9 @@
 import { DocumentLifecycle, newDocumentNonce, sameContext, chromeShadowRoot } from '../chrome/index.js';
 import { collectDocument, assignFields, selectGroup } from '../detector/index.js';
 import { createFiller, type PreparedFill } from '../fill/index.js';
-import type { DiagBody } from '../contracts/broker.js';
-import type { MutationDetail } from '../chrome/index.js';
-import { detectionBody, diagnosing, invalidationBody } from './diag.js';
 import { parseBrowserContext, parseFillGrant, parseFillPlan, type BrowserContext, type FillGrant, type FillOperation, type GroupAssessment } from '../contracts/index.js';
 import { EXTENSION_VERSION, UNAVAILABLE, parseContextResponse, parseStatus, record, text, type Status } from './protocol.js';
-import { ManualSelectionSession, parseRuleDefinition, applyRuleToAssessment, resolveRule, type RuleContext, type RuleDefinition } from '../rules/index.js';
+import { parseRuleDefinition, applyRuleToAssessment, resolveRule, type RuleContext, type RuleDefinition } from '../rules/index.js';
 import { buildJevPayload } from '../jev/payload.js';
 import { buildJevRules, isJevRule, persistable, type JevRole } from '../jev/roles.js';
 import { JevMarks } from './jev-marks.js';
@@ -21,8 +18,6 @@ let bridge: chrome.runtime.Port | null = null;
 const prepared = new Map<string, PreparedFill>();
 const nonce = newDocumentNonce();
 let rules: readonly RuleDefinition[] = [];
-const manual = new ManualSelectionSession();
-let manualPlan: import('../contracts/index.js').FillPlan | null = null;
 /** Field roles that Jev chose after a click. They live in this document only, until
  * a fill uses them and the worker saves them (see the plan reply). */
 let jevRules: readonly RuleDefinition[] = [];
@@ -36,10 +31,8 @@ function clearJev(): void {
 }
 const lifecycle = new DocumentLifecycle({
   document,
-  onChange: () => { collect(); reportDetection(); },
-  onMutation: (detail) => reportInvalidation('ignored', detail),
-  onInvalidate: (reason, detail) => {
-    reportInvalidation(reason, detail);
+  onChange: () => { collect(); },
+  onInvalidate: (reason) => {
     cancel();
     if (reason === 'page-hidden' || reason === 'destroyed' || reason === 'disconnected') {
       context = null;
@@ -49,46 +42,12 @@ const lifecycle = new DocumentLifecycle({
   probeShadowRoot: (element) => element === marks.host ? null : chromeShadowRoot(element),
 });
 
-// ---- Diagnostics. The host turns them on in its config and tells us in the status.
-// A report has fixed codes, counts and tag names. It has no label, name, id, value or URL.
-let lastDetection = '';
-let lastDetectionAt = 0;
-let lastIgnoredAt = 0;
-function sendDiag(body: DiagBody): void {
-  if (!diagnosing(status, context !== null)) return;
-  void request({ type: 'diag', event: body }).catch(() => {});
-}
-/** Summary of the selected group plus every group (max 8) with blockers, context,
- * scores and field visibility. Sent again only when it changes, at most every 3 s. */
-function reportDetection(): void {
-  if (!diagnosing(status, context !== null) || groups.length === 0) return;
-  const body = detectionBody(groups, selection().group ?? groups.find((item) => item.selectedFlow !== 'non-authentication'));
-  const key = JSON.stringify(body);
-  const now = Date.now();
-  if (key === lastDetection || now - lastDetectionAt < 3_000) return;
-  lastDetection = key; lastDetectionAt = now;
-  sendDiag(body);
-}
-const fillPending = (): boolean => prepared.size > 0 || activeGrant !== null;
-/** Page changes and invalidations while a fill waits. An ignored change is reported at most every 5 s. */
-function reportInvalidation(why: string, detail?: MutationDetail): void {
-  if (!diagnosing(status, context !== null) || !fillPending()) return;
-  const now = Date.now();
-  if (why === 'ignored') { if (now - lastIgnoredAt < 5_000) return; lastIgnoredAt = now; }
-  sendDiag(invalidationBody(why, detail));
-}
-
 function resolve(handle: string) {
   collect();
   const element = lifecycle.resolve(handle);
   const group = groups.find((group) => group.fields.some((field) => field.handle === handle));
-  let observation = group?.fields.find((field) => field.handle === handle);
-  if (observation && manualPlan && context) observation = manual.project(manualPlan, context, observation, Date.now()) ?? undefined;
-  const selectedGroup = group && manualPlan && context ? manual.projectGroup(manualPlan, context, group, Date.now(),
-    (mapped) => collectDocument(document, { ...lifecycle.flush(),
-      mapField: (field) => field.handle === mapped.handle ? mapped : field,
-    }).find((item) => item.groupHandle === group.groupHandle)) ?? undefined : group;
-  return element && observation && selectedGroup ? { element, observation, group: selectedGroup } : null;
+  const observation = group?.fields.find((field) => field.handle === handle);
+  return element && observation && group ? { element, observation, group } : null;
 }
 const filler = createFiller({
   currentContext: () => context,
@@ -140,7 +99,6 @@ function cancel(): void {
   activeGrant = null;
   for (const pending of prepared.values()) filler.cancel(pending);
   prepared.clear();
-  manual.clear(); manualPlan = null;
 }
 async function request(body: Record<string, unknown>): Promise<unknown> {
   return chrome.runtime.sendMessage({ version: EXTENSION_VERSION, ...body });
@@ -169,7 +127,6 @@ async function register(): Promise<void> {
       updateStatus(response.status);
       rules = response.rules.map(parseRuleDefinition);
       collect();
-      reportDetection();
     } catch { unavailable(); }
   })();
   try { await reconnecting; } finally { reconnecting = null; }
@@ -224,14 +181,6 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, respond) => {
       if (!jevRules.length) marks.clear();
       cancel(); collect();
       return { ok: true };
-    }
-    if (v.type === 'manual-field') {
-      collect();
-      const focused = lifecycle.snapshot().focusedElement;
-      const handle = v.handle === undefined ? (focused ? lifecycle.snapshot().handleFor(focused) : null) : text(v.handle);
-      const field = groups.flatMap((group) => group.fields).find((item) => item.handle === handle);
-      if (!field) throw new Error('no-selected-field');
-      return { field };
     }
     if (v.type === 'collect') {
       collect();
@@ -313,18 +262,8 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, respond) => {
     if (v.type === 'prepare') {
       if (!status.available) throw new Error('native-unavailable');
       const plan = parseFillPlan(v.plan);
-      if (plan.operation === 'manual-single-field') {
-        collect();
-        const assignment = plan.assignments[0];
-        const field = groups.flatMap((group) => group.fields).find((item) => item.handle === assignment?.handle);
-        if (!assignment || !field || plan.assignments.length !== 1) throw new Error('invalid-manual-target');
-        const preview = manual.prepare({ document: plan.document, field, role: assignment.role, source: assignment.source, overwrite: plan.overwrite, now: Date.now() });
-        manual.confirm(preview.selectionId, { document: plan.document, field, now: Date.now() }, plan);
-        manualPlan = plan;
-      }
       const result = filler.prepare(plan);
       if (result.status === 'prepared') { prepared.set(plan.operationId, result.prepared); return { status: 'prepared' }; }
-      manual.retire(plan.operationId); manualPlan = null;
       return result;
     }
     if (v.type === 'ready') {
@@ -347,14 +286,12 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, respond) => {
         return outcome;
       } finally {
         activeGrant = null; prepared.delete(grant.operationId);
-        manual.retire(grant.operationId); manualPlan = null;
         for (const handle of Object.keys(values)) delete values[handle];
       }
     }
     if (v.type === 'cancel') {
       const pending = prepared.get(text(v.operationId));
       if (pending) { filler.cancel(pending); prepared.delete(pending.plan.operationId); }
-      manual.retire(text(v.operationId)); manualPlan = null;
       return { ok: true };
     }
     throw new Error('unsupported-message');

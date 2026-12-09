@@ -1,19 +1,304 @@
-:root { color-scheme: light dark; font: 14px/1.45 system-ui, sans-serif; }
-body { min-width: 300px; max-width: 380px; margin: 0; padding: 16px; }
-h1 { margin: 0 0 12px; font-size: 20px; }
-p { margin: 10px 0; }
-button { margin: 4px 4px 4px 0; padding: 8px 10px; border: 1px solid #777; border-radius: 5px; cursor: pointer; font: inherit; }
-button:disabled { cursor: default; opacity: .55; }
-button:focus-visible { outline: 3px solid #729ee8; }
-section { border-top: 1px solid #7777; margin-top: 14px; padding-top: 10px; }
-h2 { margin: 0 0 8px; font-size: 13px; overflow-wrap: anywhere; }
-h3 { margin: 0 0 8px; font-size: 13px; overflow-wrap: anywhere; }
-.hint { font-size: 12px; opacity: .8; }
-details { border-top: 1px solid #7777; margin-top: 14px; padding-top: 10px; }
-summary { cursor: pointer; font-weight: 600; }
-label, select, textarea { display: block; width: 100%; box-sizing: border-box; margin: 6px 0; }
-select, textarea { font: inherit; padding: 5px; }
-pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
-[role=listbox] { display: flex; flex-direction: column; }
-[role=option] { display: block; width: 100%; margin: 2px 0; text-align: left; overflow-wrap: anywhere; }
-#jev-note { white-space: pre-line; }
+/* Dux-style popup. All colors come from theme.css tokens. Bundled Material
+ * Symbols (Rounded, outlined, weight 400) are used as CSS masks. */
+:root {
+  --icon-person: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z'/%3E%3C/svg%3E");
+  --icon-key: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12.65 10C11.83 7.67 9.61 6 7 6c-3.31 0-6 2.69-6 6s2.69 6 6 6c2.61 0 4.83-1.67 5.65-4H17v4h4v-4h2v-4H12.65zM7 14c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2z'/%3E%3C/svg%3E");
+  --icon-refresh: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M17.65 6.35C16.2 4.9 14.21 4 12 4c-4.42 0-7.99 3.58-8 8s3.57 8 8 8c3.73 0 6.84-2.55 7.73-6h-2.08c-.82 2.33-3.04 4-5.65 4-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z'/%3E%3C/svg%3E");
+  --icon-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M16.59 8.59 12 13.17 7.41 8.59 6 10l6 6 6-6z'/%3E%3C/svg%3E");
+  --icon-warning: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z'/%3E%3C/svg%3E");
+  --icon-lock: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z'/%3E%3C/svg%3E");
+  --icon-info: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z'/%3E%3C/svg%3E");
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  width: 360px;
+  background: var(--surface);
+  color: var(--surface-text);
+  font-family: var(--font-family);
+  font-size: var(--font-medium);
+  line-height: 1.45;
+}
+
+.panel {
+  padding: var(--space-l);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-m);
+}
+
+.app-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-s);
+}
+
+.title-block { min-width: 0; }
+
+h1 {
+  margin: 0;
+  font-size: var(--font-large);
+  font-weight: 500;
+  color: var(--surface-text);
+}
+
+.vault-state {
+  margin: 2px 0 0;
+  font-size: var(--font-small);
+  color: var(--surface-variant-text);
+}
+
+.icon-button {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--surface-text);
+  cursor: pointer;
+}
+
+.icon-button:hover { background: var(--surface-container-high); }
+.icon-button:disabled { opacity: 0.38; cursor: default; }
+.icon-button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+.icon {
+  width: 22px;
+  height: 22px;
+  background: currentColor;
+  -webkit-mask: var(--icon-refresh) center / contain no-repeat;
+  mask: var(--icon-refresh) center / contain no-repeat;
+}
+
+/* Notice strip, like Dux StatusNotice: a tone-tinted rounded strip, a small
+ * tone glyph and the message in surfaceText. */
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-s);
+  margin: 0;
+  padding: var(--space-s) var(--space-m);
+  border-radius: var(--radius-m);
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+  color: var(--surface-text);
+  font-size: var(--font-small);
+  white-space: pre-line;
+}
+.notice:empty { display: none; }
+.notice::before {
+  content: "i";
+  flex: none;
+  font-weight: 600;
+  font-size: var(--font-medium);
+  line-height: 1.2;
+  color: var(--primary);
+}
+.notice-error { background: color-mix(in srgb, var(--error) 12%, transparent); }
+.notice-error::before { content: "!"; color: var(--error); }
+.notice-warning { background: color-mix(in srgb, var(--warning) 12%, transparent); }
+.notice-warning::before { content: "!"; color: var(--warning); }
+.notice-info::before { content: "i"; color: var(--primary); }
+
+/* The login / OTP list, like Dux ItemRow. */
+#forms { display: flex; flex-direction: column; gap: var(--space-m); }
+
+#forms section { display: flex; flex-direction: column; gap: var(--space-s); }
+
+#forms h2 {
+  margin: 0;
+  font-size: var(--font-small);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--surface-variant-text);
+}
+
+[role="listbox"] { display: flex; flex-direction: column; gap: var(--space-xs); }
+
+[role="option"] {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 48px;
+  padding: 0 var(--space-m) 0 44px;
+  border: none;
+  border-radius: var(--radius-m);
+  background: transparent;
+  color: var(--surface-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[role="option"]::before {
+  content: "";
+  position: absolute;
+  left: 14px;
+  top: 50%;
+  width: 20px;
+  height: 20px;
+  transform: translateY(-50%);
+  background: var(--surface-variant-text);
+  -webkit-mask: var(--icon-person) center / contain no-repeat;
+  mask: var(--icon-person) center / contain no-repeat;
+}
+
+[role="option"].option-otp::before {
+  -webkit-mask-image: var(--icon-key);
+  mask-image: var(--icon-key);
+}
+
+[role="option"]:hover { background: var(--surface-container-high); }
+
+[role="option"]:focus-visible,
+[role="option"][aria-selected="true"] {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+  background: var(--primary-container);
+}
+
+/* Empty and state screens, like Dux StatusScreen: a centred icon and one line. */
+.state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-s);
+  margin: 0;
+  padding: var(--space-l) var(--space-m);
+  color: var(--surface-variant-text);
+  font-size: var(--font-small);
+  text-align: center;
+}
+
+.state::before {
+  content: "";
+  width: 28px;
+  height: 28px;
+  background: var(--surface-variant-text);
+  -webkit-mask: var(--icon-info) center / contain no-repeat;
+  mask: var(--icon-info) center / contain no-repeat;
+}
+.state-error::before {
+  background: var(--error);
+  -webkit-mask-image: var(--icon-warning);
+  mask-image: var(--icon-warning);
+}
+.state-warning::before {
+  background: var(--warning);
+  -webkit-mask-image: var(--icon-lock);
+  mask-image: var(--icon-lock);
+}
+
+/* Buttons: tonal by default, filled for the primary action. */
+button {
+  font: inherit;
+  color: var(--surface-text);
+}
+
+.app-button,
+#jev button {
+  height: 36px;
+  padding: 0 var(--space-l);
+  border: none;
+  border-radius: var(--radius-full);
+  background: var(--surface-container-high);
+  color: var(--surface-text);
+  font-size: var(--font-medium);
+  cursor: pointer;
+}
+
+.app-button:hover, #jev button:hover { background: var(--surface-container-highest); }
+.app-button:disabled, #jev button:disabled { opacity: 0.38; cursor: default; }
+.app-button:focus-visible, #jev button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+.app-button.primary,
+#jev button.primary {
+  background: var(--primary);
+  color: var(--primary-text);
+}
+.app-button.primary:hover, #jev button.primary:hover { background: var(--primary); filter: brightness(1.05); }
+
+#jev { display: flex; flex-direction: column; gap: var(--space-s); }
+
+.hint { margin: 0; font-size: var(--font-small); color: var(--surface-variant-text); }
+.footer-hint { margin-top: var(--space-xs); }
+
+.warning {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  color: var(--surface-text);
+}
+.warning::before {
+  content: "";
+  flex: none;
+  width: 16px;
+  height: 16px;
+  background: var(--warning);
+  -webkit-mask: var(--icon-warning) center / contain no-repeat;
+  mask: var(--icon-warning) center / contain no-repeat;
+}
+
+/* Waiting screen, like the Dux approval screen. */
+.waiting {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-s);
+  padding: var(--space-l) var(--space-m);
+  text-align: center;
+}
+.waiting h2 {
+  margin: 0;
+  font-size: var(--font-large);
+  font-weight: 500;
+  color: var(--surface-text);
+  overflow-wrap: anywhere;
+}
+.waiting p { margin: 0; font-size: var(--font-small); color: var(--surface-variant-text); }
+
+.spinner {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid var(--surface-container-highest);
+  border-top-color: var(--primary);
+}
+
+.waiting-result { color: var(--surface-text) !important; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .spinner { animation: spin 0.9s linear infinite; }
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* Native selects and fields, styled like Dux DTextField. No details or
+ * checkboxes are shown any more. */
+select, input, textarea {
+  width: 100%;
+  padding: var(--space-s) var(--space-m);
+  border: none;
+  border-radius: var(--radius-m);
+  background: var(--surface-container-high);
+  color: var(--surface-text);
+  font: inherit;
+}
+select:focus-visible, input:focus-visible, textarea:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 0;
+}

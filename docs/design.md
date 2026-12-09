@@ -10,7 +10,7 @@ The binding decisions are [host ownership](adr/host-owns-the-vault.md),
 [deferred password generation](adr/password-generation.md).
 
 Version 1 fills saved usernames and passwords for login, password-only
-reauthentication, identifier-first login, and compatible manual single fields.
+reauthentication, and identifier-first login.
 It also fills a one-time code field when the user picks it (see
 [OTP mode](#otp-mode)). Generation and save, save/update of typed credentials,
 a code fill on page load, and passkeys are outside version 1. Detection still
@@ -104,8 +104,8 @@ login. It asks for the separate six-digit vault PIN when yellow. The broker
 checks the PIN and attempt limit. After Approve, it reads with `rbw` and the
 extension fills once without submission. See the [interaction guide](../README.md).
 
-Every fill needs approval, including a single match, green state, username-only
-step, or manual field. Chrome selection starts the request. The Dux popup
+Every fill needs approval, including a single match, green state, or username-only
+step. Chrome selection starts the request. The Dux popup
 grants approval. An absent Dux plugin causes immediate refusal with a clear
 extension message.
 
@@ -139,7 +139,7 @@ toolbar popup has it. A click is the only trigger. See the
    shown, never used as a check.
 4. The popup shows "Jev: field N = username, field M = password". The page shows
    a visible mark on each chosen field.
-5. The content script turns the roles into rules of the same format as a manual
+5. The content script turns the roles into rules of the same format as a saved
    mapping. A rule is kept only when its selector finds exactly the chosen
    element. The rules apply to this document, so the form is a sign-in form to
    fill. A rule that assigns an identifier (and optionally a current password)
@@ -215,7 +215,7 @@ database or other-site values reach Chrome. In the explorer, Dux receives item
 metadata (name, username, folder, URIs). It receives one password only when
 the user picks Reveal. A sensitive Copy runs in the broker, so the value does
 not enter Dux. See the [vault explorer ADR](adr/vault-explorer.md). Credentials do not enter browser storage, attributes, clipboard,
-diagnostics, or durable queues. Keep item names in memory for the current
+or durable queues. Keep item names in memory for the current
 site. Only reviewed mapping metadata can persist.
 
 After a login fill of an item with TOTP, the extension reports the result to
@@ -395,7 +395,7 @@ and overwrite policy with `submit: false`. A local opaque preparation token
 retains the targets. A serialized plan cannot recreate it.
 
 1. Retain targets and the baseline for user edits. A list fill, started from
-   the Passman list and approved in Dux, replaces existing values. A manual
+   the Passman list and approved in Dux, replaces existing values. A saved
    mapping keeps existing values unless the user chooses to replace them.
 2. Obtain Dux approval. The broker creates a short-lived, one-use grant.
 3. Revalidate before release. A changed plan needs fresh approval.
@@ -424,7 +424,7 @@ the next write. Return `filled`, `abstained`, `cancelled`, or `partial`, with
 completed handles. A partial result claims no rollback. Consume the grant and
 clear references on each terminal path. DOM writes do not prove login success.
 
-## Site rules and manual mappings
+## Site rules and mappings
 
 The [rules module](../extension/src/rules/index.ts) uses reviewed local data. Bind exact
 top/frame origins, optional path, shadow-host chain, native owner, flow, role,
@@ -432,11 +432,10 @@ fingerprint, review expiry, and one live match. Require positive and negative
 fixtures. Invalid, expired, disabled, or ambiguous rules block the operation.
 Out-of-scope rules leave ordinary detection available.
 
-Manual preview shows site, frame, role, and overwrite choice without values.
-The user confirms the target in extension UI, selects an identity, and requests
-Dux approval. Manual mode cannot override contradictory roles, blocked rules,
-unsupported controls, or invalid origins. Only username and saved-password
-sources are enabled in version 1.
+Ask Jev builds these reviewed rules for a frame that the detector cannot read
+(see [Ask Jev](#ask-jev)). A rule cannot override contradictory roles, blocked
+rules, unsupported controls, or invalid origins. Only username and
+saved-password sources are enabled in version 1.
 
 Persist only selector, scope, fingerprint, and review metadata. The broker
 keeps the mappings of the normal profile in one JSON file in its state directory
@@ -453,7 +452,7 @@ Remote executable rules and DOM inference are excluded.
 
 Native messaging uses UTF-8 JSON with a four-byte little-endian length prefix
 on Linux. The [TypeScript contract](../extension/src/contracts/broker.ts) and
-[Go protocol](../broker/protocol.go) use literal version `passsman/7` and a
+[Go protocol](../broker/protocol.go) use literal version `passsman/8` and a
 64,000-byte limit. Validate fields, types, enums, origins, duplicate keys, and
 unknown keys before host operations. Malformed transport ends the connection.
 Reserve stdout for frames.
@@ -472,7 +471,6 @@ lists the message types and error codes.
 | Filled (`native-filled`) | Grant ID, the fill status (`filled`, `partial`, `cancelled`, `abstained`), and the handles that were written. No value. Sent after the page reports the result. | An empty acknowledgement, or a fixed error code. The broker copies the code only when the item has TOTP and the password handle was written. The reply never holds the code. |
 | Ask Jev (`native-ask-jev`) | Context and the payload of one frame: labels, names, types, flags. No value, URL or site name. | `native-jev`: input numbers for username and password (or `null`) and the sign-in probability, or `jev-unavailable` or `jev-no-fields`. |
 | Mappings (`native-mappings-list`, `native-mapping-put`, `native-mapping-delete`) | An optional origin and cursor; one mapping definition; or a mapping ID. | `native-mappings` (a page of definitions and `next`), `native-mapping-saved`, `native-mapping-deleted`, or `mappings-unavailable`, `mappings-full`. |
-| Diagnostics (`native-diag`) | One event of a fixed kind: origins and fixed codes only. A `detect` event reports every group of the frame (max 8) with flow, top 3 candidates and scores, blockers, context flags and field visibility. Sent only when the status says `diagnostics: true`. | `native-diagnosed`, `diagnostics-off`, or `rate-limited`. |
 | Cancel (`native-cancel`) | Grant identity. | Cancellation result. |
 | Active tab URL | Broker to extension: `native-active-origin-query`. | Extension to broker: `native-active-origin` with the fragment-free URL and focus time, or `null`. The broker uses it once for the explorer filter and returns its origin as the Dux label. |
 | Native state | Broker to extension, no reply: `native-state`. | `{"lock":{"locked":…},"pin":…}`. Sent to every associated session when the lock or PIN state changes. |
@@ -487,8 +485,8 @@ release or revive grants.
 
 Browser requests carry no PIN, approval boolean, executable/command, socket,
 or caller-selected principal. The Dux socket carries correlated popup requests,
-answers, and any PIN. Return fixed error codes and local UI copy. Diagnostics
-contain no raw input, subprocess stderr, values, or PIN details.
+answers, and any PIN. Return fixed error codes and local UI copy. Never log raw
+input, subprocess stderr, values, or PIN details.
 
 ## Broker services
 
@@ -516,7 +514,7 @@ infrastructure results. Page loading is not feature acceptance.
 Cases define DOM/styles, roles, groups, flow, allowed/forbidden writes, frame
 context, and ordered mutations. Cover external controls, multiple/modal forms,
 identifier-first login, localization, reactive frameworks, shadow roots, slots,
-hydration, and approved frames. Report manual and automatic recognition separately.
+hydration, and approved frames.
 
 Cover wrong origins/ports, unapproved frames, navigation during approval,
 replacement, reentrant events, edits, restart, disconnect, replay, stale items,

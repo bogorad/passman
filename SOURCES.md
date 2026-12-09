@@ -58,6 +58,19 @@ project (each starts with a source comment):
 No `bw` command logic and no Rust helper code was taken. The full MIT text and
 the file list are in [`dux/THIRD-PARTY-NOTICES.md`](dux/THIRD-PARTY-NOTICES.md).
 
+## Extension icons
+
+The Chrome extension bundles inline SVG glyphs from [Material Symbols](https://fonts.google.com/icons)
+(Rounded, outlined, weight 400): person, key, refresh, chevron, warning and
+lock. They live in [`extension/packaging/popup.css`](extension/packaging/popup.css)
+as CSS masks, so no remote font or URL is loaded under the extension CSP.
+
+| Item | Value |
+| --- | --- |
+| Source | Google Material Symbols |
+| License | Apache-2.0 |
+| Copyright | Google LLC |
+
 ## Build and test
 
 Install dependencies with `npm ci` from `extension/`.

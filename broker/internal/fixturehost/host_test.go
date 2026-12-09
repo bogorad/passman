@@ -276,8 +276,4 @@ func TestFixtureHostAnswersAskJevAndKeepsMappings(t *testing.T) {
 	if out := send(broker.Request{Type: "native-mapping-delete", MappingID: "jev-username-1"}); out.Type != "native-mapping-deleted" {
 		t.Fatalf("%+v", out)
 	}
-	// The synthetic host has diagnostics off.
-	if out := send(broker.Request{Type: "native-status"}); out.Diagnostics {
-		t.Fatal("diagnostics should be off")
-	}
 }
