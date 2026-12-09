@@ -72,6 +72,10 @@ export interface FieldObservation extends ElementIdentity, GroupIdentity {
   readonly semanticRole: FieldRole | null;
   readonly editable: boolean;
   readonly visibleAtCollection: boolean;
+  /** True when the control is hidden only by an opacity-0 wrapper inside its
+   * own visible label. It is a detection candidate, not visible. A fill must
+   * focus it and re-check exposure before it writes. */
+  readonly visibleOnFocus?: boolean;
   readonly emptyAtCollection: boolean;
   readonly requiredByMarkup: boolean;
 }
@@ -258,12 +262,12 @@ export function parseBrowserContext(value: unknown): BrowserContext {
 }
 
 export function parseFieldObservation(value: unknown): FieldObservation {
-  const v = strict(value, ["handle", "rootHandle", "nativeFormHandle", "groupHandle", "revision", "elementKind", "inputType", "autocomplete", "featureIds", "roleScores", "semanticRole", "editable", "visibleAtCollection", "emptyAtCollection", "requiredByMarkup"], 16_000);
+  const v = strict(value, ["handle", "rootHandle", "nativeFormHandle", "groupHandle", "revision", "elementKind", "inputType", "autocomplete", "featureIds", "roleScores", "semanticRole", "editable", "visibleAtCollection", "visibleOnFocus", "emptyAtCollection", "requiredByMarkup"], 16_000);
   const scores = strict(v.roleScores, FIELD_ROLES);
   const roleScores: Partial<Record<FieldRole, number>> = {};
   for (const role of keys(scores)) roleScores[oneOf(role, FIELD_ROLES, "role")] = typeof scores[role] === "number" && Number.isFinite(scores[role] as number) ? scores[role] as number : (() => { throw new TypeError("invalid role score"); })();
   const ac = strict(v.autocomplete, ["valid", "section", "detail", "webauthn"]);
-  return { handle: string(v.handle, "handle"), rootHandle: string(v.rootHandle, "rootHandle"), nativeFormHandle: v.nativeFormHandle === null ? null : string(v.nativeFormHandle, "nativeFormHandle"), groupHandle: string(v.groupHandle, "groupHandle"), revision: integer(v.revision, "revision"), elementKind: oneOf(v.elementKind, ["input", "textarea", "select", "custom"], "elementKind"), inputType: v.inputType === null ? null : string(v.inputType, "inputType", 64), autocomplete: { valid: boolean(ac.valid, "autocomplete.valid"), section: ac.section === null ? null : string(ac.section, "autocomplete.section", 64), detail: ac.detail === null ? null : string(ac.detail, "autocomplete.detail", 64), webauthn: boolean(ac.webauthn, "autocomplete.webauthn") }, featureIds: array(v.featureIds, "featureIds", 64).map((x) => string(x, "featureId", 96)), roleScores, semanticRole: v.semanticRole === null ? null : oneOf(v.semanticRole, FIELD_ROLES, "semanticRole"), editable: boolean(v.editable, "editable"), visibleAtCollection: boolean(v.visibleAtCollection, "visibleAtCollection"), emptyAtCollection: boolean(v.emptyAtCollection, "emptyAtCollection"), requiredByMarkup: boolean(v.requiredByMarkup, "requiredByMarkup") };
+  return { handle: string(v.handle, "handle"), rootHandle: string(v.rootHandle, "rootHandle"), nativeFormHandle: v.nativeFormHandle === null ? null : string(v.nativeFormHandle, "nativeFormHandle"), groupHandle: string(v.groupHandle, "groupHandle"), revision: integer(v.revision, "revision"), elementKind: oneOf(v.elementKind, ["input", "textarea", "select", "custom"], "elementKind"), inputType: v.inputType === null ? null : string(v.inputType, "inputType", 64), autocomplete: { valid: boolean(ac.valid, "autocomplete.valid"), section: ac.section === null ? null : string(ac.section, "autocomplete.section", 64), detail: ac.detail === null ? null : string(ac.detail, "autocomplete.detail", 64), webauthn: boolean(ac.webauthn, "autocomplete.webauthn") }, featureIds: array(v.featureIds, "featureIds", 64).map((x) => string(x, "featureId", 96)), roleScores, semanticRole: v.semanticRole === null ? null : oneOf(v.semanticRole, FIELD_ROLES, "semanticRole"), editable: boolean(v.editable, "editable"), visibleAtCollection: boolean(v.visibleAtCollection, "visibleAtCollection"), ...(v.visibleOnFocus === undefined ? {} : { visibleOnFocus: boolean(v.visibleOnFocus, "visibleOnFocus") }), emptyAtCollection: boolean(v.emptyAtCollection, "emptyAtCollection"), requiredByMarkup: boolean(v.requiredByMarkup, "requiredByMarkup") };
 }
 
 export function parseGroupAssessment(value: unknown): GroupAssessment {

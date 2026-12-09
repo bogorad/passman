@@ -122,9 +122,9 @@ func (f *fixtureAccount) Matches(ctx context.Context, origin, _ string) ([]broke
 	if f.locked || origin != f.origin {
 		return nil, nil
 	}
-	items := []broker.Item{{ID: "fixture-account", Label: "Synthetic account", Origin: f.origin, Revision: "fixture-" + strconv.Itoa(f.revision), HasTOTP: f.totpOn}}
+	items := []broker.Item{{ID: "fixture-account", Label: "Synthetic account", Origin: f.origin, Revision: "fixture-" + strconv.Itoa(f.revision), HasTOTP: f.totpOn, User: f.username}}
 	if f.multiple {
-		items = append(items, broker.Item{ID: "fixture-account-2", Label: "Synthetic alternate account", Origin: f.origin, Revision: "fixture-" + strconv.Itoa(f.revision), HasTOTP: f.totpOn})
+		items = append(items, broker.Item{ID: "fixture-account-2", Label: "Synthetic alternate account", Origin: f.origin, Revision: "fixture-" + strconv.Itoa(f.revision), HasTOTP: f.totpOn, User: "synthetic-alt-user"})
 	}
 	return items, nil
 }

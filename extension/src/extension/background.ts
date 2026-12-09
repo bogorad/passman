@@ -324,6 +324,7 @@ async function activateIdentifier(context: BrowserContext, groupHandle: string, 
 const AUTO_FILL_DEBOUNCE_MS = 600;
 const autoFillDone = new Set<string>();
 const autoFillTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const matchFactSent = new Set<string>();
 const autoFillKey = (context: BrowserContext): string => `${context.tabId}:${context.frameId}:${context.registeredNonce}:${context.navigationEpoch}`;
 
 /** Drop the auto-fill state of a closed tab. */
@@ -333,6 +334,31 @@ function forgetAutoFill(tabId: number): void {
     if (id.startsWith(prefix)) { clearTimeout(timer); autoFillTimers.delete(id); }
   }
   for (const id of autoFillDone) if (id.startsWith(prefix)) autoFillDone.delete(id);
+  for (const id of matchFactSent) if (id.startsWith(prefix)) matchFactSent.delete(id);
+}
+
+/** Send the lone-identifier rule the fact that saved logins match this page
+ * whenever the count is at least one, so two matches or a private window still
+ * give the popup offer. Once per document. */
+async function refreshMatchFact(context: BrowserContext): Promise<void> {
+  const id = autoFillKey(context);
+  if (matchFactSent.has(id) || !registry.matches(context)) return;
+  try {
+    const state = await refreshStatus();
+    if (!state.available || state.locked) return;
+    const counted = await native.request({ type: 'native-count', context, frameUrl: await frameUrl(context) });
+    if (counted.type === 'native-count' && counted.count >= 1) {
+      matchFactSent.add(id);
+      await send(context, { type: 'identifier-matches', matches: true });
+    }
+  } catch { /* A later collection retries. */ }
+}
+
+/** After each detector collection, plan an auto-fill check (debounced) and
+ * refresh the saved-login fact. Auto-fill stays at most once per document. */
+function onCollected(context: BrowserContext): void {
+  scheduleAutoFill(context);
+  void refreshMatchFact(context);
 }
 
 /** When exactly one saved login matches and the identifier field is empty, fill
@@ -340,6 +366,7 @@ function forgetAutoFill(tabId: number): void {
  * window. Never a password, never a non-empty field. */
 function scheduleAutoFill(context: BrowserContext): void {
   if (context.privateContext) return;
+  if (context.frameOrigin !== context.topOrigin) return;
   const id = autoFillKey(context);
   if (autoFillDone.has(id)) return;
   const existing = autoFillTimers.get(id);
@@ -362,7 +389,7 @@ async function runAutoFill(context: BrowserContext, id: string): Promise<void> {
     const group = popupGroup({ context, groups: frame.groups, inputs: frame.inputs }, LIST_FLOWS);
     const listed = await matches(context);
     const decision = decideAutoFill({ privateContext: context.privateContext, done: autoFillDone.has(id), available: state.available, locked: state.locked,
-      matchCount: counted.count, group, listedItems: 'code' in listed ? 0 : listed.items.length });
+      sameOrigin: context.frameOrigin === context.topOrigin, matchCount: counted.count, group, listedItems: 'code' in listed ? 0 : listed.items.length });
     // The popup list uses the lone-identifier rule alone; an automatic fill
     // needs real login evidence, which the detector reports as `autoFill`.
     if (!decision || !group || 'code' in listed) return;
@@ -586,6 +613,7 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, respond) => {
     const context = registered(sender);
     record(raw, ['version', 'type']);
     if (v.type === 'unregister') { registry.unregister(context); return { ok: true }; }
+    if (v.type === 'collected') { onCollected(context); return { ok: true }; }
     if (v.type === 'status') return refreshStatus();
     throw new Error('unsupported-message');
   })().then(respond, () => respond({ status: 'abstained', reason: 'missing-permission' }));

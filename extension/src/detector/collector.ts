@@ -86,7 +86,7 @@ export function composedParent(element: Element): Element | null {
   return root.nodeType === 11 && 'host' in root ? (root as ShadowRoot).host : null;
 }
 
-function visible(element: Element): boolean {
+function shown(element: Element, allowLabelOpacity: boolean): boolean {
   if (!element.isConnected) return false;
   const view = element.ownerDocument.defaultView;
   if (!view) return false;
@@ -106,15 +106,26 @@ function visible(element: Element): boolean {
     const style = view.getComputedStyle(node);
     if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') return false;
     if (Number(style.opacity) === 0) {
-      // A floating-label animation puts opacity 0 on a wrapper strictly inside
-      // the control's own visible label. That label is still shown; the field is
-      // usable. Any other transparent ancestor still hides the control.
-      const floating = labels.some((label) => label !== node && label.contains(node) && labelShown(label));
+      // A floating-label animation may put opacity 0 on a wrapper strictly inside
+      // the control's own visible label. When allowed, treat the control as a
+      // visible-on-focus candidate; a fill must still focus it and re-check.
+      const floating = allowLabelOpacity && labels.some((label) => label !== node && label.contains(node) && labelShown(label));
       if (!floating) return false;
     }
   }
   if (element.tagName === 'INPUT' && (element as HTMLInputElement).type === 'hidden') return false;
   return Array.from(element.getClientRects()).some((rect) => rect.width > 0 && rect.height > 0);
+}
+
+/** Strictly visible at collection time. */
+function visible(element: Element): boolean {
+  return shown(element, false);
+}
+
+/** Hidden only by an opacity-0 wrapper inside its own visible label. It is a
+ * detection candidate, not visible. */
+function visibleOnFocus(element: Element): boolean {
+  return !shown(element, false) && shown(element, true);
 }
 
 function editable(element: Element): boolean {
@@ -454,7 +465,7 @@ export function collectDocument(document: Document, options: CollectorOptions): 
         featureIds: [...role.featureIds, ...(!isControl(element) ? ['unsupported-control'] : []), ...(isSlot ? ['segmented-otp'] : [])],
         roleScores: isSlot ? { ...role.roleScores, 'otp-slot': 100 } : role.roleScores,
         semanticRole: isSlot ? 'otp-slot' : role.semanticRole,
-        editable: editable(element), visibleAtCollection: visible(element),
+        editable: editable(element), visibleAtCollection: visible(element), ...(visibleOnFocus(element) ? { visibleOnFocus: true } : {}),
         emptyAtCollection: isControl(element) ? element.value.length === 0 : true,
         requiredByMarkup: isControl(element) && element.required,
       };

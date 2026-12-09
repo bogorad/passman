@@ -37,9 +37,10 @@ func TestIdentifierReleaseReturnsUsernameOnly(t *testing.T) {
 	if r.pin.prompts != 0 {
 		t.Fatal("identifier release asked for the PIN")
 	}
-	// Exactly one read of the item, and only for the username.
-	if r.backend.Reads != 1 {
-		t.Fatalf("unexpected reads: %d", r.backend.Reads)
+	// The username comes from the list metadata, so the release never reads the
+	// vault with `rbw get --raw`.
+	if r.backend.Reads != 0 {
+		t.Fatalf("identifier release read the vault: %d", r.backend.Reads)
 	}
 	data, _ := json.Marshal(out)
 	if string(data) != `{"version":"passsman/9","type":"native-identifier","requestId":"request","value":"synthetic-user"}` {

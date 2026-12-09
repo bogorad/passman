@@ -21,6 +21,9 @@ type Item struct {
 	HasTOTP bool
 	// NoUsername and NoPassword are true when the saved value is null or empty.
 	NoUsername, NoPassword bool
+	// User is the public username from `rbw list --raw` metadata. It is set only
+	// for the identifier release and never enters a name list or a count reply.
+	User string
 }
 
 // Backend reads the vault. rbw and its agent own the lock: the broker never
@@ -960,6 +963,12 @@ func (s *Session) releaseIdentifier(ctx context.Context, c BrowserContext, frame
 	if selected.NoUsername {
 		return "", "no-username"
 	}
+	// The username is public metadata from `rbw list --raw`; the release never
+	// reads the vault with `rbw get --raw`. Items that need a reprompt also work.
+	value := selected.User
+	if value == "" || !validText(value, 4096) {
+		return "", "no-username"
+	}
 	b.mu.Lock()
 	if s.closed {
 		b.mu.Unlock()
@@ -969,15 +978,6 @@ func (s *Session) releaseIdentifier(ctx context.Context, c BrowserContext, frame
 	b.mu.Unlock()
 	if !allowed {
 		return "", "rate-limited"
-	}
-	values, err := b.backend.Extract(ctx, itemID, []string{"username"})
-	if err != nil {
-		return "", extractCode(err)
-	}
-	value := values["username"]
-	clear(values)
-	if value == "" {
-		return "", "no-username"
 	}
 	return value, ""
 }

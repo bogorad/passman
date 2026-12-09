@@ -32,7 +32,7 @@ func (f *FixtureBackend) Matches(_ context.Context, origin, _ string) ([]Item, e
 	if origin != f.Origin || f.locked {
 		return nil, nil
 	}
-	return []Item{{ID: "fixture-account", Label: "Synthetic account", Origin: f.Origin, Revision: "fixture-1", HasTOTP: f.HasTOTP}}, nil
+	return []Item{{ID: "fixture-account", Label: "Synthetic account", Origin: f.Origin, Revision: "fixture-1", HasTOTP: f.HasTOTP, User: "synthetic-user"}}, nil
 }
 
 // Count matches Matches: one synthetic login for the fixture origin.

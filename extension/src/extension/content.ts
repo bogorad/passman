@@ -93,7 +93,16 @@ function collect(): void {
           blockers: [...new Set([...group.blockers, ...prior.blockers.filter((reason) => !original?.blockers.includes(reason))])] } : group;
       });
     }
+    notifyCollected();
   }
+}
+
+/** Tell the worker that the detector ran again. Debounced so a mutation storm
+ * causes one planning pass, not one per mutation. */
+let collectNotify: ReturnType<typeof setTimeout> | null = null;
+function notifyCollected(): void {
+  if (collectNotify) clearTimeout(collectNotify);
+  collectNotify = setTimeout(() => { collectNotify = null; void request({ type: 'collected' }).catch(() => {}); }, 200);
 }
 function selection() {
   const focused = lifecycle.snapshot().focusedElement;
@@ -135,7 +144,7 @@ async function register(): Promise<void> {
   })();
   try { await reconnecting; } finally { reconnecting = null; }
 }
-function unavailable(): void { status = UNAVAILABLE; context = null; cancel(); clearJev(); }
+function unavailable(): void { status = UNAVAILABLE; context = null; cancel(); clearJev(); if (collectNotify) { clearTimeout(collectNotify); collectNotify = null; } }
 function updateStatus(next: Status): void {
   const becameLocked = !status.locked && next.locked;
   status = next;
@@ -180,8 +189,13 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, respond) => {
       collect();
       const selected = selectGroup(groups, text(v.groupHandle));
       if (!selected.group) throw new Error('ambiguous-group');
-      if (selected.group.fields.some((field) => field.editable && field.visibleAtCollection && field.semanticRole === 'current-password')) throw new Error('not-identifier-only');
-      const field = selected.group.fields.find((candidate) => candidate.editable && candidate.visibleAtCollection
+      const fieldShown = (field: { readonly visibleAtCollection: boolean; readonly visibleOnFocus?: boolean }): boolean =>
+        field.visibleAtCollection || field.visibleOnFocus === true;
+      if (selected.group.fields.some((field) => field.editable && fieldShown(field) && field.semanticRole === 'current-password')) throw new Error('not-identifier-only');
+      // A user pick (overwrite) may use a visible-on-focus field after a focus
+      // probe. Auto-fill (no overwrite) never moves focus, so it needs a field
+      // that is already visible.
+      const field = selected.group.fields.find((candidate) => candidate.editable && (overwrite ? fieldShown(candidate) : candidate.visibleAtCollection)
         && (candidate.semanticRole === 'username' || candidate.semanticRole === 'email-identifier'));
       if (!field) throw new Error('missing-required-role');
       const element = lifecycle.resolve(field.handle);
@@ -189,10 +203,22 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, respond) => {
       const assignment = { handle: field.handle, role: field.semanticRole!, source: 'username' as const };
       const control = mutableControl(element, assignment);
       if (!control) throw new Error('ineligible-control');
-      const failure = exposureFailure(element, (candidate) => candidate === marks.host);
-      if (failure) throw new Error(failure);
       if (!overwrite && readValue(control) !== '') throw new Error('nonempty-field');
-      control.focus({ preventScroll: true });
+      if (overwrite) {
+        // A pick may reveal a floating label. Focus, then re-check strict
+        // exposure; restore the previous focus when it stays hidden.
+        const previousFocus = document.activeElement;
+        control.focus({ preventScroll: true });
+        const failure = exposureFailure(element, (candidate) => candidate === marks.host);
+        if (failure) {
+          if (previousFocus instanceof HTMLElement && previousFocus !== control) previousFocus.focus({ preventScroll: true });
+          throw new Error(failure);
+        }
+      } else {
+        // Auto-fill never steals focus. The field is already visible.
+        const failure = exposureFailure(element, (candidate) => candidate === marks.host);
+        if (failure) throw new Error(failure);
+      }
       setNativeValue(control, value);
       const realm = control.ownerDocument.defaultView!;
       for (const name of ['input', 'change'] as const) control.dispatchEvent(new realm.Event(name, { bubbles: true, composed: true }));
@@ -221,9 +247,11 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, respond) => {
       // `identifier` tells the popup whether the group has a username field. `inputs` counts the
       // inputs that an Ask Jev request would send. Both are numbers and flags only.
       const candidates = buildJevPayload(document, (element) => element === marks.host);
+      const shown = (field: { readonly visibleAtCollection: boolean; readonly visibleOnFocus?: boolean }): boolean =>
+        field.visibleAtCollection || field.visibleOnFocus === true;
       return { groups: groups.filter((group) => group.selectedFlow !== 'non-authentication').slice(0, 32).map((group) => ({ groupHandle: group.groupHandle, flow: group.selectedFlow, fieldCount: group.fields.length,
-        identifier: group.fields.some((field) => (field.semanticRole === 'username' || field.semanticRole === 'email-identifier') && field.editable && field.visibleAtCollection),
-        password: group.fields.some((field) => field.semanticRole === 'current-password' && field.editable && field.visibleAtCollection),
+        identifier: group.fields.some((field) => (field.semanticRole === 'username' || field.semanticRole === 'email-identifier') && field.editable && shown(field)),
+        password: group.fields.some((field) => field.semanticRole === 'current-password' && field.editable && shown(field)),
         delivered: group.delivered === true,
         autoFill: group.autoFill === true,
         focused: (() => { const focused = lifecycle.snapshot().focusedElement; const handle = focused ? lifecycle.snapshot().handleFor(focused) : null; return handle !== null && group.fields.some((field) => field.handle === handle); })() })),

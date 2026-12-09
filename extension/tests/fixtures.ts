@@ -86,10 +86,13 @@ export function fixturePage(id: ScenarioId, variant: string): FixturePage {
     case 'F02': body = login(control('x17', '', 'name="a13" autocomplete="username"') + control('z42', '', 'name="b16" type="password" autocomplete="current-password"')); break;
     case 'F03': body = login(control('user', 'Username') + control('password', 'Password', 'type="password"')); break;
     case 'F04': body = `<label for="user">Username</label><label for="password">Password</label><label for="unrelated">Search</label>` + login('<input id="user" data-fixture-field="user"><input id="password" data-fixture-field="password" type="password">') + '<input id="unrelated" type="search">'; break;
-    case 'F05': body = variant === 'floating-label'
-      ? login('<label class="float"><span class="row" style="opacity:0"><input id="user" data-fixture-field="user" autocomplete="username"></span><span>Username</span></label>'
-        + '<label class="float"><span class="row" style="opacity:0"><input id="password" data-fixture-field="password" type="password" autocomplete="current-password"></span><span>Password</span></label>')
-      : login('<label>Username<input id="user" data-fixture-field="user"></label><label>Password<input id="password" data-fixture-field="password" type="password"></label>'); break;
+    case 'F05':
+      if (variant === 'floating-label') {
+        body = login('<label class="float"><span class="row"><input id="user" data-fixture-field="user" autocomplete="username"></span><span>Username</span></label>'
+          + '<label class="float"><span class="row"><input id="password" data-fixture-field="password" type="password" autocomplete="current-password"></span><span>Password</span></label>');
+        css = '.float .row{opacity:0}.float:focus-within .row{opacity:1}';
+      } else body = login('<label>Username<input id="user" data-fixture-field="user"></label><label>Password<input id="password" data-fixture-field="password" type="password"></label>');
+      break;
     case 'F06':
       body = variant === 'aria-label'
         ? login('<input id="user" aria-label="Username"><input id="password" type="password" aria-label="Password">')

@@ -5,6 +5,8 @@ import type { GroupSummary } from './protocol.js';
 export interface AutoFillFacts {
   /** True in a private window. Auto-fill never runs there. */
   readonly privateContext: boolean;
+  /** True when the frame origin equals the top origin (top-level or same-origin frame). */
+  readonly sameOrigin: boolean;
   /** True when this document already had its one auto-fill attempt. */
   readonly done: boolean;
   readonly available: boolean;
@@ -23,6 +25,8 @@ export interface AutoFillFacts {
  * (newsletter, search, coupon and so on) that the detector excludes. */
 export function decideAutoFill(facts: AutoFillFacts): boolean {
   if (facts.privateContext || facts.done) return false;
+  // Never auto-fill a cross-origin embedded frame.
+  if (!facts.sameOrigin) return false;
   if (!facts.available || facts.locked) return false;
   if (facts.matchCount !== 1 || facts.listedItems !== 1) return false;
   const group = facts.group;

@@ -50,8 +50,11 @@ export function frameExposureFailure(element: Element, isOwnedUI?: (element: Ele
   return null;
 }
 
-/** Current exposure is an eligibility check, not proof that a site is trustworthy. */
-export function exposureFailure(element: Element, isOwnedUI?: (element: Element) => boolean): string | null {
+/** Current exposure is an eligibility check, not proof that a site is trustworthy.
+ * `allowLabelReveal` tolerates an opacity-0 wrapper inside the control's own
+ * visible label for the pre-focus checks; the fill focuses the control and then
+ * re-checks with the default strict mode. */
+export function exposureFailure(element: Element, isOwnedUI?: (element: Element) => boolean, options?: { readonly allowLabelReveal?: boolean }): string | null {
   const doc = element.ownerDocument;
   const realm = doc.defaultView;
   if (!realm || !element.isConnected) return "detached-control";
@@ -76,10 +79,11 @@ export function exposureFailure(element: Element, isOwnedUI?: (element: Element)
     if (seen.has(current)) return "invalid-ancestry";
     seen.add(current);
     const style = realm.getComputedStyle(current);
-    // A floating-label animation puts opacity 0 on a wrapper strictly inside
-    // the control's own visible label. Skip that opacity; any other transparent
-    // ancestor still hides the control (the honeypot stays blocked).
-    const floating = current !== element && labels.some((label) => label !== current && label.contains(current) && labelShown(label));
+    // A floating-label animation may put opacity 0 on a wrapper strictly inside
+    // the control's own visible label. Skip that opacity only when the caller
+    // allows the reveal probe; any other transparent ancestor still hides the
+    // control (the honeypot stays blocked).
+    const floating = options?.allowLabelReveal === true && current !== element && labels.some((label) => label !== current && label.contains(current) && labelShown(label));
     opacity *= floating ? 1 : Number(style.opacity);
     if (current.hasAttribute("hidden") || current.hasAttribute("inert") ||
         style.display === "none" || style.visibility !== "visible" ||

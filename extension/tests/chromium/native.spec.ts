@@ -536,6 +536,34 @@ test('native: auto-fill does not run when two saved logins match, and the popup 
   } finally { await session.close(); }
 });
 
+test('native: a lone identifier with no other evidence still offers both rows when two logins match', async () => {
+  const session = await launch({ unlock: true, approve: true, multiple: true });
+  try {
+    const page = await openPage(session);
+    // A plain field with a neutral submit: no login word, no autocomplete, no
+    // login-name and no password. Only the saved-login count can make this an
+    // identifier step, so the popup offer proves the worker passed the fact.
+    await page.evaluate(() => { document.body.innerHTML = '<h1>Account</h1><input id="claim" type="text"><button type="submit">Go</button>'; });
+    await page.waitForTimeout(2500);
+    await expect(page.locator('#claim')).toHaveValue('');
+    const popup = await openPopup(session, page);
+    await expect(names(popup).getByRole('option')).toHaveCount(2);
+    await expect(names(popup).getByRole('option', { name: primary, exact: true })).toBeVisible();
+    await expect(names(popup).getByRole('option', { name: alternate, exact: true })).toBeVisible();
+  } finally { await session.close(); }
+});
+
+test('native: auto-fill never moves focus', async () => {
+  const session = await launch({ unlock: true, approve: true });
+  try {
+    const page = await openFixture(session, 'S05', 'lone-identifier');
+    // Put focus on the submit control before the debounced auto-fill runs.
+    await page.locator('#submit').focus();
+    await expect(page.locator('#doc')).toHaveValue('synthetic-user', { timeout: 15_000 });
+    expect(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.id ?? '')).toBe('submit');
+  } finally { await session.close(); }
+});
+
 test('native: a newsletter box on a matching page is never auto-filled', async () => {
   const session = await launch({ unlock: true, approve: true });
   try {
@@ -551,9 +579,13 @@ test('native: auto-fill runs at most once per document, even after a later mutat
   try {
     const page = await openFixture(session, 'S05', 'lone-identifier');
     await expect(page.locator('#doc')).toHaveValue('synthetic-user', { timeout: 15_000 });
-    // Clear the field and force a fresh detector pass. A second automatic fill
-    // must not run for the same document.
-    await page.evaluate(() => { (document.querySelector('#doc') as HTMLInputElement).value = ''; document.body.append(document.createElement('div')); });
+    // Clear the field and make a genuine change inside the group, so the detector
+    // collects again and the worker plans a second time. The once-per-document
+    // guard must still block a second automatic fill.
+    await page.evaluate(() => {
+      (document.querySelector('#doc') as HTMLInputElement).value = '';
+      document.querySelector('#submit')!.append(' now');
+    });
     await page.waitForTimeout(2500);
     await expect(page.locator('#doc')).toHaveValue('');
     expect(await approvalCounts(session)).toEqual({ pinPrompts: 0, approvals: 0 });

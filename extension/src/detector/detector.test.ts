@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { FieldObservation, FieldRole } from '../contracts/index.js';
-import { assignFields, classifyField, classifyGroup, compoundIdentifierRole, compoundOtpIdentifier, normalizeText, parseAutocomplete, pickAccessibleSubmitName, selectGroup, selectSlotRun, type RoleResult } from './index.js';
+import { assignFields, classifyField, classifyGroup, compoundIdentifierRole, compoundOtpIdentifier, loginNameIdentifier, normalizeText, parseAutocomplete, pickAccessibleSubmitName, selectGroup, selectSlotRun, type RoleResult } from './index.js';
 
 test('autocomplete respects ordering, contact grammar and WebAuthn position', () => {
   assert.deepEqual(parseAutocomplete('section-login username webauthn'), { valid: true, section: 'section-login', detail: 'username', webauthn: true });
@@ -164,6 +164,26 @@ test('compound names that only contain a login word stay without a role', () => 
     assert.equal(compoundIdentifierRole(name), null, name);
     assert.equal(classifyField(named(name)).semanticRole, null, name);
   }
+});
+
+test('the login-name feature accepts only explicit login identifier names', () => {
+  for (const name of ['username', 'user_name', 'userid', 'user_id', 'loginid', 'login_id', 'userloginid', 'user_login_id',
+    'login_name', 'signin_id', 'signin_name', 'logon_id', 'name_login', 'id_login']) {
+    assert.equal(loginNameIdentifier(name), true, name);
+  }
+  for (const name of ['inviteUser', 'assignUser', 'recipientUser', 'filterByUser', 'mentionUser', 'touser', 'user', 'usr', 'nombreusuario', 'searchuser']) {
+    assert.equal(loginNameIdentifier(name), false, name);
+  }
+});
+
+test('a user-management name is not a login identifier and never auto-fills', () => {
+  const invite = classifyField(named('inviteUser'));
+  assert.equal(invite.semanticRole, null);
+  assert(!invite.featureIds.includes('identifier-login-name'));
+  const observation: FieldObservation = { ...field('u', 'username'), semanticRole: null, autocomplete: parseAutocomplete(null), featureIds: [] };
+  const group = classifyGroup([observation], { text: ['Add people to this team'], hasSubmit: true });
+  assert.notEqual(group.selectedFlow, 'identifier-first');
+  assert.equal(group.autoFill, false);
 });
 
 test('the reject list stops the compound rule only', () => {
@@ -489,8 +509,10 @@ const identifier = (overrides: Partial<FieldObservation> = {}) => field('u', 'us
 test('auto-fill needs real login evidence, not the lone-identifier popup rule alone', () => {
   // A login word in the context.
   assert.equal(classifyGroup([identifier()], { text: ['Sign in'], hasSubmit: true }).autoFill, true);
-  // The identifier-login-name feature (a name like userLoginId).
-  assert.equal(classifyGroup([identifier({ featureIds: ['identifier-login-name'] })], { text: [], hasSubmit: true }).autoFill, true);
+  // The identifier-login-name feature alone is not auto-fill evidence.
+  assert.equal(classifyGroup([identifier({ featureIds: ['identifier-login-name'] })], { text: [], hasSubmit: true }).autoFill, false);
+  // The feature together with a login word is.
+  assert.equal(classifyGroup([identifier({ featureIds: ['identifier-login-name'] })], { text: ['Sign in'], hasSubmit: true }).autoFill, true);
   // autocomplete=username.
   assert.equal(classifyGroup([field('u', 'username')], { text: [], hasSubmit: true }).autoFill, true);
 });

@@ -144,6 +144,20 @@ runs in the broker with `wl-copy --sensitive` and the same clear time. The
 value does not enter Dux. A plain Copy (name, username, URI, folder) runs in
 Dux with no clear time.
 
+The explorer also shows the current one-time code. Dux sends `totp` and the
+broker runs `rbw code -- <id>`. The reply holds the code, its period and the
+seconds left, so the code enters Dux and the Dux window. The broker reads the
+period from `data.totp` with `rbw get --raw` and drops the secret at once. The
+code is valid for one short period. A process that can read the Dux window can
+see the code.
+
+The user can run Sync from Dux. Dux sends `sync`; the broker runs `rbw sync`
+with a bounded timeout, drops the match index and builds it again. Sync changes
+the vault through `rbw`, so the broker trusts `rbw` and the remote server for
+new items and URIs. A failed sync gives `sync-failed` and a locked vault gives
+`vault-locked`. The old index is gone, so the next lookup waits for a fresh
+build.
+
 ## Vault reads
 
 The broker reads item data from `rbw` only with `rbw get --raw -- <UUID>` and
@@ -208,8 +222,16 @@ See the [vault states and PIN ADR](adr/vault-states-and-pin.md).
 - The identifier-only path releases the username with no approval. A page on a
   matching URL in the same tab can get the username. A phishing page on a
   matching URL is the same risk as before. This path releases no password and
-  no one-time code. Auto-fill writes only the empty identifier field, once for
-  each document, and never in a private window.
+  no one-time code; the username comes from the `rbw list --raw` metadata, so
+  the release never reads the vault. The popup fills an identifier on a pick.
+  Auto-fill is stricter: it needs real login evidence (a login or identity
+  word, a `username`/`email`/`webauthn` autocomplete token, or a password
+  field), not the lone-identifier and saved-match rule alone. It writes only
+  the empty identifier field, at most once for each document, only in the top
+  frame or a same-origin frame, and never in a private window. It never writes
+  a non-empty field and never fills a password. A newsletter, subscribe,
+  search, coupon, promo, contact or comment box is never auto-filled, in any
+  supported language.
 - Reviewed mappings store site-scoped field metadata. They do not grant
   access to an origin or bypass role and exposure checks.
 

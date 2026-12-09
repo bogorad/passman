@@ -139,7 +139,7 @@ export function createFiller(adapter: FillAdapter) {
       const { element, observation } = resolved;
       const control = mutableControl(element, assignment);
       if (!control) return { status: "abstained", reason: "unsupported-control" };
-      const failure = groupFailure(plan, resolved.group) ?? fieldFailure(plan, assignment, observation) ?? frameFailure(element) ?? exposureFailure(element, adapter.isOwnedUI);
+      const failure = groupFailure(plan, resolved.group) ?? fieldFailure(plan, assignment, observation) ?? frameFailure(element) ?? exposureFailure(element, adapter.isOwnedUI, { allowLabelReveal: true });
       if (failure) return { status: "abstained", reason: failure };
       const baseline = readValue(control);
       if (plan.overwrite === "empty-only" && baseline !== "") return { status: "abstained", reason: "nonempty-field" };
@@ -173,7 +173,7 @@ export function createFiller(adapter: FillAdapter) {
         return !initial || s.element !== initial.element || s.action !== initial.action || s.method !== initial.method || s.target !== initial.target;
       })) return "changed-submitter";
       if (resolved.observation.rootHandle !== target.observation.rootHandle || resolved.observation.nativeFormHandle !== target.observation.nativeFormHandle) return "changed-owner";
-      const failure = groupFailure(operation.plan, resolved.group) ?? fieldFailure(operation.plan, target.assignment, resolved.observation) ?? frameFailure(target.element) ?? exposureFailure(target.element, adapter.isOwnedUI);
+      const failure = groupFailure(operation.plan, resolved.group) ?? fieldFailure(operation.plan, target.assignment, resolved.observation) ?? frameFailure(target.element) ?? exposureFailure(target.element, adapter.isOwnedUI, { allowLabelReveal: true });
       if (failure) return failure;
       if (readValue(control) !== target.expected) return target.written ? "value-rejected" : "user-edit";
     }
@@ -246,7 +246,16 @@ export function createFiller(adapter: FillAdapter) {
         let failure = authorized() ?? validateTargets(operation);
         if (failure) return fail(failure);
         const control = mutableControl(target.element, target.assignment)!;
+        const previousFocus = control.ownerDocument.activeElement;
         control.focus({ preventScroll: true });
+        // A visible-on-focus field (a floating label) must actually reveal after
+        // focus. Check only this target in strict mode; other floating targets
+        // are still hidden until their own turn.
+        const strict = exposureFailure(target.element, adapter.isOwnedUI);
+        if (strict) {
+          if (previousFocus instanceof control.ownerDocument.defaultView!.HTMLElement && previousFocus !== control) previousFocus.focus({ preventScroll: true });
+          return fail(strict);
+        }
         failure = authorized() ?? validateTargets(operation);
         if (failure) return fail(failure);
         if (control.maxLength >= 0 && value.length > control.maxLength) return fail("value-exceeds-maxlength");

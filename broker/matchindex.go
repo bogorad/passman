@@ -258,7 +258,7 @@ func (r *RBWBackend) Matches(ctx context.Context, origin, frameURL string) ([]It
 	for _, item := range found {
 		encoded, _ := json.Marshal(item)
 		digest := sha256.Sum256(append(encoded, []byte(revision)...))
-		items = append(items, Item{ID: item.ID, Label: item.Name, Origin: origin, Revision: hex.EncodeToString(digest[:]), HasTOTP: item.HasTOTP, NoUsername: item.NoUsername, NoPassword: item.NoPassword})
+		items = append(items, Item{ID: item.ID, Label: item.Name, Origin: origin, Revision: hex.EncodeToString(digest[:]), HasTOTP: item.HasTOTP, NoUsername: item.NoUsername, NoPassword: item.NoPassword, User: item.User})
 	}
 	return items, nil
 }

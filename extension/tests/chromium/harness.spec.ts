@@ -743,6 +743,46 @@ test('fill: a target hidden by a class change after approval is not filled', asy
   } finally { await page.close(); }
 });
 
+test('fill: a floating label that reveals on :focus-within is filled', async () => {
+  const page = await context.newPage();
+  const url = `${server.origin}/?id=F05&variant=floating-label`;
+  try {
+    await page.goto(url);
+    await settled(url);
+    // The wrapper is opacity 0 until focus, so the pre-focus exposure check
+    // tolerates it; the commit focuses each target, re-checks strict exposure,
+    // then writes.
+    expect(await command(url, { type: 'engine:prepare', overwrite: true })).toEqual({ status: 'prepared' });
+    expect((await command(url, { type: 'engine:commit' })).status).toBe('filled');
+    await expect(page.locator('#user')).toHaveValue('fixture-person@example.invalid');
+    await expect(page.locator('#password')).toHaveValue('Fixture-Current-Secret-42');
+    expect(await submitCountOf(page)).toBe(0);
+  } finally { await page.close(); }
+});
+
+test('fill: a floating label that stays transparent after focus is refused', async () => {
+  const page = await context.newPage();
+  const url = `${server.origin}/?id=F01&variant=labeled`;
+  await page.goto(url);
+  // A wrapper that never reveals, even on focus. The field is a visible-on-focus
+  // candidate, so the strict post-focus check must refuse it.
+  await page.evaluate(() => {
+    document.body.innerHTML = '<form id="login"><h2>Sign in</h2>'
+      + '<label class="float"><span class="row" style="opacity:0"><input id="user" type="text" autocomplete="username"></span><span>Username</span></label>'
+      + '<label class="float"><span class="row" style="opacity:0"><input id="password" type="password" autocomplete="current-password"></span><span>Password</span></label>'
+      + '<button type="submit">Sign in</button></form>';
+  });
+  try {
+    await settled(url);
+    expect(await command(url, { type: 'engine:prepare', overwrite: true })).toEqual({ status: 'prepared' });
+    const result = await command(url, { type: 'engine:commit' });
+    expect(['cancelled', 'partial']).toContain(result.status);
+    expect(result.reason).toBe('hidden-control');
+    await expect(page.locator('#user')).toHaveValue('');
+    await expect(page.locator('#password')).toHaveValue('');
+  } finally { await page.close(); }
+});
+
 // Data-driven detector check for the OTP and delivery variants that have no
 // per-variant browser test yet. It loads each fixture in the real DOM and
 // compares the group roles, flow, membership and delivery flags with the

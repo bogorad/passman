@@ -274,7 +274,7 @@ for (const variant of ['canvas', 'unsupported-custom']) {
   });
 }
 
-test('behavior: F05/floating-label keeps both fields visible and login', async () => {
+test('behavior: F05/floating-label is a visible-on-focus login candidate', async () => {
   const page = await fixture('F05', 'floating-label');
   try {
     const result = await settled(page);
@@ -282,8 +282,12 @@ test('behavior: F05/floating-label keeps both fields visible and login', async (
     expect(group).toBeTruthy();
     const user = group!.fields.find((field) => field.fixtureId === 'user')!;
     const pass = group!.fields.find((field) => field.fixtureId === 'password')!;
-    expect(user.visibleAtCollection).toBe(true);
-    expect(pass.visibleAtCollection).toBe(true);
+    // The wrapper inside each label is opacity 0 until :focus-within, so the
+    // fields are candidates, not visible at collection time.
+    expect(user.visibleAtCollection).toBe(false);
+    expect(pass.visibleAtCollection).toBe(false);
+    expect(user.visibleOnFocus).toBe(true);
+    expect(pass.visibleOnFocus).toBe(true);
     expect(group!.selectedFlow).toBe('login');
   } finally { await page.close(); }
 });

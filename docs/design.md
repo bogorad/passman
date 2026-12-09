@@ -342,11 +342,14 @@ do not change the flow. A real registration form (identifier, new password
 and confirmation under a create-account heading) stays `registration`, and a
 search box alone is never made fillable by context words.
 
-Login-name identifiers: a compound `id` or `name` that ends with a login word
-and an optional `name` or `id` (`login`, `logon`, `signin`, `uname`, `user`)
-counts as a sign-in identifier even when the page text has no login word. The
-code is `identifier-login-name`. Examples are `userLoginId`, `loginName` and
-`username`. The compound negative words still veto it.
+Login-name identifiers: an `id` or `name` counts as a sign-in identifier, even
+when the page text has no login word, only when it is `login`/`logon`/`signin`
+combined with `name` or `id` in either order, or exactly `username`, `userid`,
+`loginid` or `userloginid` as whole tokens. The code is `identifier-login-name`.
+Examples are `userLoginId`, `loginName` and `username`. A bare `user` suffix
+such as `inviteUser`, `assignUser` or `filterByUser` does not count. The
+compound negative words still veto it. This feature is a toolbar-list candidate
+only: auto-fill also needs a login or identity word in the group context.
 
 Identity-check words: the login context also accepts whole phrases that a
 two-step sign-in uses without the word "login". Spanish: "verifica tu
@@ -458,8 +461,9 @@ pick in the toolbar list does not ask Dux for approval. The worker sends
 `native-release-identifier` with the context, the frame URL without its
 fragment and the item ID. The broker checks the session, the frame URL match
 rule and the username. It replies `native-identifier` with the username only.
-It reads the username with one `rbw get --raw`. It decodes only `data.username`
-and clears the buffer. It never releases a password or a one-time code on this
+It returns the username from the `rbw list --raw` metadata that the match index
+already holds, so it never runs `rbw get --raw` and items that would ask for a
+reprompt still work. It never releases a password or a one-time code on this
 path. It needs no grant, no Dux prompt and no PIN. It limits the releases to 30
 for each session in one minute and answers `rate-limited` beyond that. The
 popup shows "Username filled." The password page then works as before, and its
@@ -468,16 +472,17 @@ one Dux approval for the fill of both fields.
 
 Auto-fill is stricter than the toolbar list. The list can show an identifier
 step that has a lone identifier and saved-login matches. Auto-fill runs only
-when the step shows real login evidence. Real login evidence is a login or
-identity word in the group context, an identifier name such as `userLoginId`,
-an autocomplete token `username`, `email` or `webauthn`, or a password field. A
+when the step shows real login evidence: a login or identity word in the group
+context, an autocomplete token `username`, `email` or `webauthn`, or a password
+field. The `identifier-login-name` feature alone is not enough. A
 box word (newsletter, subscribe, search, coupon, promo, contact or comment) in
 any supported language turns auto-fill off. A submit control named subscribe,
 sign up or register also turns it off. When exactly one saved login matches the
 frame URL and it has a username, the worker fills the empty identifier field
 once for each document, with no click. It waits for the detector to settle (a
-600 ms debounce). It never runs in a private window. It never writes a
-non-empty field. It never fills a password. A host refusal or a non-empty field
+600 ms debounce). It never runs in a private window. It never runs in a
+cross-origin embedded frame; only the top frame or a same-origin frame. It never
+writes a non-empty field. It never fills a password. A host refusal or a non-empty field
 ends the attempt for that document.
 
 ## Site rules and mappings
@@ -524,7 +529,7 @@ lists the message types and error codes.
 | Match (`native-match`) | Validated current browser context and the frame URL without fragment. | `native-matches`: a list of `{id, name, hasTotp}` for items that match the frame URL, or an error such as `vault-locked`. |
 | Approve (`native-approve`) | Context, frame URL without fragment, selected `itemId`, operation, and plan without values. The broker approves only an ID that matches the URL. | `native-approved` with an origin-bound one-use grant, or an error such as `item-not-found`, `reprompt-required`, `dux-unavailable`, or `denied`. |
 | Release (`native-release`) | Exact context, frame URL without fragment, operation ID, plan digest, and grant ID. | Approved handle/value pairs once, or a fixed error code. |
-| Release identifier (`native-release-identifier`) | Context, frame URL without fragment, and `itemId`. The broker checks the session, the match rule, and that the item has a username. | `native-identifier` with `value` (the username only), or `item-not-found`, `no-username`, `vault-locked`, `reprompt-required`, `index-building` or `rate-limited`. No grant, no Dux prompt, no PIN, never a password or a code. |
+| Release identifier (`native-release-identifier`) | Context, frame URL without fragment, and `itemId`. The broker checks the session, the match rule, and that the item has a username. | `native-identifier` with `value` (the username only), or `item-not-found`, `no-username`, `vault-locked`, `index-building` or `rate-limited`. No grant, no Dux prompt, no PIN, never a password or a code. |
 | Filled (`native-filled`) | Grant ID, the fill status (`filled`, `partial`, `cancelled`, `abstained`), and the handles that were written. No value. Sent after the page reports the result. | An empty acknowledgement, or a fixed error code. The broker copies the code only when the item has TOTP and the password handle was written. The reply never holds the code. |
 | Ask Jev (`native-ask-jev`) | Context and the payload of one frame: labels, names, types, flags. No value, URL or site name. | `native-jev`: input numbers for username and password (or `null`) and the sign-in probability, or `jev-unavailable` or `jev-no-fields`. |
 | Mappings (`native-mappings-list`, `native-mapping-put`, `native-mapping-delete`) | An optional origin and cursor; one mapping definition; or a mapping ID. | `native-mappings` (a page of definitions and `next`), `native-mapping-saved`, `native-mapping-deleted`, or `mappings-unavailable`, `mappings-full`. |

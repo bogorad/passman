@@ -8,7 +8,7 @@ const group = (overrides: Partial<GroupSummary> = {}): GroupSummary => ({
 });
 
 const facts = (overrides: Partial<AutoFillFacts> = {}): AutoFillFacts => ({
-  privateContext: false, done: false, available: true, locked: false, matchCount: 1, group: group(), listedItems: 1, ...overrides,
+  privateContext: false, sameOrigin: true, done: false, available: true, locked: false, matchCount: 1, group: group(), listedItems: 1, ...overrides,
 });
 
 test('auto-fill runs for one matching login with real login evidence', () => {
@@ -17,6 +17,10 @@ test('auto-fill runs for one matching login with real login evidence', () => {
 
 test('auto-fill never runs in a private window', () => {
   assert.equal(decideAutoFill(facts({ privateContext: true })), false);
+});
+
+test('auto-fill never runs in a cross-origin embedded frame', () => {
+  assert.equal(decideAutoFill(facts({ sameOrigin: false })), false);
 });
 
 test('auto-fill never runs a second time for the same document', () => {

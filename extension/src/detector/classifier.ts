@@ -69,7 +69,7 @@ const neverOtp = word('zip|postal|post\\s*code|postcode|promo|coupon|card\\s*sec
  * member_since and remember_login must stay without a role. */
 const compoundUsername = /(user|usr|member|login|logon|nick|uname|usuario)(name|id)?$/u;
 const compoundEmail = /(e?mail|correo)$/u;
-const compoundReject = /new|confirm|repeat|retype|first|last|full|given|family|display|real|search|captcha|remember/u;
+const compoundReject = /new|confirm|repeat|retype|first|last|full|given|family|display|real|search|captcha|remember|invite|assign|recipient|filter|mention|touser/u;
 export function compoundIdentifierRole(value: string): 'username' | 'email-identifier' | null {
   const joined = normalizeText(value).replace(/[^\p{L}]+/gu, '');
   if (!joined || compoundReject.test(joined)) return null;
@@ -78,15 +78,28 @@ export function compoundIdentifierRole(value: string): 'username' | 'email-ident
   return null;
 }
 
-/** A compound id or name that words a sign-in identifier: `userLoginId`,
- * `loginName`, `username`. The joined value must end with a login word and an
- * optional `name`/`id`. It marks the field as an identifier-first candidate even
- * with no login word in the page text. */
-const loginNameIdentifierPattern = /(?:login|logon|signin|uname|user)(?:name|id)?$/u;
-const loginNameWord = /(?:login|logon|signin|uname|user)/u;
+/** A compound id or name that words a sign-in identifier. Accept only a
+ * `login`/`logon`/`signin` token combined with `name`/`id`, or exactly
+ * `username`, `userid`, `loginid` or `userloginid` (`user_name` and `user_id`
+ * collapse to these). A bare `user` suffix such as `inviteUser` does not count.
+ * It is a popup candidate only; a fill also needs a login/identity word. */
+const loginNameWords = new Set(['login', 'logon', 'signin']);
+const loginSuffixWords = new Set(['name', 'id']);
+const loginExactNames = new Set(['username', 'userid', 'loginid', 'userloginid']);
 export function loginNameIdentifier(value: string): boolean {
-  const joined = normalizeText(value).replace(/[^\p{L}\p{N}]+/gu, '');
-  return joined !== '' && !compoundReject.test(joined) && loginNameWord.test(joined) && loginNameIdentifierPattern.test(joined);
+  const tokens = normalizeText(value).split(' ').filter(Boolean);
+  if (!tokens.length) return false;
+  const joined = tokens.join('');
+  if (compoundReject.test(joined)) return false;
+  if (loginExactNames.has(joined)) return true;
+  const canonical: string[] = [];
+  for (let index = 0; index < tokens.length; index++) {
+    if (tokens[index] === 'sign' && tokens[index + 1] === 'in') { canonical.push('signin'); index++; continue; }
+    canonical.push(tokens[index]!);
+  }
+  if (canonical.length !== 2) return false;
+  const [left, right] = canonical;
+  return (loginNameWords.has(left!) && loginSuffixWords.has(right!)) || (loginSuffixWords.has(left!) && loginNameWords.has(right!));
 }
 
 /** Box words that never get an automatic identifier fill: newsletter,
@@ -297,12 +310,15 @@ export function classifyGroup(fields: readonly FieldObservation[], features: Gro
   const first = fields[0];
   if (!first) throw new Error('empty-group');
   const ctx = context(features);
+  // A visible-on-focus field (a floating label hidden until focus) is a
+  // detection candidate: it counts for the flow but a fill re-checks exposure.
+  const shown = (field: FieldObservation): boolean => field.visibleAtCollection || field.visibleOnFocus === true;
   // Group promotion: one numeric-shaped field on a challenge page becomes the
   // OTP field, even without a label, when no identifier or password is present.
   let workingFields: readonly FieldObservation[] = fields;
-  const textLike = fields.filter((field) => field.visibleAtCollection && field.editable
+  const textLike = fields.filter((field) => shown(field) && field.editable
     && field.elementKind === 'input' && ['text', 'tel', 'number', 'password'].includes(field.inputType ?? ''));
-  const identifierOrPassword = fields.some((field) => field.visibleAtCollection && field.editable
+  const identifierOrPassword = fields.some((field) => shown(field) && field.editable
     && ['username', 'email-identifier', 'current-password', 'new-password', 'confirm-new-password'].includes(field.semanticRole ?? ''));
   if (ctx.challenge && !ctx.negative && !identifierOrPassword && textLike.length === 1) {
     const target = textLike[0]!;
@@ -313,7 +329,7 @@ export function classifyGroup(fields: readonly FieldObservation[], features: Gro
         : field);
     }
   }
-  const active = workingFields.filter((field) => field.visibleAtCollection && field.editable);
+  const active = workingFields.filter((field) => shown(field) && field.editable);
   const role = (name: FieldRole): number => active.filter((field) => field.semanticRole === name).length;
   const identifiers = role('username') + role('email-identifier');
   const current = role('current-password');
@@ -390,7 +406,9 @@ export function classifyGroup(fields: readonly FieldObservation[], features: Gro
     && field.inputType !== 'search' && !field.featureIds.includes('search-control')
     && ((field.autocomplete.valid && (field.autocomplete.detail === 'username' || field.autocomplete.detail === 'email')) || field.autocomplete.webauthn));
   const autoFillPassword = fields.some((field) => field.semanticRole === 'current-password');
-  const autoFillEvidence = ctx.login || loginNameIdentifierField || autoFillAutocomplete || autoFillPassword;
+  // The login-name feature alone is not auto-fill evidence: a real login step
+  // also needs a login/identity word, an autocomplete token or a password.
+  const autoFillEvidence = ctx.login || autoFillAutocomplete || autoFillPassword;
   const autoFillNegative = autoFillNegativeText.test(groupText)
     || (features.submitText ?? []).some((value) => autoFillNegativeSubmit.test(normalizeText(value)));
   const autoFill = selectedFlow === 'identifier-first' && identifiers > 0 && current === 0 && fresh === 0 && confirmation === 0
@@ -416,7 +434,7 @@ export function assignFields(group: GroupAssessment, operation: FillOperation, s
       && (operation === 'login' || operation === 'identifier')) {
     const selected = group.fields.find((field) => field.handle === selectedHandle && ['username', 'email-identifier'].includes(field.semanticRole ?? ''));
     const nonIdentifierRoles = ['current-password', 'new-password', 'confirm-new-password'];
-    if (selected && nonIdentifierRoles.every((role) => group.fields.filter((field) => field.editable && field.visibleAtCollection && field.semanticRole === role).length <= 1)) {
+    if (selected && nonIdentifierRoles.every((role) => group.fields.filter((field) => field.editable && (field.visibleAtCollection || field.visibleOnFocus === true) && field.semanticRole === role).length <= 1)) {
       const fields = group.fields.filter((field) => field === selected || !['username', 'email-identifier'].includes(field.semanticRole ?? ''));
       const hypothesis = group.hypotheses[0]?.flow;
       if (hypothesis && hypothesis !== 'ambiguous') return assignFields({ ...group, fields, selectedFlow: hypothesis, blockers: [] }, operation, selectedHandle);
@@ -430,7 +448,7 @@ export function assignFields(group: GroupAssessment, operation: FillOperation, s
   };
   if (operation === 'manual-single-field') return fail('manual-role-selection-required');
   if (!allowed[operation]?.includes(group.selectedFlow)) return fail('operation-flow-mismatch');
-  const eligible = group.fields.filter((field) => field.elementKind === 'input' && field.editable && field.visibleAtCollection && field.semanticRole);
+  const eligible = group.fields.filter((field) => field.elementKind === 'input' && field.editable && (field.visibleAtCollection || field.visibleOnFocus === true) && field.semanticRole);
   const selectedIdentifier = eligible.find((field) => field.handle === selectedHandle && ['username', 'email-identifier'].includes(field.semanticRole ?? ''));
   const slots: { roles: readonly FieldRole[]; source: FillAssignment['source']; optional?: boolean }[] = [];
   if (operation === 'login' || operation === 'identifier') {
