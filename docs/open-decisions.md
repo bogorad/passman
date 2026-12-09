@@ -13,5 +13,3 @@ The [Passman ADRs](adr/README.md) record the accepted design.
   The extension ID is fixed: the `key` in the
   [manifest](../extension/packaging/manifest.json) gives the ID
   `gnedknoeakplbcecobhfcackkajkgmfh`.
-- **Editing step 2.** The TOTP secret, new items and delete to the trash are
-  planned in [vault-edit](adr/vault-edit.md). Decide the order after step 1.
