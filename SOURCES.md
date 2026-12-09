@@ -80,3 +80,20 @@ Release evidence should record the source commit, dependency lock, tool and
 browser versions, artifact hashes, dependency notices, and test results.
 See [implementation status](docs/implementation-status.md) for remaining integration
 and live checks.
+
+## Nix
+
+The [flake](flake.nix) builds the broker, the Dux plugin and the extension. The
+module sources are in [nix/](nix/). Run these commands from the repository root.
+
+| Command | Output or check |
+| --- | --- |
+| `nix build .#broker` | The Go broker, relay and PIN helper. |
+| `nix build .#dux-plugin` | The Dux plugin folder with the command paths replaced. |
+| `nix build .#extension` | The unpacked extension and the stable extension ID. |
+| `nix flake check` | The broker, extension, Dux and extension-ID checks. |
+| `nix develop` | Go, Node.js, Qt declarative and just. |
+
+The extension ID comes from the manifest `key`. The committed file
+[extension/packaging/extension-id](extension/packaging/extension-id) holds it,
+and a check keeps it in sync. Do not edit the ID by hand.

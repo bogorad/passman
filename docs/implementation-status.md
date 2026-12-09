@@ -32,6 +32,7 @@ yet.
 | [Service and socket templates](../broker/passsman-host.service.in) | `passsman-host.service`, `passsman-native.socket`, and `passsman-dux.socket` as templates. The service has hardening (`ProtectSystem=strict` and `ReadWritePaths`). It is untested. |
 | [Pending generation library](../broker/generation.go) and [store](../broker/pending.go) | Implement encrypted pending records, expiry, and save/update transitions. Only synthetic hosts exercise the flow protocol. The real host composition has no generation or save adapter. Generation stays deferred. |
 | [Synthetic hosts](../broker/internal/fixturehost/host.go) | `passsman-fixture-host` and `passsman-e2e-shim` act as broker and fake Dux for browser tests. They use fixed names and fixed approval settings, and read no vault. |
+| [Nix packaging](../flake.nix) | The flake builds the broker, the Dux plugin and the extension with the stable extension ID. It defines the Home Manager and NixOS modules. |
 
 ## Not in the code
 

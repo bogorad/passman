@@ -193,3 +193,34 @@ go build ./cmd/...
 ```
 
 For the Dux plugin tests, see the [Dux README](dux/README.md#tests).
+
+## Nix
+
+The repository holds a [Nix flake](flake.nix) for NixOS hosts. The flake has one
+input, `nixpkgs`. A host sets the input and the follows rule:
+
+```nix
+{
+  inputs.passman.url = "path:/path/to/passman";
+  inputs.passman.inputs.nixpkgs.follows = "nixpkgs";
+}
+```
+
+The host imports `passman.nixosModules.default` and
+`passman.homeManagerModules.default`. Then it sets both enables:
+
+```nix
+programs.passman.enable = true;
+services.passman.enable = true;
+```
+
+`programs.passman` writes `/etc/passsman/*.json` and the Chrome native host
+manifests. It also enables the Home Manager module for the account.
+`services.passman` starts the broker user service and the two sockets.
+
+The Dux plugin is the package `passman.packages.<system>.dux-plugin`. Point the
+Dux plugin folder at it. The output folder is the plugin folder.
+
+The extension is the package `passman.packages.<system>.extension`. The output
+is the unpacked extension folder. The file `$out/extension-id` holds the stable
+ID. The flake also exposes the ID as `passman.lib.extensionId`.

@@ -43,6 +43,9 @@ two wire protocols. This catalog covers all three components.
   the vault icon, the fill approval and the vault explorer. Its derived files
   and licenses are in the [third-party notices](dux/THIRD-PARTY-NOTICES.md).
 
+- [Nix flake](flake.nix) and [nix/](nix/) build the broker, the Dux plugin
+  and the extension, and define the Home Manager and NixOS modules.
+
 ## Verification and sources
 
 - [Test README](extension/tests/README.md) explains how to run the unit and browser

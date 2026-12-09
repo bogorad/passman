@@ -1,0 +1,51 @@
+# Passman broker user units and sockets (Home Manager module).
+# Module: default.nix here; the system files are in ../nixos/default.nix.
+# The unit recipes run as the broker account.
+
+set shell := ["bash", "-c"]
+
+module_dir := justfile_directory()
+flake_dir := parent_directory(parent_directory(parent_directory(module_dir)))
+
+units := "passsman-native.socket passsman-dux.socket passsman-host.service"
+
+default:
+    @just --choose
+
+# Static checks on the module sources.
+check:
+    cd {{ module_dir }} && for f in *.nix; do nix-instantiate --parse "$f" >/dev/null || exit 1; done
+    cd {{ module_dir }} && nixfmt --check *.nix
+    cd {{ flake_dir }} && find nix -name '*.nix' -exec nixfmt --check {} +
+
+# Build the flake packages without switching anything.
+build:
+    cd {{ flake_dir }} && nix build --no-link .#broker .#dux-plugin .#extension
+
+# State of the Passman units.
+status:
+    systemctl --user --no-pager status {{ units }} || true
+
+# Broker log for this boot.
+logs:
+    journalctl --user --no-pager -b -u passsman-host.service
+
+# Start the sockets (the broker starts on first use).
+start:
+    systemctl --user start passsman-native.socket passsman-dux.socket
+
+# Stop the broker and both sockets.
+stop:
+    systemctl --user stop passsman-host.service passsman-native.socket passsman-dux.socket
+
+# Restart the sockets and the broker (clears the PIN state).
+restart:
+    systemctl --user restart passsman-native.socket passsman-dux.socket passsman-host.service
+
+# Is the vault PIN set? Prints set or unset.
+pin-status:
+    passsman-pin status --store "$HOME/.local/state/passman/pin"
+
+# Set or change the vault PIN (needs rbw unlocked and a terminal).
+pin-set:
+    passsman-pin set --store "$HOME/.local/state/passman/pin" --rbw "$(jq -r .rbw /etc/passsman/host.json)"

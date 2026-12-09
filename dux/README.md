@@ -102,9 +102,8 @@ Run these commands from the repository root.
 
 ## Nix packaging
 
-The Nix package in the separate nix-config repository installs this plugin.
-Beads issue `passman-bwp.5` tracks the switch of that package to the `dux/`
-source of this repository. The build replaces two command placeholders in
+The flake in this repository packages this plugin as `dux-plugin`. See the
+[flake](../flake.nix). The build replaces two command placeholders in
 `PassmanService.qml`:
 
 - The RBW command placeholder (see `PassmanService.qml`) becomes the full path to `rbw`.
