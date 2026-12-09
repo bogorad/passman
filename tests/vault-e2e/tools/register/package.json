@@ -1,0 +1,9 @@
+{
+  "name": "vault-e2e-register",
+  "private": true,
+  "type": "module",
+  "description": "Playwright driver for the disposable Vaultwarden web vault",
+  "dependencies": {
+    "playwright": "1.55.0"
+  }
+}
