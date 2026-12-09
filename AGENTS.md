@@ -39,11 +39,12 @@ TypeScript, or QML with JavaScript.
 The product version is `X.Y.Z` in
 [extension/packaging/manifest.json](extension/packaging/manifest.json). Chrome shows it.
 
-- A minor change adds 1 to Z. Example: `0.2.0` to `0.2.1`.
-- A significant change adds 1 to Y and sets Z to 0. Example: `0.2.1` to
-  `0.3.0`.
-- X changes only when the operator decides it.
-- Change the version in the same commit as the change that needs it.
+- A change adds 1 to Z only. Example: `0.5.0` to `0.5.1`. This applies to
+  every change, also a large one.
+- Y and X change only when the operator says so.
+- One release that is merged and deployed together gets one Z step, not
+  one for each commit.
+- Change the version in the release commit.
 - `dux/plugin.json` has the same version as the product. Change both
   together. `dux/tests/structure.test.cjs` checks this.
 - The protocol versions `passsman/8`, `passsman-extension/2` and
