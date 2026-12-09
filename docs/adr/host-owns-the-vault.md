@@ -79,7 +79,27 @@ no scheme matches both.
 Only `http` and `https` URIs can match. Other URIs, for example
 `androidapp://`, do not match. Bitwarden equivalent domains are not used.
 
+### Secret and public values
+
+Only a fill that releases a secret needs the Dux approval. Secrets are the
+saved password, the one-time code, the value of a hidden custom field, and
+(later) a passkey. A username, an e-mail address, a phone number or an ID or
+document number is public: a fill that writes only such a value needs no Dux
+approval and no PIN.
+
+**Identifier-only fill.** A page whose frame URL matches a saved login can
+show only an identifier field first, with the password on a later step.
+The extension finds such a field (see the design document). The broker
+releases only the username of a matching item for it, bound to the frame
+URL match, with no grant and no Dux prompt. When exactly one saved login
+matches and the field is empty, the extension fills it without a click.
+Otherwise the user picks the login in the toolbar list, and the pick fills
+it at once. The password step that follows is a normal fill with a Dux
+approval.
+
 ### Fill
+
+The steps below apply to a fill that releases a secret.
 
 1. The user chooses an identity in the Chrome list. Nothing is filled yet.
 2. The extension sends the identity ID and the frame URL without the
@@ -93,9 +113,9 @@ Only `http` and `https` URIs can match. Other URIs, for example
    [vault-states-and-pin](vault-states-and-pin.md)). When the item has
    TOTP and the fill writes the saved password, the popup also says: "The
    one-time code goes to the clipboard."
-4. The user approves or denies in the popup. Every fill needs this approval,
-   also when only one identity matches. The only exception is the
-   one-time code continuation below.
+4. The user approves or denies in the popup. Every fill that releases a
+   secret needs this approval, also when only one identity matches. The
+   only exception is the one-time code continuation below.
 5. The broker tells Dux the result of the approval: approved, denied, wrong
    PIN, attempt delay active, or ended. Dux shows it. After the extension
    reports the fill, the broker tells Dux the fill result.

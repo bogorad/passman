@@ -27,9 +27,11 @@ own icon shape, not only its own color.
   the `rbw` master password.
 - When the icon is yellow, the fill popup asks for the vault PIN together with
   the approval. A correct PIN turns the icon green.
-- When the icon is green, each fill needs approval in the popup but no PIN.
-  The one exception is the one-time code continuation of
-  [host-owns-the-vault](host-owns-the-vault.md).
+- When the icon is green, each fill that releases a secret needs approval in
+  the popup but no PIN. The one exception is the one-time code continuation
+  of [host-owns-the-vault](host-owns-the-vault.md).
+- A fill of public values only (username, e-mail, ID) needs no approval and
+  no PIN, in any state.
 - After the user answers, the popup shows the result: approved, denied,
   wrong PIN, or the time to wait while the attempt delay is active.
 - **Lock.** The Dux panel has a Lock action (a header button, Ctrl+L in the
