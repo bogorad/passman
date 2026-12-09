@@ -184,6 +184,8 @@ PluginComponent {
 
                 Components.QuickBar {
                     visible: root.view === "explorer" || root.view === "detail"
+                    canCreate: root.view === "explorer"
+                    onNewItemRequested: root.daemon?.beginCreate()
                     onSyncRequested: root.daemon?.syncVault()
                 }
 
@@ -246,6 +248,7 @@ PluginComponent {
                     items: root.daemon?.explorerItems ?? []
                     hint: root.daemon?.explorerHint ?? ""
                     siteEnabled: root.daemon?.siteEnabled ?? false
+                    choosingType: root.daemon?.choosingType ?? false
                     loading: root.daemon?.explorerLoading ?? false
                     error: root.daemon?.explorerError ?? ""
                     statusText: root.daemon?.statusText ?? ""
@@ -255,6 +258,9 @@ PluginComponent {
                     onPasswordCopied: itemId => root.daemon?.copyPassword(itemId)
                     onUserCopied: text => root.daemon?.copyText(text)
                     onTotpCopied: itemId => root.daemon?.copyTotp(itemId)
+                    onNewItemRequested: root.daemon?.beginCreate()
+                    onCreateTypeChosen: itemType => root.daemon?.startCreate(itemType)
+                    onCreateChoiceCancelled: root.daemon?.cancelCreateChoice()
                     onLockRequested: root.daemon?.lockVault()
                     onSyncRequested: root.daemon?.syncVault()
                     onCloseRequested: {
@@ -289,6 +295,7 @@ PluginComponent {
                     onCopyTotp: itemId => root.daemon?.copyTotp(itemId)
                     onRevealPassword: itemId => root.daemon?.toggleReveal(itemId)
                     onRevealField: (itemId, index) => root.daemon?.toggleFieldReveal(itemId, index)
+                    onDeleteRequested: itemId => root.daemon?.deleteItem(itemId)
                 }
             }
 

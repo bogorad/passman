@@ -171,8 +171,39 @@ else
   fail "web item: check-edit produced no JSON (status $wrc)"
 fi
 
+# ---------- broker create path: TOTP secret, login and note ----------
+# Build a login with a TOTP secret and a secure note through the broker's real
+# create builder, read the login's 6-digit code with `rbw item code`, and move
+# the note to the trash through the broker's delete path. Every call goes
+# through the guarded wrapper.
+s2log="$T/tmp/broker-e2e-step2.log"
+if (
+  cd "$REPO_ROOT/broker" &&
+  PASSMAN_SPINO_RBW="$RB" \
+    go test -run '^TestSpinoBrokerStep2$' -count=1 -v .
+) >"$s2log" 2>&1; then
+  grep -E '^PASS  broker ' "$s2log" || true
+  pass "broker create: TOTP code, login and note through the broker path"
+else
+  sed -n '1,120p' "$s2log" >&2 || true
+  fail "broker create: TOTP, login and note"
+fi
+
 # ---------- delete to trash ----------
-if rb item delete "$wid" >/dev/null; then pass "delete: rbw item delete"; else fail "delete: rbw item delete"; fi
+# The web item is deleted through the broker's real delete path; the web-vault
+# check below proves the trash view and the deletedDate on the server.
+dlog="$T/tmp/broker-e2e-delete.log"
+if (
+  cd "$REPO_ROOT/broker" &&
+  PASSMAN_SPINO_RBW="$RB" PASSMAN_SPINO_ITEM="$wid" \
+    go test -run '^TestSpinoBrokerDelete$' -count=1 -v .
+) >"$dlog" 2>&1; then
+  grep -E '^PASS  broker ' "$dlog" || true
+  pass "delete: broker moved the item to the trash"
+else
+  sed -n '1,80p' "$dlog" >&2 || true
+  fail "delete: broker path"
+fi
 set +e
 tres=$("$REG" check-trash)
 trc=$?

@@ -4,7 +4,8 @@
 # T/vault/items.json. All values are fake. It never calls the real rbw.
 #
 # Supported: unlocked | unlock | lock | sync | list --raw |
-#            get --raw -- <UUID> | code -- <UUID> | item get|edit|list -- <UUID> |
+#            get --raw -- <UUID> | code -- <UUID> |
+#            item get|edit|list -- <UUID> | item create | item delete -- <UUID> |
 #            folder list | generate <len> | --version
 # Harness only: _bump (change the cache file), _reseed (copy vault-seed).
 set -euo pipefail
@@ -79,7 +80,7 @@ case $cmd in
     log "list --raw"
     need_unlocked
     need_items
-    "$JQ" -c '[.[] | {id, name, user: (if .type == "Login" then (.data.username // null) else null end),
+    "$JQ" -c '[.[] | select(.deletedDate == null) | {id, name, user: (if .type == "Login" then (.data.username // null) else null end),
       folder, uris: (if .type == "Login" then [.data.uris[]?.uri] else [] end), type}]' "$V/items.json"
     exit "${PIPESTATUS[0]}"
     ;;
@@ -168,11 +169,69 @@ case $cmd in
         [[ $# -eq 0 || ( $# -eq 1 && ( $1 == --raw || $1 == --secrets ) ) ]] || fail "fake-rbw supports only: item list [--secrets]" 2
         log "item list"
         need_unlocked; need_items
-        "$JQ" -c '[.[] | {object:"item", id:.id, name:.name, type:(if .type == "Login" then 1 else 2 end)}]' "$V/items.json"
+        "$JQ" -c '[.[] | select(.deletedDate == null) | {object:"item", id:.id, name:.name, type:(if .type == "Login" then 1 else 2 end)}]' "$V/items.json"
         exit "${PIPESTATUS[0]}"
         ;;
+      create)
+        [[ $# -eq 0 ]] || fail "fake-rbw supports only: item create" 2
+        log "item create"
+        need_unlocked; need_items
+        tmp=$(mktemp); trap 'rm -f -- "$tmp"' EXIT
+        cat >"$tmp"
+        fid=$("$JQ" -r '.folderId // empty' "$tmp")
+        fname=''
+        if [[ -n $fid ]]; then
+          while IFS= read -r name; do
+            [[ -n $name ]] || continue
+            if [[ $(folder_id "$name") == "$fid" ]]; then fname=$name; break; fi
+          done < <("$JQ" -r '[.[] | .folder | select(. != null)] | unique[]' "$V/items.json")
+        fi
+        n=0; [[ -r $V/create-counter ]] && n=$(<"$V/create-counter")
+        n=$((n + 1)); printf '%s' "$n" >"$V/create-counter"
+        newid=$(printf '0c000000-0000-4000-8000-%012d' "$n")
+        rev=$(printf '2024-02-01T00:00:%02d.000Z' $((n % 60)))
+        entry=$("$JQ" -c --arg id "$newid" --arg fname "$fname" '
+          {type:(if .type == 2 then "Note" else "Login" end), id:$id,
+           folder:(if $fname == "" then null else $fname end), name:.name,
+           data:(if .type == 2 then null else {
+             username:(.login.username // null), password:(.login.password // null),
+             totp:(.login.totp // null),
+             uris:[(.login.uris // [])[] | {uri:.uri, match_type:(.match // null)}]
+           } end),
+           fields:[(.fields // [])[] | {name:.name, value:.value}],
+           notes:(.notes // null), history:[]}' "$tmp")
+        "$JQ" --argjson e "$entry" '. + [$e]' "$V/items.json" >"$V/items.json.tmp" \
+          && mv -- "$V/items.json.tmp" "$V/items.json"
+        set_rev "$newid" "$rev"
+        bump
+        fidjson='null'; [[ -n $fname ]] && fidjson="\"$(folder_id "$fname")\""
+        "$JQ" -c --arg id "$newid" --argjson fid "$fidjson" --arg rev "$rev" '
+          . as $in | {object:"item", id:$id, folderId:$fid,
+             type:(if $in.type == 2 then 2 else 1 end), reprompt:0, name:$in.name,
+             notes:($in.notes // null), favorite:false, edit:true, revisionDate:$rev,
+             fields:[($in.fields // [])[] | {name:.name, value:.value, type:0}],
+             login:(if $in.type == 1 then {
+               username:($in.login.username // null), password:($in.login.password // null),
+               totp:($in.login.totp // null), hasTotp:(($in.login.totp // null) != null),
+               uris:[($in.login.uris // [])[] | {uri:.uri, match:(.match // null)}]
+             } else null end)}' "$tmp"
+        exit 0
+        ;;
+      delete)
+        [[ $# -eq 2 && $1 == -- && $2 =~ $uuid_re ]] || fail "fake-rbw supports only: item delete -- <UUID>" 2
+        log "item delete -- $2"
+        need_unlocked; need_items
+        has=$("$JQ" -r --arg id "$2" '[.[] | select(.id == $id and .deletedDate == null)] | length' "$V/items.json")
+        [[ $has == 1 ]] || fail "no entry found"
+        now=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)
+        "$JQ" --arg id "$2" --arg now "$now" 'map(if .id == $id then . + {deletedDate:$now} else . end)' "$V/items.json" >"$V/items.json.tmp" \
+          && mv -- "$V/items.json.tmp" "$V/items.json"
+        set_rev "$2" "$now"
+        bump
+        exit 0
+        ;;
       *)
-        fail "fake-rbw supports only: item get|edit|list" 2
+        fail "fake-rbw supports only: item get|edit|list|create|delete" 2
         ;;
     esac
     ;;

@@ -18,12 +18,12 @@ import (
 	"unicode/utf8"
 )
 
-// Dux socket: broker side of the passman-dux/8 protocol. Dux is UI only. It
+// Dux socket: broker side of the passman-dux/9 protocol. Dux is UI only. It
 // shows approval prompts, returns the vault PIN and shows notices. Dux holds a
 // password only when the user reveals it in the explorer or copies it. A
 // sensitive copy runs in the broker, so a copied value never enters Dux.
 
-const duxVersion = "passman-dux/8"
+const duxVersion = "passman-dux/9"
 const duxMaxLine = 4096
 
 // duxMaxEditLine bounds an edit-save line: 24 KiB of notes plus 50 x 4 KiB
@@ -45,8 +45,9 @@ type DuxPrompt struct {
 	OTP bool
 	// Jev is true when the fill uses field roles that Jev chose.
 	Jev bool
-	// Kind is "fill" (the default when empty) or "edit". An edit prompt has no
-	// site and lists the changed parts in Changes.
+	// Kind is "fill" (the default when empty), "edit", "create" or "delete". An
+	// edit or create prompt has no site and lists the changed parts in Changes.
+	// A delete prompt has no site and no changes.
 	Kind string
 	// Changes are the human labels of the parts an edit changes, for the
 	// approval screen. It is empty for a fill.
@@ -486,7 +487,7 @@ func (d *DuxServer) handleLine(c *duxConn, line []byte) bool {
 	}
 	// Only edit-save carries a large payload; every other type keeps the 4096
 	// byte cap.
-	if kind != "edit-save" && len(line) > duxMaxLine {
+	if kind != "edit-save" && kind != "item-create" && len(line) > duxMaxLine {
 		return false
 	}
 	switch kind {
@@ -505,7 +506,7 @@ func (d *DuxServer) handleLine(c *duxConn, line []byte) bool {
 		}
 		d.startExplorer(c, req)
 		return true
-	case "edit-open", "generate", "generated-reveal", "edit-summary", "edit-save", "edit-cancel":
+	case "edit-open", "create-open", "generate", "generated-reveal", "edit-summary", "edit-save", "item-create", "item-delete", "edit-cancel":
 		req, ok := parseDuxEditRequest(line)
 		if !ok {
 			return false
@@ -780,6 +781,22 @@ func (d *DuxServer) Prompt(ctx context.Context, p DuxPrompt) (DuxAnswer, string,
 			if !validText(c, 128) {
 				return DuxAnswer{}, "", errInvalid
 			}
+		}
+	case "create":
+		if p.Site != "" || p.EmbeddedIn != "" || p.Overwrite || p.TOTP || p.OTP || p.Jev {
+			return DuxAnswer{}, "", errInvalid
+		}
+		if len(p.Changes) == 0 || len(p.Changes) > 64 {
+			return DuxAnswer{}, "", errInvalid
+		}
+		for _, c := range p.Changes {
+			if !validText(c, 128) {
+				return DuxAnswer{}, "", errInvalid
+			}
+		}
+	case "delete":
+		if p.Site != "" || p.EmbeddedIn != "" || p.Overwrite || p.TOTP || p.OTP || p.Jev || len(p.Changes) != 0 {
+			return DuxAnswer{}, "", errInvalid
 		}
 	default:
 		return DuxAnswer{}, "", errInvalid

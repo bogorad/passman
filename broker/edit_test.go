@@ -23,7 +23,13 @@ type editBackendTest struct {
 	getErr      error
 	editErr     error
 	editCalls   int
+	createCalls int
+	deleteCalls int
 	lastApplied []byte
+	lastCreated []byte
+	lastDeleted string
+	createErr   error
+	deleteErr   error
 	synced      int
 }
 
@@ -59,6 +65,38 @@ func (b *editBackendTest) ItemEdit(_ context.Context, id string, doc []byte) ([]
 		return nil, b.editErr
 	}
 	b.items[id] = append([]byte(nil), doc...)
+	return []byte(`{}`), nil
+}
+
+func (b *editBackendTest) ItemCreate(_ context.Context, doc []byte) ([]byte, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.createCalls++
+	b.lastCreated = append([]byte(nil), doc...)
+	if b.createErr != nil {
+		return nil, b.createErr
+	}
+	id := "99999999-9999-4999-8999-999999999999"
+	var top map[string]json.RawMessage
+	if json.Unmarshal(doc, &top) == nil {
+		raw, _ := json.Marshal(id)
+		top["id"] = raw
+		out, _ := json.Marshal(top)
+		b.items[id] = append([]byte(nil), out...)
+		return out, nil
+	}
+	return doc, nil
+}
+
+func (b *editBackendTest) ItemDelete(_ context.Context, id string) ([]byte, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.deleteCalls++
+	b.lastDeleted = id
+	if b.deleteErr != nil {
+		return nil, b.deleteErr
+	}
+	delete(b.items, id)
 	return []byte(`{}`), nil
 }
 
@@ -500,7 +538,7 @@ func TestParseDuxEditRequestStrict(t *testing.T) {
 	}
 	id := fmt.Sprintf("%q", exID1)
 	bad := []string{
-		`{"version":"passman-dux/7","type":"edit-open","id":` + id + `,"itemId":` + fmt.Sprintf("%q", syntheticItemID) + `}`,
+		`{"version":"passman-dux/8","type":"edit-open","id":` + id + `,"itemId":` + fmt.Sprintf("%q", syntheticItemID) + `}`,
 		`{"version":"` + duxVersion + `","type":"edit-open","id":` + id + `}`,
 		`{"version":"` + duxVersion + `","type":"edit-open","id":` + id + `,"itemId":"x"}`,
 		`{"version":"` + duxVersion + `","type":"edit-open","id":` + id + `,"itemId":` + fmt.Sprintf("%q", syntheticItemID) + `,"x":1}`,
@@ -605,7 +643,12 @@ type fakeEditor struct {
 	revealCode string
 	row        ExplorerItem
 	saveCode   string
+	createRow  ExplorerItem
+	createOpen DuxEditForm
+	deleteCode string
 	lastChange EditChanges
+	lastType   string
+	lastDelete string
 	lastLength int
 	calls      []string
 	closed     int
@@ -637,6 +680,32 @@ func (f *fakeEditor) EditSummary(id string, ch EditChanges) ([]string, string) {
 		return nil, f.saveCode
 	}
 	return []string{"summary"}, ""
+}
+func (f *fakeEditor) CreateSummary(itemType string, ch EditChanges) ([]string, string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lastChange = ch
+	f.lastType = itemType
+	return []string{"name"}, ""
+}
+func (f *fakeEditor) CreateOpen(_ context.Context, itemType string) (DuxEditForm, string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lastType = itemType
+	return f.createOpen, f.openCode
+}
+func (f *fakeEditor) ItemCreate(_ context.Context, itemType string, ch EditChanges) (ExplorerItem, string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lastChange = ch
+	f.lastType = itemType
+	return f.createRow, f.saveCode
+}
+func (f *fakeEditor) ItemDelete(_ context.Context, itemID string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lastDelete = itemID
+	return f.deleteCode
 }
 func (f *fakeEditor) EditSave(_ context.Context, id, rev string, ch EditChanges) (ExplorerItem, string) {
 	f.mu.Lock()

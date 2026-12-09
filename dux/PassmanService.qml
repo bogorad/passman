@@ -24,7 +24,7 @@ Item {
 
     property bool brokerConnected: false
     property bool versionMismatch: false
-    // True only after a valid passman-dux/7 hello from the broker. Before it,
+    // True only after a valid passman-dux/9 hello from the broker. Before it,
     // any first line that is not that hello is a version mismatch.
     property bool helloDone: false
     property bool vaultLocked: true
@@ -110,6 +110,10 @@ Item {
     property string editSummaryId: ""
     property var editSummaryLabels: []
     property bool editSummaryWaiting: false
+    // A new-item flow: the user picked New item and is choosing a type, or
+    // the create form is open (editing is true and editorForm.itemId is "").
+    property bool choosingType: false
+    property string deleteId: ""
     // The live edit form state, kept so the approval screen (a conflict, a
     // wrong PIN, a deny) does not lose the typed edits.
     property var editRestore: null
@@ -219,7 +223,7 @@ Item {
 
     function handleLine(line) {
         const msg = Logic.parseBrokerLine(line);
-        // The broker's very first line must be a valid passman-dux/7 hello. A
+        // The broker's very first line must be a valid passman-dux/9 hello. A
         // line with another version, or one that does not parse, is a version
         // mismatch: show it and wait 30 s instead of reconnect storming.
         if (!svc.helloDone) {
@@ -291,6 +295,12 @@ Item {
             break;
         case "edit-saved":
             svc.onEditSaved(msg);
+            break;
+        case "item-created":
+            svc.onItemCreated(msg);
+            break;
+        case "item-deleted":
+            svc.onItemDeleted(msg);
             break;
         case "edit-error":
             svc.onEditError(msg);
@@ -416,9 +426,9 @@ Item {
                 ToastService.showError(text);
             return;
         }
-        // A fill prompt closes after 1.5 s. An edit prompt stays so the user
-        // sees "Saved." or the error; edit-saved or edit-error ends it.
-        const isEdit = svc.prompt !== null && svc.prompt.kind === "edit";
+        // A fill prompt closes after 1.5 s. An edit, create or delete prompt
+        // stays so the user sees the result; its reply (or edit-error) ends it.
+        const isEdit = svc.prompt !== null && svc.prompt.kind !== "fill";
         if (msg.result === "approved" && !isEdit)
             approvalCloseTimer.restart();
     }
@@ -598,6 +608,8 @@ Item {
         svc.explorerHint = "";
         svc.siteEnabled = false;
         svc.explorerError = "";
+        svc.choosingType = false;
+        svc.deleteId = "";
         svc.dropDetails();
     }
 
@@ -1005,6 +1017,7 @@ Item {
     function startEdit(itemId) {
         if (!svc.brokerConnected || svc.versionMismatch || svc.vaultLocked || itemId === "")
             return;
+        svc.choosingType = false;
         svc.editing = true;
         svc.editorForm = null;
         svc.editRestore = null;
@@ -1016,6 +1029,41 @@ Item {
         svc.editSummaryWaiting = false;
         svc.editOpenId = Logic.newId();
         if (!svc.send(Logic.buildEditOpen(svc.editOpenId, itemId))) {
+            svc.editOpenId = "";
+            svc.editing = false;
+            svc.setStatus(Logic.errorText("unavailable"), true, 0);
+        }
+    }
+
+    // New item: the Explorer asks for a type first. beginCreate shows the type
+    // choice; startCreate opens the empty form for the chosen type.
+    function beginCreate() {
+        if (!svc.brokerConnected || svc.versionMismatch || svc.vaultLocked || svc.prompt !== null || svc.editing)
+            return;
+        svc.choosingType = true;
+    }
+
+    function cancelCreateChoice() {
+        svc.choosingType = false;
+    }
+
+    function startCreate(itemType) {
+        svc.choosingType = false;
+        if (!svc.brokerConnected || svc.versionMismatch || svc.vaultLocked || svc.prompt !== null)
+            return;
+        if (itemType !== "login" && itemType !== "note")
+            return;
+        svc.editing = true;
+        svc.editorForm = null;
+        svc.editRestore = null;
+        svc.editError = "";
+        svc.editGeneratedHandle = "";
+        svc.editGeneratedValue = "";
+        svc.editSummaryId = "";
+        svc.editSummaryLabels = [];
+        svc.editSummaryWaiting = false;
+        svc.editOpenId = Logic.newId();
+        if (!svc.send(Logic.buildCreateOpen(svc.editOpenId, itemType))) {
             svc.editOpenId = "";
             svc.editing = false;
             svc.setStatus(Logic.errorText("unavailable"), true, 0);
@@ -1103,7 +1151,11 @@ Item {
         svc.editSummaryId = Logic.newId();
         svc.editSummaryLabels = [];
         svc.editSummaryWaiting = true;
-        if (!svc.send(Logic.buildEditSummary(svc.editSummaryId, svc.editorForm.itemId, changes))) {
+        const creating = svc.editorForm.itemId === "";
+        const msg = creating
+            ? Logic.buildCreateSummary(svc.editSummaryId, svc.editorForm.itemType, changes)
+            : Logic.buildEditSummary(svc.editSummaryId, svc.editorForm.itemId, changes);
+        if (!svc.send(msg)) {
             svc.editSummaryId = "";
             svc.editSummaryWaiting = false;
             svc.editError = Logic.errorText("unavailable");
@@ -1127,7 +1179,11 @@ Item {
             return false;
         svc.editError = "";
         svc.editSaveId = Logic.newId();
-        if (!svc.send(Logic.buildEditSave(svc.editSaveId, svc.editorForm.itemId, svc.editorForm.revisionDate, changes))) {
+        const creating = svc.editorForm.itemId === "";
+        const msg = creating
+            ? Logic.buildItemCreate(svc.editSaveId, svc.editorForm.itemType, changes)
+            : Logic.buildEditSave(svc.editSaveId, svc.editorForm.itemId, svc.editorForm.revisionDate, changes);
+        if (!svc.send(msg)) {
             svc.editSaveId = "";
             svc.editError = Logic.errorText("unavailable");
             return false;
@@ -1158,6 +1214,60 @@ Item {
         svc.dropEdit();
         svc.selectItem(row.id);
         svc.setStatus("Saved.", false, 0);
+    }
+
+    // A new item was written: add its list row, close the form and show it in
+    // the detail with "Created.".
+    function onItemCreated(msg) {
+        if (msg.id !== svc.editSaveId)
+            return;
+        svc.editSaveId = "";
+        const row = msg.item;
+        let items = svc.explorerItems.slice();
+        let found = false;
+        for (let i = 0; i < items.length; i++) {
+            if (items[i].id === row.id) {
+                items[i] = row;
+                found = true;
+                break;
+            }
+        }
+        if (!found)
+            items.push(row);
+        svc.explorerItems = Logic.sortItems(items);
+        svc.endPrompt();
+        svc.autoOpened = false;
+        svc.dropEdit();
+        svc.selectItem(row.id);
+        svc.setStatus("Created.", false, 0);
+    }
+
+    // Move an item to the trash after approval. The reply item-deleted removes
+    // the row and returns to the list with "Moved to the trash.".
+    function deleteItem(itemId) {
+        if (!svc.brokerConnected || svc.versionMismatch || svc.vaultLocked || svc.prompt !== null)
+            return false;
+        if (itemId === "" || svc.deleteId !== "")
+            return false;
+        svc.deleteId = Logic.newId();
+        if (!svc.send(Logic.buildItemDelete(svc.deleteId, itemId))) {
+            svc.deleteId = "";
+            svc.setStatus(Logic.errorText("unavailable"), true, 0);
+            return false;
+        }
+        return true;
+    }
+
+    function onItemDeleted(msg) {
+        if (msg.id !== svc.deleteId)
+            return;
+        svc.deleteId = "";
+        svc.explorerItems = svc.explorerItems.filter(it => it.id !== msg.itemId);
+        svc.endPrompt();
+        svc.autoOpened = false;
+        if (svc.selectedId === msg.itemId)
+            svc.dropDetails();
+        svc.setStatus("Moved to the trash.", false, 0);
     }
 
     function onEditError(msg) {
@@ -1191,6 +1301,12 @@ Item {
         if (msg.id === svc.editRevealId) {
             svc.editRevealId = "";
             svc.editError = text;
+            return;
+        }
+        if (svc.deleteId !== "" && msg.id === svc.deleteId) {
+            svc.deleteId = "";
+            svc.endPrompt();
+            svc.setStatus(text, true, 0);
             return;
         }
     }

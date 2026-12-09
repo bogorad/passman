@@ -8,12 +8,13 @@ import (
 	"unicode/utf8"
 )
 
-// Dux socket: vault editing messages (passman-dux/8). Dux sends edit-open,
-// generate, generated-reveal, edit-summary, edit-save and edit-cancel. The
-// broker answers edit-form, generated, generated-value, edit-summary,
-// edit-saved or edit-error. A typed
-// password travels once, in edit-save. The broker keeps the item JSON for the
-// session only and never logs a value.
+// Dux socket: vault editing messages (passman-dux/9). Dux sends edit-open,
+// create-open, generate, generated-reveal, edit-summary, edit-save,
+// item-create, item-delete and edit-cancel. The broker answers edit-form,
+// generated, generated-value, edit-summary, edit-saved, item-created,
+// item-deleted or edit-error. A typed password or a TOTP secret travels once,
+// in edit-save or item-create. The broker keeps the item JSON for the session
+// only and never logs a value.
 
 // EditURI is one URI. In the form, Index is the original position and ReadOnly
 // marks a URI the broker could not put in the form. In a save, Keep copies the
@@ -43,6 +44,13 @@ type EditField struct {
 	Value   string
 }
 
+// EditTOTP is a TOTP secret change: a new base32 secret (or otpauth URI) or a
+// clear. Exactly one of Value and Clear is set.
+type EditTOTP struct {
+	Value *string
+	Clear bool
+}
+
 // EditChanges holds only the changed parts of one edit.
 type EditChanges struct {
 	SetName     bool
@@ -58,6 +66,7 @@ type EditChanges struct {
 	FolderID    *string
 	SetFields   bool
 	Fields      []EditField
+	TOTP        *EditTOTP
 }
 
 // DuxEditForm is the non-secret edit form that Dux shows. It never holds the
@@ -74,6 +83,7 @@ type DuxEditForm struct {
 	Folders      []EditFolder
 	Fields       []EditFormField
 	HasPassword  bool
+	HasTotp      bool
 	// FolderListFailed is true when `rbw folder list` failed, so the picker is
 	// disabled rather than showing a misleading empty list.
 	FolderListFailed bool
@@ -103,11 +113,18 @@ type EditFormField struct {
 // else a fixed edit error code. The caller clears a generated value buffer.
 type DuxEditor interface {
 	EditOpen(ctx context.Context, itemID string) (DuxEditForm, string)
+	// CreateOpen starts a new-item form; ItemCreate writes the new item after
+	// approval. ItemDelete moves an item to the trash after approval.
+	CreateOpen(ctx context.Context, itemType string) (DuxEditForm, string)
+	ItemCreate(ctx context.Context, itemType string, changes EditChanges) (ExplorerItem, string)
+	ItemDelete(ctx context.Context, itemID string) string
 	Generate(ctx context.Context, length int) (handle, code string)
 	GeneratedReveal(handle string) (value []byte, code string)
 	// EditSummary returns the same human change labels the approval prompt
 	// shows, so a summary the user confirms matches what the broker approves.
 	EditSummary(itemID string, changes EditChanges) ([]string, string)
+	// CreateSummary returns the change labels of a new item without writing.
+	CreateSummary(itemType string, changes EditChanges) ([]string, string)
 	EditSave(ctx context.Context, itemID, revisionDate string, changes EditChanges) (ExplorerItem, string)
 	// Cancel drops the session copy and generated handles.
 	Cancel()
@@ -120,6 +137,7 @@ type duxEditReq struct {
 	kind         string
 	id           string
 	itemID       string
+	itemType     string
 	revisionDate string
 	length       int
 	handle       string
@@ -175,6 +193,15 @@ func parseDuxEditRequest(line []byte) (req duxEditReq, ok bool) {
 		if len(f) != 4 || required(f, "itemId") != nil || json.Unmarshal(f["itemId"], &req.itemID) != nil || !rbwID.MatchString(req.itemID) {
 			return duxEditReq{}, false
 		}
+	case "create-open":
+		if len(f) != 4 || required(f, "itemType") != nil ||
+			json.Unmarshal(f["itemType"], &req.itemType) != nil || (req.itemType != "login" && req.itemType != "note") {
+			return duxEditReq{}, false
+		}
+	case "item-delete":
+		if len(f) != 4 || required(f, "itemId") != nil || json.Unmarshal(f["itemId"], &req.itemID) != nil || !rbwID.MatchString(req.itemID) {
+			return duxEditReq{}, false
+		}
 	case "generate":
 		if len(f) != 3 && len(f) != 4 {
 			return duxEditReq{}, false
@@ -197,20 +224,54 @@ func parseDuxEditRequest(line []byte) (req duxEditReq, ok bool) {
 			return duxEditReq{}, false
 		}
 	case "edit-summary":
-		if len(f) != 5 || required(f, "itemId", "changes") != nil ||
-			json.Unmarshal(f["itemId"], &req.itemID) != nil || !rbwID.MatchString(req.itemID) {
+		if required(f, "changes") != nil {
 			return duxEditReq{}, false
 		}
+		var hasItem, hasType bool
+		if _, hasItem = f["itemId"]; hasItem {
+			if json.Unmarshal(f["itemId"], &req.itemID) != nil || !rbwID.MatchString(req.itemID) {
+				return duxEditReq{}, false
+			}
+		}
+		if _, hasType = f["itemType"]; hasType {
+			if json.Unmarshal(f["itemType"], &req.itemType) != nil || (req.itemType != "login" && req.itemType != "note") {
+				return duxEditReq{}, false
+			}
+		}
+		if hasItem == hasType {
+			return duxEditReq{}, false // exactly one of itemId and itemType
+		}
+		want := 5
 		for k := range f {
 			switch k {
-			case "version", "type", "id", "itemId", "changes":
+			case "version", "type", "id", "itemId", "itemType", "changes":
 			default:
 				return duxEditReq{}, false
 			}
 		}
+		if len(f) != want {
+			return duxEditReq{}, false
+		}
 		var okSummary bool
 		req.changes, okSummary = parseEditChanges(f["changes"])
 		if !okSummary {
+			return duxEditReq{}, false
+		}
+	case "item-create":
+		if len(f) != 5 || required(f, "itemType", "changes") != nil ||
+			json.Unmarshal(f["itemType"], &req.itemType) != nil || (req.itemType != "login" && req.itemType != "note") {
+			return duxEditReq{}, false
+		}
+		for k := range f {
+			switch k {
+			case "version", "type", "id", "itemType", "changes":
+			default:
+				return duxEditReq{}, false
+			}
+		}
+		var okCreate bool
+		req.changes, okCreate = parseEditChanges(f["changes"])
+		if !okCreate {
 			return duxEditReq{}, false
 		}
 	case "edit-save":
@@ -261,7 +322,7 @@ func parseEditChanges(raw json.RawMessage) (EditChanges, bool) {
 	if json.Unmarshal(raw, &f) != nil || f == nil {
 		return EditChanges{}, false
 	}
-	allowed := map[string]bool{"name": true, "username": true, "password": true, "uris": true, "notes": true, "folderId": true, "fields": true}
+	allowed := map[string]bool{"name": true, "username": true, "password": true, "uris": true, "notes": true, "folderId": true, "fields": true, "totp": true}
 	for k := range f {
 		if !allowed[k] {
 			return EditChanges{}, false
@@ -355,6 +416,40 @@ func parseEditChanges(raw json.RawMessage) (EditChanges, bool) {
 			ch.Fields = append(ch.Fields, field)
 		}
 	}
+	if r, has := f["totp"]; has {
+		var t map[string]json.RawMessage
+		if json.Unmarshal(r, &t) != nil || t == nil {
+			return EditChanges{}, false
+		}
+		var value, clear *json.RawMessage
+		if v, ok := t["value"]; ok {
+			value = &v
+		}
+		if c, ok := t["clear"]; ok {
+			clear = &c
+		}
+		for k := range t {
+			if k != "value" && k != "clear" {
+				return EditChanges{}, false
+			}
+		}
+		if (value == nil) == (clear == nil) {
+			return EditChanges{}, false
+		}
+		if value != nil {
+			var s string
+			if json.Unmarshal(*value, &s) != nil {
+				return EditChanges{}, false
+			}
+			ch.TOTP = &EditTOTP{Value: &s}
+		} else {
+			var b bool
+			if json.Unmarshal(*clear, &b) != nil || !b {
+				return EditChanges{}, false
+			}
+			ch.TOTP = &EditTOTP{Clear: true}
+		}
+	}
 	return ch, true
 }
 
@@ -423,6 +518,8 @@ func (d *DuxServer) startEdit(c *duxConn, req duxEditReq) {
 		switch req.kind {
 		case "edit-open":
 			d.runEditOpen(c, ed, req)
+		case "create-open":
+			d.runCreateOpen(c, ed, req)
 		case "generate":
 			d.runGenerate(c, ed, req)
 		case "generated-reveal":
@@ -431,6 +528,10 @@ func (d *DuxServer) startEdit(c *duxConn, req duxEditReq) {
 			d.runEditSummary(c, ed, req)
 		case "edit-save":
 			d.runEditSave(c, ed, req)
+		case "item-create":
+			d.runItemCreate(c, ed, req)
+		case "item-delete":
+			d.runItemDelete(c, ed, req)
 		}
 	}()
 }
@@ -450,6 +551,7 @@ type editFormMsg struct {
 	Folders          []EditFolder    `json:"folders"`
 	Fields           []EditFormField `json:"fields"`
 	HasPassword      bool            `json:"hasPassword"`
+	HasTotp          bool            `json:"hasTotp"`
 	FolderListFailed bool            `json:"folderListFailed,omitempty"`
 }
 
@@ -482,6 +584,20 @@ type editSavedMsg struct {
 	Item    ExplorerItem `json:"item"`
 }
 
+type itemCreatedMsg struct {
+	Version string       `json:"version"`
+	Type    string       `json:"type"`
+	ID      string       `json:"id"`
+	Item    ExplorerItem `json:"item"`
+}
+
+type itemDeletedMsg struct {
+	Version string `json:"version"`
+	Type    string `json:"type"`
+	ID      string `json:"id"`
+	ItemID  string `json:"itemId"`
+}
+
 type editErrMsg struct {
 	Version string `json:"version"`
 	Type    string `json:"type"`
@@ -504,6 +620,23 @@ func (d *DuxServer) runEditOpen(c *duxConn, ed DuxEditor, req duxEditReq) {
 		d.writeEditErr(c, req.id, code)
 		return
 	}
+	d.writeEditForm(c, req.id, form)
+}
+
+func (d *DuxServer) runCreateOpen(c *duxConn, ed DuxEditor, req duxEditReq) {
+	form, code := ed.CreateOpen(c.ctx, req.itemType)
+	if c.ctx.Err() != nil {
+		return
+	}
+	if code != "" {
+		d.writeEditErr(c, req.id, code)
+		return
+	}
+	d.writeEditForm(c, req.id, form)
+}
+
+// writeEditForm sends the non-secret edit or create form to Dux.
+func (d *DuxServer) writeEditForm(c *duxConn, id string, form DuxEditForm) {
 	uris := form.URIs
 	if uris == nil {
 		uris = []EditURI{}
@@ -516,7 +649,7 @@ func (d *DuxServer) runEditOpen(c *duxConn, ed DuxEditor, req duxEditReq) {
 	if fields == nil {
 		fields = []EditFormField{}
 	}
-	msg := editFormMsg{Version: duxVersion, Type: "edit-form", ID: req.id, ItemID: form.ItemID, RevisionDate: form.RevisionDate, ItemType: form.Type, Name: form.Name, Username: form.Username, URIs: uris, Notes: form.Notes, FolderID: form.FolderID, Folders: folders, Fields: fields, HasPassword: form.HasPassword, FolderListFailed: form.FolderListFailed}
+	msg := editFormMsg{Version: duxVersion, Type: "edit-form", ID: id, ItemID: form.ItemID, RevisionDate: form.RevisionDate, ItemType: form.Type, Name: form.Name, Username: form.Username, URIs: uris, Notes: form.Notes, FolderID: form.FolderID, Folders: folders, Fields: fields, HasPassword: form.HasPassword, HasTotp: form.HasTotp, FolderListFailed: form.FolderListFailed}
 	c.wmu.Lock()
 	_ = c.write(msg)
 	c.wmu.Unlock()
@@ -561,7 +694,13 @@ func (d *DuxServer) runGeneratedReveal(c *duxConn, ed DuxEditor, req duxEditReq)
 }
 
 func (d *DuxServer) runEditSummary(c *duxConn, ed DuxEditor, req duxEditReq) {
-	labels, code := ed.EditSummary(req.itemID, req.changes)
+	var labels []string
+	var code string
+	if req.itemType != "" {
+		labels, code = ed.CreateSummary(req.itemType, req.changes)
+	} else {
+		labels, code = ed.EditSummary(req.itemID, req.changes)
+	}
 	if c.ctx.Err() != nil {
 		return
 	}
@@ -588,5 +727,35 @@ func (d *DuxServer) runEditSave(c *duxConn, ed DuxEditor, req duxEditReq) {
 	}
 	c.wmu.Lock()
 	_ = c.write(editSavedMsg{duxVersion, "edit-saved", req.id, item.ID, item})
+	c.wmu.Unlock()
+}
+
+func (d *DuxServer) runItemCreate(c *duxConn, ed DuxEditor, req duxEditReq) {
+	item, code := ed.ItemCreate(c.ctx, req.itemType, req.changes)
+	if c.ctx.Err() != nil {
+		return
+	}
+	if code != "" {
+		d.writeEditErr(c, req.id, code)
+		return
+	}
+	c.wmu.Lock()
+	_ = c.write(itemCreatedMsg{duxVersion, "item-created", req.id, item})
+	c.wmu.Unlock()
+}
+
+func (d *DuxServer) runItemDelete(c *duxConn, ed DuxEditor, req duxEditReq) {
+	if code := ed.ItemDelete(c.ctx, req.itemID); code != "" {
+		if c.ctx.Err() != nil {
+			return
+		}
+		d.writeEditErr(c, req.id, code)
+		return
+	}
+	if c.ctx.Err() != nil {
+		return
+	}
+	c.wmu.Lock()
+	_ = c.write(itemDeletedMsg{duxVersion, "item-deleted", req.id, req.itemID})
 	c.wmu.Unlock()
 }

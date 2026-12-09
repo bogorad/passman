@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"testing"
 )
@@ -219,6 +220,15 @@ func (s spinoRBW) ItemGet(ctx context.Context, id string) ([]byte, error) {
 func (s spinoRBW) ItemEdit(ctx context.Context, id string, item []byte) ([]byte, error) {
 	return s.run(ctx, item, "item", "edit", "--", id)
 }
+func (s spinoRBW) ItemCreate(ctx context.Context, item []byte) ([]byte, error) {
+	return s.run(ctx, item, "item", "create")
+}
+func (s spinoRBW) ItemDelete(ctx context.Context, id string) ([]byte, error) {
+	return s.run(ctx, nil, "item", "delete", "--", id)
+}
+func (s spinoRBW) ItemCode(ctx context.Context, id string) ([]byte, error) {
+	return s.run(ctx, nil, "item", "code", id)
+}
 func (s spinoRBW) FolderList(ctx context.Context) ([]byte, error) {
 	return s.run(ctx, nil, "folder", "list")
 }
@@ -301,4 +311,143 @@ func equalJSON(a, b json.RawMessage) bool {
 	ja, _ := json.Marshal(va)
 	jb, _ := json.Marshal(vb)
 	return bytes.Equal(ja, jb)
+}
+
+// TestSpinoBrokerStep2 creates a login (with a TOTP secret) and a secure note
+// through the broker's real create builder against the disposable
+// Vaultwarden, reads the login's 6-digit code, and moves the note to the trash.
+// It only runs when PASSMAN_SPINO_RBW is set, for example from
+// tests/vault-e2e/bin/write-tests.sh.
+func TestSpinoBrokerStep2(t *testing.T) {
+	sh := os.Getenv("PASSMAN_SPINO_RBW")
+	if sh == "" {
+		t.Skip("spino e2e: set PASSMAN_SPINO_RBW")
+	}
+	ctx := context.Background()
+	be := spinoRBW{sh: sh}
+
+	const secret = "JBSWY3DPEHPK3PXP"
+	pw := []byte("CreateStep2-123!")
+	login := EditChanges{
+		SetName: true, Name: "broker-e2e-step2-login",
+		SetUsername: true, Username: "step2-user",
+		Password: &EditPassword{Value: strp(string(pw))},
+		SetURIs:  true, URIs: []EditURI{{URI: "https://step2.example.invalid", Match: intp(0)}},
+		SetNotes: true, Notes: "step2 notes",
+		TOTP: totpValue(secret),
+	}
+	doc, code := buildNewItem("login", login, pw)
+	if code != "" {
+		t.Fatalf("buildNewItem login: %s", code)
+	}
+	saved, err := be.ItemCreate(ctx, doc)
+	clear(doc)
+	if err != nil {
+		t.Fatalf("item create login: %v", err)
+	}
+	var createdLogin struct {
+		ID    string `json:"id"`
+		Login struct {
+			HasTotp *bool `json:"hasTotp"`
+		} `json:"login"`
+	}
+	badLogin := json.Unmarshal(saved, &createdLogin) != nil || createdLogin.ID == ""
+	clear(saved)
+	if badLogin {
+		t.Fatalf("create login reply has no id")
+	}
+	if createdLogin.Login.HasTotp == nil || !*createdLogin.Login.HasTotp {
+		t.Fatalf("created login is not marked hasTotp")
+	}
+	fmt.Printf("PASS  broker create: login created through rbw-ng (%s)\n", createdLogin.ID)
+
+	got, err := be.ItemGet(ctx, createdLogin.ID)
+	if err != nil {
+		t.Fatalf("item get login: %v", err)
+	}
+	var check struct {
+		Login struct {
+			TOTP *string `json:"totp"`
+		} `json:"login"`
+	}
+	badSecret := json.Unmarshal(got, &check) != nil || check.Login.TOTP == nil || *check.Login.TOTP != secret
+	clear(got)
+	if badSecret {
+		t.Fatalf("stored TOTP is not the cleaned secret")
+	}
+	fmt.Printf("PASS  broker create: TOTP secret stored through rbw-ng\n")
+
+	coderaw, err := be.ItemCode(ctx, createdLogin.ID)
+	if err != nil {
+		t.Fatalf("item code: %v", err)
+	}
+	var cr struct {
+		Code   string `json:"code"`
+		Period int    `json:"period"`
+	}
+	codeOK := json.Unmarshal(coderaw, &cr) == nil && regexp.MustCompile(`^[0-9]{6}$`).MatchString(cr.Code)
+	clear(coderaw)
+	if !codeOK {
+		t.Fatalf("rbw item code did not return a 6-digit code")
+	}
+	fmt.Printf("PASS  broker create: rbw item code returned a 6-digit code\n")
+
+	note := EditChanges{SetName: true, Name: "broker-e2e-step2-note", SetNotes: true, Notes: "note body"}
+	ndoc, ncode := buildNewItem("note", note, nil)
+	if ncode != "" {
+		t.Fatalf("buildNewItem note: %s", ncode)
+	}
+	nsaved, err := be.ItemCreate(ctx, ndoc)
+	clear(ndoc)
+	if err != nil {
+		t.Fatalf("item create note: %v", err)
+	}
+	var createdNote struct {
+		ID         string          `json:"id"`
+		Type       int             `json:"type"`
+		SecureNote json.RawMessage `json:"secureNote"`
+	}
+	badNote := json.Unmarshal(nsaved, &createdNote) != nil || createdNote.ID == "" || createdNote.Type != 2
+	clear(nsaved)
+	if badNote {
+		t.Fatalf("create note reply missing id or type 2")
+	}
+	fmt.Printf("PASS  broker create: secure note created through rbw-ng (%s)\n", createdNote.ID)
+
+	if _, err := be.ItemDelete(ctx, createdNote.ID); err != nil {
+		t.Fatalf("item delete note: %v", err)
+	}
+	// rbw-ng `item get` reports a trashed item as not_found and leaves it out
+	// of `item list`; the server-side deletedDate is proved by the web item in
+	// write-tests.sh (TestSpinoBrokerDelete + register check-trash).
+	if _, err := be.ItemGet(ctx, createdNote.ID); err == nil {
+		t.Fatalf("trashed note is still readable")
+	}
+	list, err := be.run(ctx, nil, "item", "list", "--secrets")
+	if err != nil {
+		t.Fatalf("item list: %v", err)
+	}
+	stillListed := bytes.Contains(list, []byte(createdNote.ID))
+	clear(list)
+	if stillListed {
+		t.Fatalf("trashed note is still in item list")
+	}
+	fmt.Printf("PASS  broker delete: note moved out of the active vault to the trash\n")
+}
+
+// TestSpinoBrokerDelete moves an item to the trash through the broker's real
+// delete path. It only runs when PASSMAN_SPINO_RBW and PASSMAN_SPINO_ITEM are
+// set; write-tests.sh then proves the trash view and deletedDate on the server.
+func TestSpinoBrokerDelete(t *testing.T) {
+	sh := os.Getenv("PASSMAN_SPINO_RBW")
+	id := os.Getenv("PASSMAN_SPINO_ITEM")
+	if sh == "" || id == "" {
+		t.Skip("spino e2e: set PASSMAN_SPINO_RBW and PASSMAN_SPINO_ITEM")
+	}
+	ctx := context.Background()
+	be := spinoRBW{sh: sh}
+	if _, err := be.ItemDelete(ctx, id); err != nil {
+		t.Fatalf("item delete: %v", err)
+	}
+	fmt.Printf("PASS  broker delete: item moved to the trash through rbw-ng\n")
 }

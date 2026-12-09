@@ -5,7 +5,7 @@
 // it parses broker lines, builds Dux lines, and turns codes into fixed text.
 // It never runs `rbw` and never holds a password it did not ask to reveal.
 
-var VERSION = "passman-dux/8";
+var VERSION = "passman-dux/9";
 
 // Fixed lines of the approval screen.
 var OTP_LINE = "Fill one-time code";
@@ -573,7 +573,7 @@ function parseBrokerLine(line) {
         if (m.embeddedIn !== undefined && typeof m.embeddedIn !== "string")
             return null;
         var kind = m.kind === undefined ? "fill" : m.kind;
-        if (kind !== "fill" && kind !== "edit")
+        if (kind !== "fill" && kind !== "edit" && kind !== "create" && kind !== "delete")
             return null;
         var changes = [];
         if (m.changes !== undefined) {
@@ -585,7 +585,9 @@ function parseBrokerLine(line) {
                 changes.push(m.changes[ci]);
             }
         }
-        if (kind === "edit" && changes.length === 0)
+        if ((kind === "edit" || kind === "create") && changes.length === 0)
+            return null;
+        if ((kind === "fill" || kind === "delete") && changes.length !== 0)
             return null;
         return {
             type: "prompt",
@@ -690,7 +692,7 @@ function parseBrokerLine(line) {
             return null;
         return { type: "totp", id: m.id, itemId: m.itemId, code: m.code, period: m.period, remaining: m.remaining };
     case "edit-form": {
-        if (!fieldsAllowed(m, ["version", "type", "id", "itemId", "revisionDate", "itemType", "name", "username", "uris", "notes", "folderId", "folders", "fields", "hasPassword", "folderListFailed"],
+        if (!fieldsAllowed(m, ["version", "type", "id", "itemId", "revisionDate", "itemType", "name", "username", "uris", "notes", "folderId", "folders", "fields", "hasPassword", "hasTotp", "folderListFailed"],
                 ["version", "type", "id", "itemId", "revisionDate", "itemType", "name", "uris", "notes", "folderId", "folders", "fields", "hasPassword"]))
             return null;
         if (!isId(m.id) || typeof m.itemId !== "string" || typeof m.revisionDate !== "string")
@@ -698,6 +700,8 @@ function parseBrokerLine(line) {
         if (m.itemType !== "login" && m.itemType !== "note")
             return null;
         if (typeof m.name !== "string" || !isBool(m.hasPassword))
+            return null;
+        if (m.hasTotp !== undefined && !isBool(m.hasTotp))
             return null;
         if (m.username !== null && typeof m.username !== "string")
             return null;
@@ -764,6 +768,7 @@ function parseBrokerLine(line) {
             uris: euris, notes: m.notes === undefined ? null : m.notes,
             folderId: m.folderId === undefined ? null : m.folderId,
             folders: efolders, fields: efields, hasPassword: m.hasPassword,
+            hasTotp: m.hasTotp === true,
             folderListFailed: m.folderListFailed === true
         };
     }
@@ -808,6 +813,22 @@ function parseBrokerLine(line) {
         if (!isId(m.id) || typeof m.code !== "string" || m.code === "")
             return null;
         return { type: "edit-error", id: m.id, code: m.code };
+    case "item-created": {
+        if (!fieldsAllowed(m, ["version", "type", "id", "item"], ["version", "type", "id", "item"]))
+            return null;
+        if (!isId(m.id))
+            return null;
+        var created = normalizeItem(m.item);
+        if (created === null)
+            return null;
+        return { type: "item-created", id: m.id, item: created };
+    }
+    case "item-deleted":
+        if (!fieldsAllowed(m, ["version", "type", "id", "itemId"], ["version", "type", "id", "itemId"]))
+            return null;
+        if (!isId(m.id) || typeof m.itemId !== "string" || m.itemId === "")
+            return null;
+        return { type: "item-deleted", id: m.id, itemId: m.itemId };
     case "synced":
         if (!fieldsAllowed(m, ["version", "type", "id"], ["version", "type", "id"]) || !isId(m.id))
             return null;
@@ -928,6 +949,26 @@ function buildEditSave(id, itemId, revisionDate, changes) {
 
 function buildEditCancel(id) {
     return { version: VERSION, type: "edit-cancel", id: id };
+}
+
+// A new-item session: create-open starts the empty form for `itemType`
+// (login or note), item-create writes it after approval and item-delete moves
+// an item to the trash. create-summary reuses the edit-summary message with
+// itemType instead of itemId.
+function buildCreateOpen(id, itemType) {
+    return { version: VERSION, type: "create-open", id: id, itemType: itemType };
+}
+
+function buildCreateSummary(id, itemType, changes) {
+    return { version: VERSION, type: "edit-summary", id: id, itemType: itemType, changes: changes };
+}
+
+function buildItemCreate(id, itemType, changes) {
+    return { version: VERSION, type: "item-create", id: id, itemType: itemType, changes: changes };
+}
+
+function buildItemDelete(id, itemId) {
+    return { version: VERSION, type: "item-delete", id: id, itemId: itemId };
 }
 
 // The summary line for an edit approval prompt: "Changes: a, b".

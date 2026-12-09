@@ -30,7 +30,7 @@ for the command contract and its limits.
 ## Dux plugin
 
 The [Dux plugin](dux/README.md) is a separate front end. It holds only the
-view, the keyboard model and the socket client for `passman-dux/7`. Dux does
+view, the keyboard model and the socket client for `passman-dux/9`. Dux does
 not read the vault; the broker does. Dux runs `rbw unlock`, when the user
 clicks the red icon, and `rbw lock` for the Lock action.
 

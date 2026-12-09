@@ -22,6 +22,8 @@ Item {
     property string error: ""
     property string statusText: ""
     property bool statusIsError: false
+    // The New item type chooser is open (Login / Secure Note).
+    property bool choosingType: false
 
     signal itemOpened(string itemId)
     signal siteRemoved()
@@ -31,6 +33,9 @@ Item {
     signal closeRequested()
     signal lockRequested()
     signal syncRequested()
+    signal newItemRequested()
+    signal createTypeChosen(string itemType)
+    signal createChoiceCancelled()
 
     property string filterText: ""
     property int hiIndex: 0
@@ -162,6 +167,19 @@ Item {
             root.itemOpened(item.id);
     }
 
+    // New item: ask the service to show the type choice.
+    function startNewItem() {
+        root.newItemRequested();
+    }
+
+    function chooseType(itemType) {
+        root.createTypeChosen(itemType);
+    }
+
+    function cancelTypeChoice() {
+        root.createChoiceCancelled();
+    }
+
     // A printable character typed while the list has the focus has no list
     // action, so it goes to the search box instead. Chords and control keys
     // never count.
@@ -207,7 +225,9 @@ Item {
             else
                 root.smartEnter();
         } else if (event.key === Qt.Key_Escape) {
-            if (root.openGroup !== "") {
+            if (root.choosingType) {
+                root.cancelTypeChoice();
+            } else if (root.openGroup !== "") {
                 root.closeGroup();
             } else if (root.filterText !== "") {
                 root.filterText = "";
@@ -231,6 +251,7 @@ Item {
             else if (listActive && (t === "u" || t === "c")) root.copyUser();
             else if (listActive && t === "m") root.copyTotp();
             else if (listActive && t === "e") root.openCurrent();
+            else if (listActive && t === "n") root.startNewItem();
             else if (alt && t === "l") root.lockRequested();
             else if (alt && t === "r") root.syncRequested();
             else if (t === "f") root.toggleGroup("folders");
@@ -360,6 +381,67 @@ Item {
                         }
                         event.accepted = root.handleListKey(event, false);
                     }
+                }
+            }
+        }
+
+        // New item type chooser, like the original Login / Secure Note row.
+        Rectangle {
+            id: newItemBanner
+            objectName: "passmanNewItemChooser"
+            visible: root.choosingType
+            width: parent.width
+            height: Style.space(42)
+            radius: Style.cornerRadius
+            color: Theme.withAlpha(Theme.primary, 0.16)
+            border.width: 1
+            border.color: Theme.primary
+
+            Row {
+                anchors.fill: parent
+                anchors.leftMargin: Style.space(8)
+                anchors.rightMargin: Style.space(8)
+                spacing: Style.space(8)
+
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    textFormat: Text.PlainText
+                    text: "New item:"
+                    color: Theme.primary
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.bodySmall
+                    font.bold: true
+                }
+
+                Button {
+                    objectName: "passmanNewTypeLogin"
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "Login"
+                    iconText: "\u{F030B}"
+                    fontFamily: "Symbols Nerd Font"
+                    fontSize: Style.font.caption
+                    iconSize: Style.font.caption
+                    onClicked: root.chooseType("login")
+                }
+
+                Button {
+                    objectName: "passmanNewTypeNote"
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "Secure Note"
+                    iconText: "\u{F0219}"
+                    fontFamily: "Symbols Nerd Font"
+                    fontSize: Style.font.caption
+                    iconSize: Style.font.caption
+                    onClicked: root.chooseType("note")
+                }
+
+                Button {
+                    objectName: "passmanNewTypeCancel"
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "Cancel"
+                    fontSize: Style.font.caption
+                    background: "transparent"
+                    onClicked: root.cancelTypeChoice()
                 }
             }
         }

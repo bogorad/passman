@@ -64,4 +64,4 @@ The product version is `X.Y.Z` in
 - `dux/plugin.json` has the same version as the product. Change both
   together. `dux/tests/structure.test.cjs` checks this.
 - The protocol versions `passsman/9`, `passsman-extension/2` and
-  `passman-dux/8` are separate. Change them only when the wire format changes.
+  `passman-dux/9` are separate. Change them only when the wire format changes.

@@ -76,6 +76,54 @@ func (r *RBWBackend) ItemEdit(ctx context.Context, id string, doc []byte) ([]byt
 	return out, nil
 }
 
+// ItemCreate runs `rbw item create` with the new item JSON on stdin and returns
+// the saved item without secrets. The caller clears the input and the reply.
+func (r *RBWBackend) ItemCreate(ctx context.Context, doc []byte) ([]byte, error) {
+	guard, cancel, err := r.guarded(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer cancel()
+	if _, err = r.run(guard, []string{"unlocked"}, nil, 4096); err != nil {
+		return nil, err
+	}
+	out, err := r.run(guard, []string{"item", "create"}, doc, explorerMaxRawGet)
+	if err != nil {
+		return nil, err
+	}
+	if guard.Err() != nil {
+		clear(out)
+		return nil, guard.Err()
+	}
+	return out, nil
+}
+
+// ItemDelete runs `rbw item delete -- <id>`, which moves the item to the trash.
+// It returns the saved (trashed) item without secrets. The caller clears the
+// reply.
+func (r *RBWBackend) ItemDelete(ctx context.Context, id string) ([]byte, error) {
+	if !rbwID.MatchString(id) {
+		return nil, errInvalid
+	}
+	guard, cancel, err := r.guarded(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer cancel()
+	if _, err = r.run(guard, []string{"unlocked"}, nil, 4096); err != nil {
+		return nil, err
+	}
+	out, err := r.run(guard, []string{"item", "delete", "--", id}, nil, explorerMaxRawGet)
+	if err != nil {
+		return nil, err
+	}
+	if guard.Err() != nil {
+		clear(out)
+		return nil, guard.Err()
+	}
+	return out, nil
+}
+
 // FolderList runs `rbw folder list` and returns the raw JSON array of folders.
 // It holds no secret. The caller clears the buffer.
 func (r *RBWBackend) FolderList(ctx context.Context) ([]byte, error) {

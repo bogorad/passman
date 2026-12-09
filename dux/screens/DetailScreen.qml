@@ -36,15 +36,34 @@ Item {
     signal revealPassword(string itemId)
     signal revealField(string itemId, int index)
     signal copyTotp(string itemId)
+    signal deleteRequested(string itemId)
 
     property var detailModel: []
     property int rowIndex: -1
+    property bool deleteConfirm: false
+
+    onItemChanged: root.deleteConfirm = false
 
     readonly property bool hasTotp: root.item && root.item.hasTotp === true
     readonly property string rowSig: (root.item ? root.item.type : "") + "|" + (root.item && root.item.uris ? root.item.uris.length : 0) + "|" + (root.details && root.details.fields ? root.details.fields.length : 0) + "|" + (root.details !== null ? "d" : "-") + "|" + (root.hasTotp ? "t" : "-")
 
     function focusInitial() {
         root.restoreRow();
+    }
+
+    function askDelete() {
+        if (root.item !== null)
+            root.deleteConfirm = true;
+    }
+
+    function cancelDelete() {
+        root.deleteConfirm = false;
+    }
+
+    function confirmDelete() {
+        root.deleteConfirm = false;
+        if (root.item !== null)
+            root.deleteRequested(root.item.id);
     }
 
     function rebuildRows() {
@@ -98,6 +117,13 @@ Item {
         // (DetailField handles it); b/q/Backspace must not go back.
         if (root.anyTextMode())
             return;
+        if (root.deleteConfirm) {
+            if (event.key === Qt.Key_Escape) {
+                root.cancelDelete();
+                event.accepted = true;
+                return;
+            }
+        }
         if (event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace || event.key === Qt.Key_B || event.key === Qt.Key_Q) {
             root.backRequested();
             event.accepted = true;
@@ -117,6 +143,9 @@ Item {
             event.accepted = true;
         } else if (event.key === Qt.Key_E && root.item) {
             root.editRequested();
+            event.accepted = true;
+        } else if (event.key === Qt.Key_X && root.item) {
+            root.askDelete();
             event.accepted = true;
         }
     }
@@ -229,6 +258,69 @@ Item {
             verticalPadding: Style.space(6)
             visible: root.item !== null
             onClicked: root.editRequested()
+        }
+
+        Button {
+            id: deleteButton
+            objectName: "passmanDelete"
+            text: "Delete (x)"
+            iconText: "\u{F01B4}"
+            accent: DmsColor.urgent
+            foreground: DmsColor.urgent
+            fontFamily: "Symbols Nerd Font"
+            fontSize: Style.font.caption
+            iconSize: Style.space(14)
+            horizontalPadding: Style.space(12)
+            verticalPadding: Style.space(6)
+            visible: root.item !== null
+            onClicked: root.askDelete()
+        }
+
+        // Delete confirmation banner: the true text, "move to the trash".
+        Rectangle {
+            id: deleteBanner
+            objectName: "passmanDeleteConfirm"
+            visible: root.deleteConfirm
+            width: parent.width
+            height: Style.space(64)
+            radius: Style.cornerRadius
+            color: Theme.withAlpha(Theme.error, 0.15)
+            border.width: 1
+            border.color: Theme.error
+
+            Row {
+                anchors.centerIn: parent
+                spacing: Style.space(12)
+
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    textFormat: Text.PlainText
+                    text: "Move this item to the trash?"
+                    color: Theme.surfaceText
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.bodySmall
+                    font.bold: true
+                }
+
+                Button {
+                    objectName: "passmanDeleteConfirmYes"
+                    text: "Move to trash"
+                    iconText: "\u{F01B4}"
+                    selected: true
+                    accent: DmsColor.urgent
+                    foreground: DmsColor.urgent
+                    fontFamily: "Symbols Nerd Font"
+                    fontSize: Style.font.caption
+                    onClicked: root.confirmDelete()
+                }
+
+                Button {
+                    objectName: "passmanDeleteCancel"
+                    text: "Cancel"
+                    fontSize: Style.font.caption
+                    onClicked: root.cancelDelete()
+                }
+            }
         }
 
         PanelSeparator {}

@@ -15,6 +15,8 @@ FocusScope {
     property string phase: "idle" // idle | checking | result
     property string resultText: ""
     property bool resultOk: false
+    // The prompt kind: fill (the default), edit, create or delete.
+    readonly property string promptKind: root.prompt ? (root.prompt.kind ?? "fill") : "fill"
 
     // Input guard, not a focus timer: ignore Enter/Return for a short time
     // after the prompt appears so a key still in flight cannot approve it. A
@@ -97,7 +99,10 @@ FocusScope {
             Text {
                 anchors.verticalCenter: parent.verticalCenter
                 textFormat: Text.PlainText
-                text: root.prompt && root.prompt.kind === "edit" ? "Edit request" : "Fill request"
+                text: root.promptKind === "edit" ? "Edit request"
+                    : root.promptKind === "create" ? "New item"
+                    : root.promptKind === "delete" ? "Delete request"
+                    : "Fill request"
                 color: Theme.surfaceText
                 font.family: Style.font.family
                 font.pixelSize: Style.font.body
@@ -118,11 +123,11 @@ FocusScope {
             text: root.prompt ? root.prompt.item : ""
         }
 
-        PanelSectionHeader { text: "SITE"; visible: !(root.prompt && root.prompt.kind === "edit") }
+        PanelSectionHeader { text: "SITE"; visible: root.promptKind === "fill" }
 
         StyledText {
             objectName: "passmanPromptSite"
-            visible: !(root.prompt && root.prompt.kind === "edit")
+            visible: root.promptKind === "fill"
             width: parent.width
             wrapMode: Text.Wrap
             textFormat: Text.PlainText
@@ -136,16 +141,16 @@ FocusScope {
             }
         }
 
-        PanelSectionHeader { text: "CHANGES"; visible: root.prompt && root.prompt.kind === "edit" }
+        PanelSectionHeader { text: "CHANGES"; visible: root.promptKind === "edit" || root.promptKind === "create" }
 
         Column {
             objectName: "passmanPromptChanges"
-            visible: root.prompt && root.prompt.kind === "edit"
+            visible: root.promptKind === "edit" || root.promptKind === "create"
             width: parent.width
             spacing: Style.space(2)
 
             Repeater {
-                model: root.prompt && root.prompt.kind === "edit" ? root.prompt.changes : []
+                model: (root.promptKind === "edit" || root.promptKind === "create") ? root.prompt.changes : []
                 delegate: StyledText {
                     required property var modelData
                     width: parent.width
@@ -156,6 +161,16 @@ FocusScope {
                     text: "\u2022 " + modelData
                 }
             }
+        }
+
+        StyledText {
+            objectName: "passmanDeleteLine"
+            visible: root.promptKind === "delete"
+            width: parent.width
+            wrapMode: Text.Wrap
+            textFormat: Text.PlainText
+            color: Theme.surfaceText
+            text: "Move to trash"
         }
 
         StyledText {

@@ -179,20 +179,20 @@ TestCase {
         const s = svc();
         if (s.explorerId === "")
             return;
-        feedJson({ version: "passman-dux/8", type: "explorer-items", id: s.explorerId, done: true, hint: null, items: explorerModel() });
+        feedJson({ version: "passman-dux/9", type: "explorer-items", id: s.explorerId, done: true, hint: null, items: explorerModel() });
     }
 
     function feedDetails() {
         const s = svc();
         if (s.selectedId === "" || s.detailsId === "")
             return;
-        feedJson({ version: "passman-dux/8", type: "item-details", id: s.detailsId, itemId: s.selectedId, notes: "note text", fields: [{ index: 0, name: "PIN" }] });
+        feedJson({ version: "passman-dux/9", type: "item-details", id: s.detailsId, itemId: s.selectedId, notes: "note text", fields: [{ index: 0, name: "PIN" }] });
     }
 
     // Answer the broker edit-summary request with the given labels.
     function respondSummary(labels) {
         tryVerify(() => svc().editSummaryId !== "");
-        feedJson({ version: "passman-dux/8", type: "edit-summary", id: svc().editSummaryId, labels: labels || ["name"] });
+        feedJson({ version: "passman-dux/9", type: "edit-summary", id: svc().editSummaryId, labels: labels || ["name"] });
     }
 
     function resetDaemonState() {
@@ -249,9 +249,9 @@ TestCase {
             svc().dial();
         tryVerify(() => sock() !== null && sock().connected);
         if (!svc().helloDone)
-            feedJson({ version: "passman-dux/8", type: "hello" });
+            feedJson({ version: "passman-dux/9", type: "hello" });
         tryVerify(() => svc().helloDone);
-        feedJson({ version: "passman-dux/8", type: "vault", locked: false, pin: "given" });
+        feedJson({ version: "passman-dux/9", type: "vault", locked: false, pin: "given" });
         tryVerify(() => !svc().vaultLocked && svc().pin === "given");
     }
 
@@ -1115,5 +1115,139 @@ TestCase {
         compare(confirmCalls().length, 0)
         svc().editing = false
         svc().editorForm = null
+    }
+
+    // ---- TOTP secret, new item and delete --------------------------------
+
+    function feedCreateForm(itemType) {
+        feedJson({ version: "passman-dux/9", type: "edit-form", id: svc().editOpenId, itemId: "", revisionDate: "",
+                   itemType: itemType, name: "", username: null, uris: [], notes: null, folderId: null,
+                   folders: [], fields: [], hasPassword: false, hasTotp: false })
+    }
+
+    function test_edit_totp_set_in_changes() {
+        const f = editFormRecord()
+        f.hasTotp = true
+        svc().editorForm = f
+        svc().editing = true
+        tryVerify(() => byName("passmanEditTotp") !== null)
+        compare(byName("passmanEditTotpStatus").text, "Set")
+        const editRoot = screen()
+        editRoot.setTotp("jbswy3dpehpk3pxp")
+        compare(byName("passmanEditTotp").text, "jbswy3dpehpk3pxp", "the field shows the typed secret")
+        compare(byName("passmanEditTotpStatus").text, "Set (new)")
+        editRoot.save()
+        respondSummary(["TOTP secret"])
+        tryVerify(() => byName("passmanEditSummary").visible)
+        editRoot.confirm()
+        const calls = confirmCalls()
+        compare(calls.length, 1)
+        compare(calls[0].changes.totp.value, "jbswy3dpehpk3pxp")
+        svc().editing = false
+        svc().editorForm = null
+    }
+
+    function test_edit_totp_clear_in_changes() {
+        const f = editFormRecord()
+        f.hasTotp = true
+        svc().editorForm = f
+        svc().editing = true
+        tryVerify(() => byName("passmanEditTotpClear") !== null)
+        wait(50)
+        mouseClick(byName("passmanEditTotpClear"))
+        compare(byName("passmanEditTotpStatus").text, "Not set")
+        const editRoot = screen()
+        editRoot.save()
+        respondSummary(["TOTP secret"])
+        tryVerify(() => byName("passmanEditSummary").visible)
+        editRoot.confirm()
+        const calls = confirmCalls()
+        compare(calls.length, 1)
+        compare(calls[0].changes.totp.clear, true)
+        svc().editing = false
+        svc().editorForm = null
+    }
+
+    function test_new_item_key_n_type_choice_and_create() {
+        key(Qt.Key_Down) // enter the list
+        key(Qt.Key_N)
+        tryVerify(() => byName("passmanNewItemChooser") !== null && byName("passmanNewItemChooser").visible)
+        compare(tc.escapes, 0, "n opens the type choice, it does not close the popout")
+        wait(50)
+        mouseClick(byName("passmanNewTypeLogin"))
+        tryVerify(() => svc().editing === true)
+        verify(sent("create-open", m => m.itemType === "login"))
+        feedCreateForm("login")
+        tryVerify(() => byName("passmanEditName") !== null)
+        compare(byName("passmanEditTitle").text, "New item")
+        byName("passmanEditName").text = "New Login"
+        const editRoot = screen()
+        editRoot.save()
+        respondSummary(["name"])
+        tryVerify(() => byName("passmanEditSummary").visible)
+        editRoot.confirm()
+        const creates = writesSince().filter(m => m.type === "item-create")
+        compare(creates.length, 1)
+        compare(creates[0].changes.name, "New Login")
+        feedJson({ version: "passman-dux/9", type: "item-created", id: creates[0].id,
+                   item: { id: "z", type: "login", name: "New Login", user: null, folder: null, uris: [], hasPassword: false, hasTotp: false } })
+        tryVerify(() => svc().editing === false)
+        compare(svc().statusText, "Created.")
+        compare(svc().selectedId, "z")
+        svc().selectedId = ""
+    }
+
+    function test_new_item_button_opens_type_choice() {
+        const btn = byName("passmanNewItem")
+        verify(btn !== null && btn.visible)
+        mouseClick(btn)
+        tryVerify(() => byName("passmanNewItemChooser") !== null && byName("passmanNewItemChooser").visible)
+        const before = tc.escapes
+        key(Qt.Key_Escape)
+        tryVerify(() => svc().choosingType === false)
+        compare(tc.escapes, before, "Escape cancels the type choice first")
+    }
+
+    function test_detail_delete_banner_escape_and_confirm() {
+        openItem(0) // Alpha, id "a"
+        key(Qt.Key_X)
+        tryVerify(() => byName("passmanDeleteConfirm") !== null && byName("passmanDeleteConfirm").visible)
+        const before = tc.escapes
+        key(Qt.Key_Escape)
+        tryVerify(() => byName("passmanDeleteConfirm").visible === false)
+        compare(daemon.selectedId, "a", "Escape only cancels the delete banner")
+        compare(tc.escapes, before, "the banner Escape does not close the popout")
+        key(Qt.Key_X)
+        tryVerify(() => byName("passmanDeleteConfirm").visible)
+        wait(50)
+        clearWrites()
+        mouseClick(byName("passmanDeleteConfirmYes"))
+        tryVerify(() => sent("item-delete", m => m.itemId === "a"))
+        const del = writesSince().filter(m => m.type === "item-delete")[0]
+        feedJson({ version: "passman-dux/9", type: "item-deleted", id: del.id, itemId: "a" })
+        tryVerify(() => daemon.selectedId === "")
+        compare(svc().statusText, "Moved to the trash.")
+        compare(svc().explorerItems.some(it => it.id === "a"), false)
+    }
+
+    function test_approval_create_and_delete_kinds() {
+        svc().prompt = { id: "0123456789abcdef0123456789abcdef", item: "New", site: "", embeddedIn: null, pinRequired: true, overwrite: false, totp: false, jev: false, otp: false, kind: "create", changes: ["name"] }
+        svc().promptSeq++
+        tryVerify(() => widget.view === "approve")
+        tryVerify(() => byName("passmanPromptChanges") !== null && byName("passmanPromptChanges").visible)
+        compare(byName("passmanPromptSite").visible, false)
+        tryVerify(() => where() === "pin")
+        wait(600)
+        key(Qt.Key_1); key(Qt.Key_2); key(Qt.Key_3); key(Qt.Key_4); key(Qt.Key_5); key(Qt.Key_6)
+        key(Qt.Key_Return)
+        tryVerify(() => sentApprove("123456"))
+        svc().prompt = null
+        svc().promptPhase = "idle"
+        svc().prompt = { id: "0123456789abcdef0123456789abcdef", item: "Alpha", site: "", embeddedIn: null, pinRequired: false, overwrite: false, totp: false, jev: false, otp: false, kind: "delete" }
+        svc().promptSeq++
+        tryVerify(() => widget.view === "approve")
+        tryVerify(() => byName("passmanDeleteLine") !== null && byName("passmanDeleteLine").visible)
+        compare(byName("passmanPromptSite").visible, false)
+        svc().prompt = null
     }
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net/url"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -18,6 +19,8 @@ import (
 type editBackend interface {
 	ItemGet(context.Context, string) ([]byte, error)
 	ItemEdit(context.Context, string, []byte) ([]byte, error)
+	ItemCreate(context.Context, []byte) ([]byte, error)
+	ItemDelete(context.Context, string) ([]byte, error)
 	FolderList(context.Context) ([]byte, error)
 	Generate(context.Context, int) ([]byte, error)
 }
@@ -32,6 +35,7 @@ type editSession struct {
 	itemID       string
 	name         string
 	typ          string // login or note
+	creating     bool   // the session is a new item, not an edit
 	revisionDate string
 	raw          []byte
 	origURIs     []EditURI
@@ -45,6 +49,7 @@ type editSession struct {
 	origNotes    *string
 	origFolderID *string
 	origFields   []EditFormField
+	origHasTotp  bool
 }
 
 type editAdapter struct {
@@ -205,6 +210,7 @@ func buildForm(raw []byte) (DuxEditForm, []EditURI, string) {
 	if typ == "login" && doc.Login != nil {
 		form.Username = doc.Login.Username
 		form.HasPassword = !rawEmpty(doc.Login.Password)
+		form.HasTotp = (doc.Login.HasTotp != nil && *doc.Login.HasTotp) || !rawEmpty(doc.Login.TOTP)
 		for i := range doc.Login.URIs {
 			u := doc.Login.URIs[i]
 			idx := i
@@ -336,7 +342,7 @@ func (a *editAdapter) EditOpen(ctx context.Context, itemID string) (DuxEditForm,
 		handles:  map[string][]byte{},
 		origName: form.Name, origUsername: copyStringPtr(form.Username),
 		origNotes: copyStringPtr(form.Notes), origFolderID: copyStringPtr(form.FolderID),
-		origFields: append([]EditFormField(nil), form.Fields...),
+		origFields: append([]EditFormField(nil), form.Fields...), origHasTotp: form.HasTotp,
 	}
 	a.mu.Unlock()
 	return form, ""
@@ -445,7 +451,7 @@ func validURI(u string) bool {
 
 // validateChanges checks the byte lengths and that the parts fit the item type.
 func validateChanges(ch EditChanges, typ string) string {
-	if typ != "login" && (ch.SetUsername || ch.Password != nil || ch.SetURIs) {
+	if typ != "login" && (ch.SetUsername || ch.Password != nil || ch.SetURIs || ch.TOTP != nil) {
 		return "invalid-request"
 	}
 	if ch.SetName && (len(ch.Name) == 0 || !validEditText(ch.Name, editMaxName, false)) {
@@ -492,7 +498,53 @@ func validateChanges(ch EditChanges, typ string) string {
 			}
 		}
 	}
+	if ch.TOTP != nil {
+		if ch.TOTP.Clear {
+			if ch.TOTP.Value != nil {
+				return "invalid-request"
+			}
+		} else if ch.TOTP.Value == nil {
+			return "invalid-request"
+		} else if _, ok := cleanTOTPSecret(*ch.TOTP.Value); !ok {
+			return "invalid-request"
+		}
+	}
 	return ""
+}
+
+// cleanTOTPSecret normalizes a TOTP secret for login.totp. It accepts a base32
+// secret (spaces removed, optional trailing padding) or an otpauth://totp/ URI
+// with a secret= parameter, and returns the bare base32 secret. Anything else,
+// or a length outside 16..128, is refused.
+func cleanTOTPSecret(in string) (string, bool) {
+	s := strings.TrimSpace(in)
+	if len(s) == 0 {
+		return "", false
+	}
+	if strings.HasPrefix(strings.ToLower(s), "otpauth://totp/") {
+		u, err := url.Parse(s)
+		if err != nil || !strings.EqualFold(u.Scheme, "otpauth") || !strings.EqualFold(u.Host, "totp") {
+			return "", false
+		}
+		s = u.Query().Get("secret")
+	}
+	s = strings.ToUpper(strings.Map(func(r rune) rune {
+		switch r {
+		case ' ', '\t', '\r', '\n':
+			return -1
+		}
+		return r
+	}, s))
+	core := strings.TrimRight(s, "=")
+	if len(core) < 16 || len(core) > 128 {
+		return "", false
+	}
+	for _, r := range core {
+		if !((r >= 'A' && r <= 'Z') || (r >= '2' && r <= '7')) {
+			return "", false
+		}
+	}
+	return core, true
 }
 
 // uriChangeLabels names the URIs that differ from the saved list.
@@ -644,7 +696,10 @@ func prepareChanges(sess *editSession, ch EditChanges) (EditChanges, string) {
 	if ch.SetFields && fieldsNoop(sess, ch.Fields) {
 		ch.SetFields = false
 	}
-	if !ch.SetName && !ch.SetUsername && ch.Password == nil && !ch.SetURIs && !ch.SetFolder && !ch.SetNotes && !ch.SetFields {
+	if ch.TOTP != nil && ch.TOTP.Clear && !sess.origHasTotp {
+		ch.TOTP = nil
+	}
+	if !ch.SetName && !ch.SetUsername && ch.Password == nil && !ch.SetURIs && !ch.SetFolder && !ch.SetNotes && !ch.SetFields && ch.TOTP == nil {
 		return ch, "nothing-changed"
 	}
 	return ch, ""
@@ -672,6 +727,9 @@ func changeLabels(sess *editSession, ch EditChanges) []string {
 	}
 	if ch.SetFields {
 		labels = append(labels, "custom fields")
+	}
+	if ch.TOTP != nil {
+		labels = append(labels, "TOTP secret")
 	}
 	if len(labels) == 0 {
 		labels = append(labels, "nothing")
@@ -897,7 +955,7 @@ func applyChanges(fresh []byte, ch EditChanges, pw []byte, typ string) ([]byte, 
 			set("folderId", *ch.FolderID)
 		}
 	}
-	if typ == "login" && (ch.SetUsername || ch.Password != nil || ch.SetURIs) {
+	if typ == "login" && (ch.SetUsername || ch.Password != nil || ch.SetURIs || ch.TOTP != nil) {
 		login := map[string]json.RawMessage{}
 		if raw, has := top["login"]; has && !jsonIsNull(raw) {
 			if json.Unmarshal(raw, &login) != nil || login == nil {
@@ -960,6 +1018,24 @@ func applyChanges(fresh []byte, ch EditChanges, pw []byte, typ string) ([]byte, 
 			}
 			loginRaw, _ := json.Marshal(uris)
 			login["uris"] = loginRaw
+		}
+		if ch.TOTP != nil {
+			if ch.TOTP.Clear {
+				login["totp"] = json.RawMessage("null")
+				if _, has := login["hasTotp"]; has {
+					login["hasTotp"] = json.RawMessage("false")
+				}
+			} else {
+				secret, ok := cleanTOTPSecret(*ch.TOTP.Value)
+				if !ok {
+					return nil, "invalid-request"
+				}
+				raw, _ := json.Marshal(secret)
+				login["totp"] = raw
+				if _, has := login["hasTotp"]; has {
+					login["hasTotp"] = json.RawMessage("true")
+				}
+			}
 		}
 		loginOut, _ := json.Marshal(login)
 		top["login"] = loginOut
@@ -1111,4 +1187,387 @@ func (a *editAdapter) buildRow(applied []byte, sess *editSession) (ExplorerItem,
 		}
 	}
 	return row, true
+}
+
+// editPromptForKind builds a Dux prompt of the given kind (create or delete)
+// with the same PIN rule as a fill: the PIN is asked while the shield is amber.
+func (b *Broker) editPromptForKind(name, kind string, changes []string) DuxPrompt {
+	b.mu.Lock()
+	required := !b.pinAuthorized
+	b.mu.Unlock()
+	return DuxPrompt{Item: name, PINRequired: required, Kind: kind, Changes: changes}
+}
+
+// CreateOpen starts a new-item session. It reads the folder list and returns an
+// empty form; there is no item JSON and no revisionDate.
+func (a *editAdapter) CreateOpen(ctx context.Context, itemType string) (DuxEditForm, string) {
+	if itemType != "login" && itemType != "note" {
+		return DuxEditForm{}, "invalid-request"
+	}
+	if !a.b.backend.Ready(ctx) {
+		return DuxEditForm{}, "vault-locked"
+	}
+	r, ok := a.b.backend.(editBackend)
+	if !ok {
+		return DuxEditForm{}, "unavailable"
+	}
+	folders, byID := a.readFolders(ctx, r)
+	a.mu.Lock()
+	a.dropSessLocked()
+	a.sess = &editSession{
+		typ: itemType, creating: true, folders: byID, foldersOK: byID != nil,
+		handles: map[string][]byte{},
+	}
+	a.mu.Unlock()
+	return DuxEditForm{
+		Type: itemType, URIs: []EditURI{}, Fields: []EditFormField{},
+		Folders: folders, FolderListFailed: byID == nil,
+	}, ""
+}
+
+// cleanCreateChanges drops empty new URIs and empty new fields, as the edit
+// path does, so an empty row is not a change.
+func cleanCreateChanges(ch EditChanges) EditChanges {
+	if ch.SetURIs {
+		clean := make([]EditURI, 0, len(ch.URIs))
+		for _, u := range ch.URIs {
+			if u.Keep == nil && u.URI == "" {
+				continue
+			}
+			clean = append(clean, u)
+		}
+		ch.URIs = clean
+	}
+	if ch.SetFields {
+		clean := make([]EditField, 0, len(ch.Fields))
+		for _, f := range ch.Fields {
+			if f.Keep == nil && f.Name == "" && f.Value == "" {
+				continue
+			}
+			clean = append(clean, f)
+		}
+		ch.Fields = clean
+	}
+	return ch
+}
+
+// validateCreate checks a new item's changes. A name is required. The URI and
+// field lists are all new entries; keep and index are refused.
+func validateCreate(ch EditChanges, typ string, sess *editSession) string {
+	if !ch.SetName || ch.Name == "" {
+		return "invalid-request"
+	}
+	if code := validateChanges(ch, typ); code != "" {
+		return code
+	}
+	if ch.SetURIs {
+		for _, u := range ch.URIs {
+			if u.Keep != nil || u.Index != nil {
+				return "invalid-request"
+			}
+		}
+	}
+	if ch.SetFields {
+		for _, f := range ch.Fields {
+			if f.Keep != nil {
+				return "invalid-request"
+			}
+		}
+	}
+	if ch.SetFolder && ch.FolderID != nil {
+		if !sess.foldersOK {
+			return "invalid-request"
+		}
+		if _, ok := sess.folders[*ch.FolderID]; !ok {
+			return "invalid-request"
+		}
+	}
+	return ""
+}
+
+// createLabels is the approval change list of a new item.
+func createLabels(ch EditChanges) []string {
+	labels := []string{}
+	if ch.SetName {
+		labels = append(labels, "name")
+	}
+	if ch.SetUsername {
+		labels = append(labels, "username")
+	}
+	if ch.Password != nil {
+		labels = append(labels, "password")
+	}
+	if ch.SetURIs {
+		for i := range ch.URIs {
+			labels = append(labels, "URI "+itoaSmall(i+1))
+		}
+	}
+	if ch.SetFolder {
+		labels = append(labels, "folder")
+	}
+	if ch.SetNotes {
+		labels = append(labels, "notes")
+	}
+	if ch.SetFields {
+		labels = append(labels, "custom fields")
+	}
+	if ch.TOTP != nil {
+		labels = append(labels, "TOTP secret")
+	}
+	if len(labels) == 0 {
+		labels = append(labels, "nothing")
+	}
+	if len(labels) > 64 {
+		labels = labels[:64]
+	}
+	return labels
+}
+
+// buildNewItem builds the Bitwarden item JSON for `rbw item create`: type 1
+// login or 2 secureNote, with login.totp for a code secret and a secureNote
+// marker for a note. The caller clears the returned buffer.
+func buildNewItem(typ string, ch EditChanges, pw []byte) ([]byte, string) {
+	top := map[string]json.RawMessage{}
+	if typ == "note" {
+		top["type"] = json.RawMessage("2")
+		top["secureNote"] = json.RawMessage(`{"type":0}`)
+	} else {
+		top["type"] = json.RawMessage("1")
+	}
+	name, _ := json.Marshal(ch.Name)
+	top["name"] = name
+	if ch.SetNotes {
+		n, _ := json.Marshal(ch.Notes)
+		top["notes"] = n
+	} else {
+		top["notes"] = json.RawMessage("null")
+	}
+	if ch.SetFolder && ch.FolderID != nil {
+		f, _ := json.Marshal(*ch.FolderID)
+		top["folderId"] = f
+	} else {
+		top["folderId"] = json.RawMessage("null")
+	}
+	fields := make([]json.RawMessage, 0)
+	if ch.SetFields {
+		for _, f := range ch.Fields {
+			ft := 0
+			switch f.Type {
+			case "hidden":
+				ft = 1
+			case "boolean":
+				ft = 2
+			}
+			field := map[string]json.RawMessage{}
+			nm, _ := json.Marshal(f.Name)
+			v, _ := json.Marshal(f.Value)
+			t, _ := json.Marshal(ft)
+			field["name"] = nm
+			field["value"] = v
+			field["type"] = t
+			field["linkedId"] = json.RawMessage("null")
+			raw, _ := json.Marshal(field)
+			fields = append(fields, raw)
+		}
+	}
+	fr, _ := json.Marshal(fields)
+	top["fields"] = fr
+	if typ == "login" {
+		login := map[string]json.RawMessage{}
+		if ch.SetUsername {
+			u, _ := json.Marshal(ch.Username)
+			login["username"] = u
+		} else {
+			login["username"] = json.RawMessage("null")
+		}
+		if pw != nil && len(pw) > 0 {
+			p, _ := json.Marshal(string(pw))
+			login["password"] = p
+		} else {
+			login["password"] = json.RawMessage("null")
+		}
+		uris := make([]json.RawMessage, 0)
+		if ch.SetURIs {
+			for _, u := range ch.URIs {
+				m := map[string]json.RawMessage{}
+				ur, _ := json.Marshal(u.URI)
+				m["uri"] = ur
+				if u.Match != nil {
+					mr, _ := json.Marshal(*u.Match)
+					m["match"] = mr
+				} else {
+					m["match"] = json.RawMessage("null")
+				}
+				raw, _ := json.Marshal(m)
+				uris = append(uris, raw)
+			}
+		}
+		ura, _ := json.Marshal(uris)
+		login["uris"] = ura
+		if ch.TOTP != nil && !ch.TOTP.Clear && ch.TOTP.Value != nil {
+			secret, ok := cleanTOTPSecret(*ch.TOTP.Value)
+			if !ok {
+				return nil, "invalid-request"
+			}
+			r, _ := json.Marshal(secret)
+			login["totp"] = r
+		} else {
+			login["totp"] = json.RawMessage("null")
+		}
+		lr, _ := json.Marshal(login)
+		top["login"] = lr
+	}
+	out, err := json.Marshal(top)
+	if err != nil {
+		return nil, "unavailable"
+	}
+	return out, ""
+}
+
+// ItemCreate builds a new item from the changes, asks for approval (kind
+// create) and writes it with `rbw item create`. It returns the new list row.
+func (a *editAdapter) ItemCreate(ctx context.Context, itemType string, changes EditChanges) (ExplorerItem, string) {
+	a.mu.Lock()
+	sess := a.sess
+	a.mu.Unlock()
+	if sess == nil || !sess.creating || sess.typ != itemType {
+		return ExplorerItem{}, "invalid-request"
+	}
+	changes = cleanCreateChanges(changes)
+	if code := validateCreate(changes, sess.typ, sess); code != "" {
+		return ExplorerItem{}, code
+	}
+	var pw []byte
+	if changes.Password != nil {
+		if changes.Password.Handle != nil {
+			a.mu.Lock()
+			v, ok := sess.handles[*changes.Password.Handle]
+			if ok {
+				pw = append([]byte(nil), v...)
+			}
+			a.mu.Unlock()
+			if !ok {
+				return ExplorerItem{}, "generated-not-found"
+			}
+		} else if changes.Password.Value != nil {
+			pw = []byte(*changes.Password.Value)
+		}
+	}
+	defer clear(pw)
+	if !a.b.dux.Connected() {
+		return ExplorerItem{}, "dux-unavailable"
+	}
+	prompt := a.b.editPromptForKind(changes.Name, "create", createLabels(changes))
+	if code := a.b.duxApprove(ctx, prompt); code != "" {
+		return ExplorerItem{}, editApprovalCode(code)
+	}
+	if ctx.Err() != nil {
+		return ExplorerItem{}, "cancelled"
+	}
+	a.mu.Lock()
+	current := a.sess == sess
+	a.mu.Unlock()
+	if !current {
+		return ExplorerItem{}, "cancelled"
+	}
+	r, ok := a.b.backend.(editBackend)
+	if !ok {
+		return ExplorerItem{}, "unavailable"
+	}
+	doc, code := buildNewItem(sess.typ, changes, pw)
+	if code != "" {
+		return ExplorerItem{}, code
+	}
+	out, err := r.ItemCreate(ctx, doc)
+	clear(doc)
+	if err != nil {
+		clear(out)
+		return ExplorerItem{}, a.editWriteCode(ctx, err)
+	}
+	row, ok := a.buildRow(out, sess)
+	clear(out)
+	if ok && row.ID != "" && a.b.explorer != nil {
+		a.b.explorer.addItem(row.ID, sess.typ)
+	}
+	a.mu.Lock()
+	if a.sess == sess {
+		a.dropSessLocked()
+	}
+	a.mu.Unlock()
+	if ri, ok := a.b.backend.(indexRefresher); ok {
+		ri.RefreshIndex()
+	}
+	if !ok {
+		return ExplorerItem{Name: changes.Name}, ""
+	}
+	return row, ""
+}
+
+// ItemDelete asks for approval (kind delete) and moves the item to the trash
+// with `rbw item delete`. It returns a wire code only.
+func (a *editAdapter) ItemDelete(ctx context.Context, itemID string) string {
+	if !rbwID.MatchString(itemID) {
+		return "invalid-request"
+	}
+	if !a.b.backend.Ready(ctx) {
+		return "vault-locked"
+	}
+	r, ok := a.b.backend.(editBackend)
+	if !ok {
+		return "unavailable"
+	}
+	raw, err := r.ItemGet(ctx, itemID)
+	if err != nil {
+		return a.editErrCode(ctx, err)
+	}
+	var doc struct {
+		Name     *string `json:"name"`
+		Reprompt int     `json:"reprompt"`
+	}
+	bad := json.Unmarshal(raw, &doc) != nil || doc.Name == nil
+	clear(raw)
+	if bad {
+		return "unavailable"
+	}
+	if doc.Reprompt != 0 {
+		return "reprompt-required"
+	}
+	if !a.b.dux.Connected() {
+		return "dux-unavailable"
+	}
+	prompt := a.b.editPromptForKind(*doc.Name, "delete", nil)
+	if code := a.b.duxApprove(ctx, prompt); code != "" {
+		return editApprovalCode(code)
+	}
+	if ctx.Err() != nil {
+		return "cancelled"
+	}
+	out, err := r.ItemDelete(ctx, itemID)
+	clear(out)
+	if err != nil {
+		return a.editWriteCode(ctx, err)
+	}
+	if ri, ok := a.b.backend.(indexRefresher); ok {
+		ri.RefreshIndex()
+	}
+	if a.b.explorer != nil {
+		a.b.explorer.removeItem(itemID)
+	}
+	return ""
+}
+
+// CreateSummary returns the approval labels of a new item without writing. It
+// reads the create session only.
+func (a *editAdapter) CreateSummary(itemType string, changes EditChanges) ([]string, string) {
+	a.mu.Lock()
+	sess := a.sess
+	a.mu.Unlock()
+	if sess == nil || !sess.creating || sess.typ != itemType {
+		return nil, "invalid-request"
+	}
+	changes = cleanCreateChanges(changes)
+	if code := validateCreate(changes, sess.typ, sess); code != "" {
+		return nil, code
+	}
+	return createLabels(changes), ""
 }

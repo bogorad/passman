@@ -57,8 +57,13 @@ FocusScope {
     property bool nameTouched: false
     property bool userTouched: false
     property bool notesTouched: false
+    // The new TOTP secret typed in this form, and whether Clear was pressed.
+    // The broker never sends the saved secret back, only hasTotp.
+    property string totpSecret: ""
+    property bool totpClear: false
 
     readonly property bool isLogin: root.form !== null && root.form.itemType === "login"
+    readonly property bool creating: root.form !== null && root.form.itemId === ""
     readonly property var orig: root.form === null ? ({}) : root.form
 
     function focusInitial() {
@@ -91,6 +96,8 @@ FocusScope {
         root.nameTouched = false;
         root.userTouched = false;
         root.notesTouched = false;
+        root.totpSecret = "";
+        root.totpClear = false;
         root.summaryChanges = ({});
         if (root.form === null) {
             root.urisModel = [];
@@ -123,6 +130,8 @@ FocusScope {
             root.fieldsModel = rf;
             root.selectedFolderId = r.folderId ?? "";
             root.passwordHandled = r.passwordHandled === true;
+            root.totpSecret = typeof r.totpSecret === "string" ? r.totpSecret : "";
+            root.totpClear = r.totpClear === true;
             root.rev++;
             return;
         }
@@ -316,6 +325,10 @@ FocusScope {
                 ch.password = { handle: root.generatedHandle };
             else if (passField.text !== "")
                 ch.password = { value: passField.text };
+            if (root.totpClear)
+                ch.totp = { clear: true };
+            else if (root.totpSecret !== "")
+                ch.totp = { value: root.totpSecret };
         }
         if (notesEdit.text !== (f.notes ?? ""))
             ch.notes = notesEdit.text;
@@ -374,9 +387,34 @@ FocusScope {
             out.push("notes");
         if (changes.fields !== undefined)
             out.push("custom fields");
+        if (changes.totp !== undefined)
+            out.push("TOTP secret");
         if (out.length === 0)
             out.push("nothing");
         return out;
+    }
+
+    // The TOTP label. The broker never sends the saved secret, so this reads
+    // Set/Not set from hasTotp, and shows a pending new secret or clear.
+    function totpStatus() {
+        if (root.totpClear)
+            return "Not set";
+        if (root.totpSecret !== "")
+            return "Set (new)";
+        return root.form !== null && root.form.hasTotp === true ? "Set" : "Not set";
+    }
+
+    function setTotp(value) {
+        root.totpSecret = value;
+        if (value !== "")
+            root.totpClear = false;
+        root.touch();
+    }
+
+    function clearTotp() {
+        root.totpSecret = "";
+        root.totpClear = true;
+        root.touch();
     }
 
     // Save: ask the broker for the change labels, then show the summary. The
@@ -417,7 +455,8 @@ FocusScope {
         }
         return { itemId: root.form.itemId, name: nameField.text,
             username: root.isLogin ? userField.text : "", passwordHandled: root.passwordHandled,
-            notes: notesEdit.text, folderId: root.selectedFolderId, uris: us, fields: fs };
+            notes: notesEdit.text, folderId: root.selectedFolderId, uris: us, fields: fs,
+            totpSecret: root.totpSecret, totpClear: root.totpClear };
     }
 
     // The UTF-8 size of a string, to check the save line against the Dux limit.
@@ -511,6 +550,17 @@ FocusScope {
                 background: "transparent"
                 onClicked: root.back()
             }
+
+            Text {
+                objectName: "passmanEditTitle"
+                anchors.verticalCenter: parent.verticalCenter
+                textFormat: Text.PlainText
+                text: root.creating ? "New item" : "Edit item"
+                color: Theme.surfaceText
+                font.family: Style.font.family
+                font.pixelSize: Style.font.body
+                font.bold: true
+            }
         }
 
         PanelSeparator {}
@@ -572,6 +622,53 @@ FocusScope {
                     text: "Generate"
                     fontSize: Style.font.caption
                     onClicked: root.generateRequested(20)
+                }
+            }
+        }
+
+        PanelSectionHeader { text: "VERIFICATION CODE (TOTP) SECRET"; visible: root.phase === "form" && root.isLogin }
+        Column {
+            visible: root.phase === "form" && root.isLogin
+            width: parent.width
+            spacing: Style.space(4)
+
+            StyledText {
+                objectName: "passmanEditTotpStatus"
+                width: parent.width
+                textFormat: Text.PlainText
+                color: root.form && root.form.hasTotp === true && !root.totpClear ? Theme.success : Theme.surfaceVariantText
+                font.pixelSize: Theme.fontSizeSmall
+                text: root.totpStatus()
+            }
+
+            Row {
+                width: parent.width
+                spacing: Style.space(6)
+
+                LineBox {
+                    width: parent.width - totpClearButton.width - Style.space(6)
+                    DTextField {
+                        id: totpField
+                        objectName: "passmanEditTotp"
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.leftMargin: Style.space(8)
+                        anchors.rightMargin: Style.space(8)
+                        height: implicitHeight
+                        placeholderText: "Base32 secret or otpauth:// URI"
+                        text: root.totpSecret
+                        onTextEdited: root.setTotp(text)
+                    }
+                }
+
+                Button {
+                    id: totpClearButton
+                    objectName: "passmanEditTotpClear"
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "Clear"
+                    fontSize: Style.font.caption
+                    onClicked: root.clearTotp()
                 }
             }
         }

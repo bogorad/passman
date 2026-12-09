@@ -52,6 +52,7 @@ PluginComponent {
     readonly property string editGeneratedValue: svc.editGeneratedValue
     readonly property var editSummaryLabels: svc.editSummaryLabels
     readonly property bool editSummaryWaiting: svc.editSummaryWaiting
+    readonly property bool choosingType: svc.choosingType
 
     signal promptArrived()
     signal closeRequested()
@@ -91,6 +92,10 @@ PluginComponent {
     function revealGenerated() { svc.revealGenerated(); }
     function saveEditState(snapshot) { svc.saveEditState(snapshot); }
     function requestEditSummary(changes) { return svc.requestEditSummary(changes); }
+    function beginCreate() { svc.beginCreate(); }
+    function cancelCreateChoice() { svc.cancelCreateChoice(); }
+    function startCreate(itemType) { svc.startCreate(itemType); }
+    function deleteItem(itemId) { return svc.deleteItem(itemId); }
 
     PassmanService {
         id: svc

@@ -352,6 +352,10 @@ func commandItem(dir, state string, args []string) int {
 			fmt.Fprint(os.Stderr, `{"code":"reprompt_required","message":"synthetic"}`)
 			return 1
 		}
+		if _, err := os.Stat(filepath.Join(dir, "deleted-"+args[3]+".json")); err == nil {
+			fmt.Fprint(os.Stderr, `{"code":"not_found","message":"synthetic"}`)
+			return 1
+		}
 		doc, err := os.ReadFile(fixtureItemPath(dir, args[3]))
 		if err != nil {
 			if custom := os.Getenv("PASSSMAN_COMMAND_ITEM_JSON"); custom != "" {
@@ -384,6 +388,56 @@ func commandItem(dir, state string, args []string) int {
 		saved := bumpRevision(in, dir, args[3])
 		_ = os.WriteFile(fixtureItemPath(dir, args[3]), saved, 0600)
 		os.Stdout.Write(stripSecrets(saved))
+		return 0
+	case "create":
+		if len(args) != 2 {
+			_ = os.WriteFile(filepath.Join(dir, "violation"), []byte(strings.Join(args, " ")), 0600)
+			return 80
+		}
+		in, _ := io.ReadAll(os.Stdin)
+		defer clear(in)
+		if code := os.Getenv("PASSSMAN_COMMAND_ITEM_CREATE_CODE"); code != "" {
+			fmt.Fprintf(os.Stderr, `{"code":%q,"message":"synthetic"}`, code)
+			return 1
+		}
+		n := 0
+		counterPath := filepath.Join(dir, "create-counter")
+		if data, err := os.ReadFile(counterPath); err == nil {
+			if v, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil {
+				n = v
+			}
+		}
+		n++
+		_ = os.WriteFile(counterPath, []byte(strconv.Itoa(n)), 0600)
+		id := fmt.Sprintf("00000000-0000-4000-8000-%012d", n)
+		var top map[string]json.RawMessage
+		if json.Unmarshal(in, &top) == nil {
+			raw, _ := json.Marshal(id)
+			top["id"] = raw
+			out, _ := json.Marshal(top)
+			in = out
+		}
+		saved := bumpRevision(in, dir, id)
+		_ = os.WriteFile(fixtureItemPath(dir, id), saved, 0600)
+		os.Stdout.Write(stripSecrets(saved))
+		return 0
+	case "delete":
+		if len(args) != 4 || args[2] != "--" || !rbwID.MatchString(args[3]) {
+			_ = os.WriteFile(filepath.Join(dir, "violation"), []byte(strings.Join(args, " ")), 0600)
+			return 79
+		}
+		if code := os.Getenv("PASSSMAN_COMMAND_ITEM_DELETE_CODE"); code != "" {
+			fmt.Fprintf(os.Stderr, `{"code":%q,"message":"synthetic"}`, code)
+			return 1
+		}
+		cur, err := os.ReadFile(fixtureItemPath(dir, args[3]))
+		if err != nil {
+			fmt.Fprint(os.Stderr, `{"code":"not_found","message":"synthetic"}`)
+			return 1
+		}
+		_ = os.WriteFile(filepath.Join(dir, "deleted-"+args[3]+".json"), cur, 0600)
+		_ = os.Remove(fixtureItemPath(dir, args[3]))
+		os.Stdout.Write(stripSecrets(cur))
 		return 0
 	case "list":
 		if len(args) != 2 && len(args) != 3 {

@@ -116,6 +116,28 @@ func (a *explorerAdapter) itemType(itemID string) (string, bool) {
 	return t, ok
 }
 
+// addItem records a newly created item in the open explorer session so its
+// details and one-time code load without re-opening the list.
+func (a *explorerAdapter) addItem(itemID, itemType string) {
+	a.mu.Lock()
+	if a.session != nil && itemID != "" {
+		a.session[itemID] = itemType
+	}
+	a.mu.Unlock()
+}
+
+// removeItem drops a deleted item from the open explorer session.
+func (a *explorerAdapter) removeItem(itemID string) {
+	a.mu.Lock()
+	if a.session != nil {
+		delete(a.session, itemID)
+	}
+	if a.periods != nil {
+		delete(a.periods, itemID)
+	}
+	a.mu.Unlock()
+}
+
 // failCode maps a backend failure: the stable rbw-ng code when it is one the
 // explorer reports, else locked when rbw is not unlocked now, else unavailable.
 func (a *explorerAdapter) failCode(ctx context.Context, err error) string {

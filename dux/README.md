@@ -38,10 +38,10 @@ each sentence.
 
 ## Protocol
 
-The plugin speaks the `passman-dux/7` protocol on
+The plugin speaks the `passman-dux/9` protocol on
 `$XDG_RUNTIME_DIR/passman/dux.sock`. The connection rules, the message tables,
 the size limits and the strict parse are in the
-[Dux socket section of the broker README](../broker/README.md#dux-socket-passman-dux7).
+[Dux socket section of the broker README](../broker/README.md#dux-socket-passman-dux9).
 The file `PassmanProtocol.js` implements the Dux side.
 
 Dux connects. The broker sends `hello`. Dux sends `hello` with
@@ -52,7 +52,7 @@ they occur. Dux sends `answer`, `refresh`, `lock`, `explorer-open`,
 `settings`. The broker answers `totp` with a code, a period and the seconds left,
 and `sync` with `synced`. `explorer-items` carries `hasPassword` and `hasTotp`.
 
-The protocol version of the broker must be `passman-dux/7`. If the version does
+The protocol version of the broker must be `passman-dux/9`. If the version does
 not match, the plugin shows a grey icon. It waits 30 seconds before the next
 try.
 
