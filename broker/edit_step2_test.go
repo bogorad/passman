@@ -64,7 +64,7 @@ func TestEditSaveTOTPAcceptsOtpAuthURI(t *testing.T) {
 	r := newEditRig(t)
 	r.open(t)
 	uri := "otpauth://totp/Acme:me?secret=JBSWY3DPEHPK3PXP&issuer=Acme"
-	_, code := r.a.EditSave(context.Background(), r.id, r.rev, EditChanges{TOTP: totpValue(uri)})
+	_, code := r.a.EditSave(context.Background(), r.id, r.rev, EditChanges{TOTP: totpValue(" "+uri+"\n")})
 	if code != "" {
 		t.Fatalf("code %q", code)
 	}

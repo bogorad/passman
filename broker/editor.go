@@ -532,13 +532,13 @@ func cleanTOTPSecret(in string) (string, bool) {
 		if !validOtpAuthTOTP(s) {
 			return "", false
 		}
-		return in, true
+		return s, true
 	}
 	if strings.HasPrefix(lower, "steam://") {
 		if !validBase32Secret(s[len("steam://"):]) {
 			return "", false
 		}
-		return in, true
+		return s, true
 	}
 	return normalizeBase32Secret(s)
 }
