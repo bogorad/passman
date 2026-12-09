@@ -82,8 +82,9 @@ extension CSP.
 | Item | Value |
 | --- | --- |
 | Source | [`Templarian/MaterialDesign-SVG`](https://github.com/Templarian/MaterialDesign-SVG) |
-| Files | `extension/packaging/icons/mdi/*.svg` |
-| License | Apache-2.0 |
+| Revision | `9e04201d4557e729822fb57f62a316c3dea1d4a8` |
+| Files | `extension/packaging/icons/mdi/*.svg`, `extension/packaging/icons/mdi/LICENSE` |
+| License | Apache-2.0 (full text in `extension/packaging/icons/mdi/LICENSE`) |
 | Copyright | Material Design Icons (Templarian and contributors) |
 
 The separate Chrome toolbar PNGs (`icon-16.png` ... `icon-128.png`) are still

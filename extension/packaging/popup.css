@@ -139,8 +139,18 @@ h1 {
 .rule { height: 1px; background: var(--rule); }
 
 /* C4: quick bar; the caption spans the row under the buttons. */
-#jev { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+#jev { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; }
 #jev:empty { display: none; }
+.jev-item { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.jev-frame {
+  margin: 0;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--surface-variant-text);
+}
 .jev-button {
   display: inline-flex;
   align-items: center;

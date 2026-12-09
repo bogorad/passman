@@ -58,11 +58,17 @@ export function planReply(value: unknown): { plan: FillPlan; authFlow: AuthFlow;
 }
 
 /** The popup shows the Ask Jev button for a frame with at least one input when
- * the frame has no fillable group, or a fillable group with no identifier field. */
+ * the frame has no fillable group, or a full login form with no recognised
+ * username field. A full login form has a password and at least one other
+ * field (an unrecognised username candidate). It is never offered on a
+ * one-time code page, and never on a password-only reauthentication step: there
+ * Jev has no username to find. */
 export function jevOffered(frame: FrameSummary, fillable: ReadonlySet<string>): boolean {
   if (frame.inputs <= 0) return false;
+  if (frame.groups.some((group) => group.flow === 'otp-challenge')) return false;
   const groups = frame.groups.filter((group) => fillable.has(group.flow));
-  return groups.length === 0 || groups.some((group) => !group.identifier);
+  if (groups.length === 0) return true;
+  return groups.some((group) => !group.identifier && (group.flow === 'login' || group.fieldCount > 1));
 }
 
 /** What the worker tells the popup after Ask Jev: the roles and the sign-in
@@ -188,7 +194,8 @@ export function explain(code: string, detail?: string): string {
     'no-username': 'This login has no username in the vault.',
     'no-password': 'This login has no password in the vault.',
     'index-building': 'The vault index is still building. Try again in a minute.',
-    'rate-limited': 'The host PIN attempt limit was reached. No credentials were released.',
+    'rate-limited': 'Too many requests. Wait a moment, then try again.',
+    'reprompt-required': 'This item asks for the master password again. Open it in Bitwarden.',
     'locked': 'Approval ended (sleep or broker restart). Select the login again.',
     'no-totp': 'This login has no one-time code.',
     'locked-or-expired': 'The host locked or this approval expired. Select the form again.',

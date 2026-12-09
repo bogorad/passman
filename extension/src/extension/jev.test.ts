@@ -16,19 +16,25 @@ const form = { title: 'Sign in', submit: 'Continue', inputs: [input(1), input(2,
 
 const fillable = new Set(['login', 'identifier-first', 'reauthentication']);
 let groupNumber = 0;
-const group = (flow: GroupSummary['flow'], identifier: boolean, password = false, focused = false): GroupSummary => ({ groupHandle: `g-${flow}-${++groupNumber}`, flow, fieldCount: 2, identifier, password, focused });
+const group = (flow: GroupSummary['flow'], identifier: boolean, password = false, focused = false, fieldCount = 2): GroupSummary => ({ groupHandle: `g-${flow}-${++groupNumber}`, flow, fieldCount, identifier, password, focused });
 const frame = (groups: GroupSummary[], inputs = 2): FrameSummary => ({ context: context as never, groups, inputs });
 
-test('Ask Jev button: shown with no fillable group, or a fillable group with no identifier', () => {
+test('Ask Jev button: shown with no fillable group, or a full login group with no username', () => {
   assert.equal(jevOffered(frame([]), fillable), true, 'no group');
   assert.equal(jevOffered(frame([group('non-authentication', false)]), fillable), true, 'only a non-auth group');
   assert.equal(jevOffered(frame([group('registration', true)]), fillable), true, 'registration is not fillable');
   assert.equal(jevOffered(frame([group('ambiguous', false)]), fillable), true);
   assert.equal(jevOffered(frame([group('login', false)]), fillable), true, 'login with no username');
-  assert.equal(jevOffered(frame([group('reauthentication', false)]), fillable), true);
   assert.equal(jevOffered(frame([group('login', true)]), fillable), false, 'login with a username');
   assert.equal(jevOffered(frame([group('login', true), group('login', false)]), fillable), true, 'a second group lacks one');
   assert.equal(jevOffered(frame([group('identifier-first', true)]), fillable), false);
+  // Never on a one-time code page.
+  assert.equal(jevOffered(frame([group('otp-challenge', true)]), fillable), false, 'OTP page');
+  assert.equal(jevOffered(frame([group('otp-challenge', false)]), fillable), false, 'OTP page without a username');
+  // A lone password reauthentication step has no username for Jev to find.
+  assert.equal(jevOffered(frame([group('reauthentication', false, true, false, 1)]), fillable), false, 'password-only reauthentication');
+  // A reauthentication-shaped form with another (unclassified) field is a full login form.
+  assert.equal(jevOffered(frame([group('reauthentication', false, true, false, 2)]), fillable), true, 'full login form with an unrecognised username');
 });
 
 test('Ask Jev button: hidden when the frame has no input to send', () => {
@@ -55,6 +61,13 @@ test('popup lines and fixed error texts', () => {
   assert.equal(jevSignInLine(0.754), 'Jev: sign-in form 75 %');
   assert.equal(explain('jev-unavailable'), 'Jev not available');
   assert.equal(explain('jev-no-fields'), 'Jev found no login fields');
+});
+
+test('identifier release limit and master-password reprompt have their own texts', () => {
+  const limited = explain('rate-limited');
+  assert.equal(limited, 'Too many requests. Wait a moment, then try again.');
+  assert.equal(limited.includes('PIN'), false, 'the identifier release limit does not name the PIN');
+  assert.equal(explain('reprompt-required'), 'This item asks for the master password again. Open it in Bitwarden.');
 });
 
 test('popup Ask Jev reply is strict', () => {

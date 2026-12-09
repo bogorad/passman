@@ -181,8 +181,10 @@ function renderJev(frames: readonly FrameSummary[], state: Status): void {
   // Ask Jev writes through the host, so it is not offered while the vault is
   // locked (P6).
   if (state.locked) return;
-  for (const frame of frames) {
-    if (!jevOffered(frame, fillable)) continue;
+  const offered = frames.filter((frame) => jevOffered(frame, fillable));
+  for (const frame of offered) {
+    const item = document.createElement('div');
+    item.className = 'jev-item';
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'jev-button';
@@ -195,9 +197,18 @@ function renderJev(frames: readonly FrameSummary[], state: Status): void {
     button.append(icon, label);
     button.title = 'Send the field names and labels of this page to Jev. No field value and no address is sent.';
     button.addEventListener('click', () => { void askJev(frame); });
-    jev.append(button);
+    item.append(button);
+    // With several frames, name the frame under each button so a click goes
+    // to the frame the user means.
+    if (offered.length > 1) {
+      const origin = document.createElement('p');
+      origin.className = 'jev-frame';
+      origin.textContent = frame.context.frameOrigin;
+      item.append(origin);
+    }
+    jev.append(item);
   }
-  if (jev.childElementCount) {
+  if (offered.length > 0) {
     const hint = document.createElement('p');
     hint.className = 'jev-caption';
     hint.textContent = 'Sends field names and labels to Jev. No values, no address.';
@@ -317,7 +328,7 @@ chrome.runtime.onMessage.addListener((raw: unknown) => {
   if (busy) pendingState = true; else void load();
 });
 // Escape closes the popup when a row is not handling it (Dux Back behaviour).
-// With focus outside an input, "r" refreshes and "j" asks Jev.
+// With focus outside an input, "r" refreshes. Ask Jev is a click per use.
 document.addEventListener('keydown', (event) => {
   if (event.defaultPrevented) return;
   if (event.key === 'Escape') { window.close(); return; }
@@ -325,9 +336,5 @@ document.addEventListener('keydown', (event) => {
   const tag = target?.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
   if (event.key === 'r') { event.preventDefault(); jevLines = []; void load(); }
-  else if (event.key === 'j') {
-    const ask = jev.querySelector('button') as HTMLButtonElement | null;
-    if (ask) { event.preventDefault(); ask.click(); }
-  }
 });
 void load();
