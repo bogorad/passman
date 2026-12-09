@@ -5,6 +5,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Shapes
 import Quickshell
 import qs.Common
 import qs.DCommon.Widgets
@@ -85,8 +86,12 @@ PluginComponent {
         }
     }
 
-    // The bar pill: one filled shield, coloured by state (operator choice):
+    // The bar pill: the half-filled shield, with no badge, coloured by state:
     // red locked, amber PIN needed, green PIN given, grey not connected.
+    // SVG path: Material Design Icons "shield-half-full" (Apache-2.0), the
+    // same file as extension/packaging/icons/mdi/shield-half-full.svg.
+    readonly property string shieldPath: "M21,11C21,16.55 17.16,21.74 12,23C6.84,21.74 3,16.55 3,11V5L12,1L21,5V11M12,21C15.75,20 19,15.54 19,11.22V6.3L12,3.18V21Z"
+
     Component {
         id: pill
 
@@ -96,13 +101,23 @@ PluginComponent {
             implicitWidth: root.iconSize
             implicitHeight: root.iconSize
 
-            Text {
+            Shape {
                 objectName: "passmanPillShield"
+                width: 24
+                height: 24
                 anchors.centerIn: parent
-                text: "\u{F0498}"
-                color: root.tone === "green" ? Theme.success : root.tone === "yellow" ? Theme.warning : root.tone === "red" ? Theme.error : Theme.surfaceVariantText
-                font.family: "Symbols Nerd Font"
-                font.pixelSize: root.iconSize
+                scale: root.iconSize / 24
+                layer.enabled: true
+                layer.samples: 4
+
+                ShapePath {
+                    strokeWidth: -1
+                    fillColor: root.tone === "green" ? Theme.success : root.tone === "yellow" ? Theme.warning : root.tone === "red" ? Theme.error : Theme.surfaceVariantText
+
+                    PathSvg {
+                        path: root.shieldPath
+                    }
+                }
             }
         }
     }

@@ -2,7 +2,7 @@
   "id": "passman",
   "name": "Passman",
   "description": "Passman vault icon, fill approval, and vault explorer",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "author": "ago",
   "type": "composite",
   "capabilities": ["daemon", "dankbar-widget"],

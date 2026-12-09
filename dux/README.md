@@ -79,7 +79,8 @@ also has `toggle` to open or close the panel.
 
 ## Behavior
 
-- The bar pill is one shield. Its colour shows the state: red means the vault
+- The bar pill is the half-filled shield (an SVG path), with no badge. Its
+  colour shows the state: red means the vault
   is locked, amber means the PIN is needed, green means the PIN is given, grey
   means not connected or a version mismatch.
 - A prompt opens the popout on the approval screen. If the popout closes while

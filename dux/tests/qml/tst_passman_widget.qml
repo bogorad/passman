@@ -819,15 +819,16 @@ TestCase {
         daemon.promptPhase = "idle"
     }
 
-    // The bar pill is one shield glyph; only its colour shows the state.
+    // The bar pill is the half-filled shield (SVG path), with no badge.
     function test_bar_pill_shield_only() {
         const item = widget.horizontalBarPill.createObject(null)
         verify(item !== null)
         compare(item.width > 0, true)
-        compare(item.children.length, 1)
-        compare(item.children[0].text, "\u{F0498}")
+        const shield = item.children.find(c => c.objectName === "passmanPillShield")
+        verify(shield !== undefined)
+        compare(shield.data[0].pathElements[0].path, widget.shieldPath)
+        compare(item.children.some(c => c.text !== undefined), false)
         item.destroy()
-
     }
     // The header lock icon is shown while connected and unlocked, and its
     // click runs the same Lock action as Ctrl+L.
