@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "build": "npm run build:extension",
-    "build:extension": "esbuild src/extension/background.ts src/extension/popup.ts --bundle --platform=browser --format=esm --outdir=build/extension && esbuild src/extension/content.ts --bundle --platform=browser --format=iife --outdir=build/extension && cp packaging/manifest.json packaging/popup.html packaging/popup.css packaging/theme.css build/extension/",
+    "build:extension": "esbuild src/extension/background.ts src/extension/popup.ts --bundle --platform=browser --format=esm --outdir=build/extension && esbuild src/extension/content.ts --bundle --platform=browser --format=iife --outdir=build/extension && cp packaging/manifest.json packaging/popup.html packaging/popup.css packaging/theme.css build/extension/ && cp -R packaging/icons build/extension/",
     "build:contracts": "esbuild src/contracts/index.ts src/contracts/*.test.ts --bundle --platform=node --format=esm --outdir=build/contracts",
     "build:corpus": "esbuild tests/corpus.test.ts --bundle --platform=node --format=esm --outfile=build/tests/corpus.test.js",
     "build:unit": "esbuild src/*/*.test.ts --bundle --platform=node --format=esm --outbase=src --outdir=build/unit",

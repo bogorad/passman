@@ -17,7 +17,6 @@ const alwaysYesHost = path.resolve('build/passsman-e2e-shim');
 const scratchRoot = path.resolve('tmp/playwright-native');
 const missingHostExtension = path.join(scratchRoot, 'missing-host-extension');
 const unavailable = 'Password manager unavailable. The host connection is not available.';
-const filled = 'The selected fields were filled. The form was not submitted.';
 const declined = 'The host did not approve this fill.';
 const lockedLine = 'Vault locked — click the Passman icon in the Dux bar';
 const pinHint = 'Dux will ask for your vault PIN.';
@@ -199,6 +198,14 @@ async function login(session: BrowserSession): Promise<{ page: Page; popup: Page
   return { page, popup };
 }
 
+/** Pick a row and wait for the popup to close itself. The worker owns the fill,
+ * so the popup closes after a pick and Dux shows the later result. */
+async function pickCloses(popup: Page, name: string): Promise<void> {
+  const closed = popup.waitForEvent('close', { timeout: 10_000 });
+  await names(popup).getByRole('option', { name, exact: true }).click();
+  await closed;
+}
+
 /** Open one corpus fixture in a new tab. */
 async function openFixture(session: BrowserSession, id: string, variant: string): Promise<Page> {
   const page = await session.context.newPage();
@@ -247,10 +254,8 @@ test('native: popup list shows names, the pick starts approval, and the fill is 
     const { page, popup } = await login(session);
     await expect(names(popup).getByRole('option')).toHaveCount(1);
     await unchanged(page);
-    await names(popup).getByRole('option', { name: primary, exact: true }).click();
-    await expect(popup.locator('#status')).toHaveText(filled);
-    // The list is dropped when a row is picked.
-    await expect(names(popup).getByRole('option')).toHaveCount(0);
+    // The pick closes the popup; the page shows the filled fields.
+    await pickCloses(popup, primary);
     await expect(page.locator('#user')).toHaveValue('synthetic-user');
     await expect(page.locator('#password')).toHaveValue('synthetic-password-no-account');
     expect(await submitCount(page)).toBe(0);
@@ -277,8 +282,7 @@ test('native: two fillable groups in one frame show one list and fill the focuse
     await expect(popup.locator('#forms section')).toHaveCount(1);
     await expect(popup.locator('#forms [role="listbox"]')).toHaveCount(1);
     await expect(names(popup).getByRole('option', { name: primary, exact: true })).toBeVisible();
-    await names(popup).getByRole('option', { name: primary, exact: true }).click();
-    await expect(popup.locator('#status')).toHaveText(filled);
+    await pickCloses(popup, primary);
     await expect(page.locator('#first-user')).toHaveValue('');
     await expect(page.locator('#first-password')).toHaveValue('');
     await expect(page.locator('#second-user')).toHaveValue('synthetic-user');
@@ -293,8 +297,7 @@ test('native: the list shows every matching name and the picked item is the one 
     await expect(names(popup).getByRole('option')).toHaveCount(2);
     await expect(names(popup).getByRole('option', { name: alternate, exact: true })).toBeVisible();
     await unchanged(page);
-    await names(popup).getByRole('option', { name: alternate, exact: true }).click();
-    await expect(popup.locator('#status')).toHaveText(filled);
+    await pickCloses(popup, alternate);
     await expect(page.locator('#user')).toHaveValue('synthetic-alt-user');
     await expect(page.locator('#password')).toHaveValue('synthetic-alt-password-no-account');
   } finally { await session.close(); }
@@ -307,6 +310,22 @@ test('native: missing host shows the unavailable line and no list, and fills not
     const popup = await openPopup(session, page);
     await expect(popup.locator('#forms [role=status]')).toHaveText(unavailable);
     await expect(names(popup).getByRole('option')).toHaveCount(0);
+    await unchanged(page);
+  } finally { await session.close(); }
+});
+
+test('native: an early host error stays visible in the popup instead of closing it', async () => {
+  const session = await launch({ unlock: true, approve: true });
+  try {
+    const { page, popup } = await login(session);
+    // The page navigates after the list is shown. The broker refuses the fill
+    // before any Dux prompt, so this early error stays in the popup.
+    await page.reload();
+    await names(popup).getByRole('option', { name: primary, exact: true }).click();
+    // The popup stays open and shows the early error once, in the notice strip.
+    await expect(popup.locator('#status')).toHaveClass(/notice-error/);
+    await expect(popup.locator('#status')).not.toBeEmpty();
+    expect(popup.isClosed()).toBe(false);
     await unchanged(page);
   } finally { await session.close(); }
 });
@@ -338,11 +357,9 @@ test('native: every fill needs its own approval, and a later denial fills nothin
   try {
     const { page, popup } = await login(session);
     expect(await approvalCounts(session)).toEqual({ pinPrompts: 0, approvals: 0 });
-    await names(popup).getByRole('option', { name: primary, exact: true }).click();
-    await expect(popup.locator('#status')).toHaveText(filled);
+    await pickCloses(popup, primary);
     await expect(page.locator('#password')).toHaveValue('synthetic-password-no-account');
     expect(await approvalCounts(session)).toEqual({ pinPrompts: 1, approvals: 1 });
-    await popup.close();
     await page.goto(`${server.origin}/?id=F01&variant=labeled`);
     const second = await openPopup(session, page);
     await expect(names(second).getByRole('option', { name: primary, exact: true })).toBeVisible();
@@ -361,8 +378,7 @@ test('native shim: the always-approve host fills after the pick despite disabled
     const { page, popup } = await login(session);
     await unchanged(page);
     expect(await approvalCounts(session)).toEqual({ pinPrompts: 0, approvals: 0 });
-    await names(popup).getByRole('option', { name: primary, exact: true }).click();
-    await expect(popup.locator('#status')).toHaveText(filled);
+    await pickCloses(popup, primary);
     await expect(page.locator('#user')).toHaveValue('synthetic-user');
     await expect(page.locator('#password')).toHaveValue('synthetic-password-no-account');
     expect(await submitCount(page)).toBe(0);
@@ -383,8 +399,9 @@ test('native: arrow, Home and End move between rows and Enter picks the focused 
     await expect(options.first()).toBeFocused();
     await options.first().press('End');
     await expect(options.nth(1)).toBeFocused();
+    const closed = popup.waitForEvent('close', { timeout: 10_000 });
     await options.nth(1).press('Enter');
-    await expect(popup.locator('#status')).toHaveText(filled);
+    await closed;
     await expect(page.locator('#user')).toHaveValue('synthetic-alt-user');
   } finally { await session.close(); }
 });
@@ -422,8 +439,7 @@ test('native: Ask Jev marks the fields, the pick fills with those roles, and the
     await expect(names(popup).getByRole('option', { name: primary, exact: true })).toBeVisible();
     await expect(page.locator('#fa')).toHaveValue('');
     await expect(page.locator('#fb')).toHaveValue('');
-    await names(popup).getByRole('option', { name: primary, exact: true }).click();
-    await expect(popup.locator('#status')).toHaveText(filled);
+    await pickCloses(popup, primary);
     await expect(page.locator('#fa')).toHaveValue('synthetic-user');
     await expect(page.locator('#fb')).toHaveValue('synthetic-password-no-account');
     expect(await submitCount(page)).toBe(0);
@@ -450,8 +466,7 @@ test('native: email-first step with a mixed heading lists the login and fills on
     await page.evaluate((markup) => { document.body.innerHTML = markup; }, amazonStep());
     const popup = await openPopup(session, page);
     await expect(names(popup).getByRole('option', { name: primary, exact: true })).toBeVisible();
-    await names(popup).getByRole('option', { name: primary, exact: true }).click();
-    await expect(popup.locator('#status')).toHaveText(filled);
+    await pickCloses(popup, primary);
     await expect(page.locator('#ap_email')).toHaveValue('synthetic-user');
     await expect(page.locator('#ap_password')).toHaveValue('');
     expect(await submitCount(page)).toBe(0);
@@ -469,8 +484,7 @@ test('native: Ask Jev identifier role on the email-first step lists the login an
     await ask.click();
     await expect(popup.locator('#jev-note')).toContainText('Jev: field 1 = username');
     await expect(names(popup).getByRole('option', { name: primary, exact: true })).toBeVisible();
-    await names(popup).getByRole('option', { name: primary, exact: true }).click();
-    await expect(popup.locator('#status')).toHaveText(filled);
+    await pickCloses(popup, primary);
     await expect(page.locator('#claim_field')).toHaveValue('synthetic-user');
     await expect(page.locator('#ap_password')).toHaveValue('');
     expect(await submitCount(page)).toBe(0);
@@ -522,15 +536,12 @@ test('native: OTP mode fills the one-time code after a login fill with no extra 
   const session = await launch({ unlock: true, approve: true, totp: true });
   try {
     const { page, popup } = await login(session);
-    await names(popup).getByRole('option', { name: primary, exact: true }).click();
-    await expect(popup.locator('#status')).toHaveText(filled);
+    await pickCloses(popup, primary);
     expect(await approvalCounts(session)).toEqual({ pinPrompts: 1, approvals: 1 });
-    await popup.close();
     await page.goto(`${server.origin}/?id=S09&variant=leading-zero`);
     const otpPopup = await openPopup(session, page);
     await expect(names(otpPopup).getByRole('option', { name: otpRow, exact: true })).toBeVisible();
-    await names(otpPopup).getByRole('option', { name: otpRow, exact: true }).click();
-    await expect(otpPopup.locator('#status')).toHaveText(filled);
+    await pickCloses(otpPopup, otpRow);
     await expect(page.locator('#f1')).toHaveValue('123456');
     // The continuation approved the OTP fill, so the Dux prompt count did not change.
     expect(await approvalCounts(session)).toEqual({ pinPrompts: 1, approvals: 1 });
@@ -541,13 +552,11 @@ test('native: OTP mode in a different tab asks Dux for approval', async () => {
   const session = await launch({ unlock: true, approve: true, totp: true });
   try {
     const { popup } = await login(session);
-    await names(popup).getByRole('option', { name: primary, exact: true }).click();
-    await expect(popup.locator('#status')).toHaveText(filled);
+    await pickCloses(popup, primary);
     expect(await approvalCounts(session)).toEqual({ pinPrompts: 1, approvals: 1 });
     const otpPage = await openFixture(session, 'S09', 'leading-zero');
     const otpPopup = await openPopup(session, otpPage);
-    await names(otpPopup).getByRole('option', { name: otpRow, exact: true }).click();
-    await expect(otpPopup.locator('#status')).toHaveText(filled);
+    await pickCloses(otpPopup, otpRow);
     await expect(otpPage.locator('#f1')).toHaveValue('123456');
     // No continuation for this tab, so the Dux prompt path ran once more.
     expect(await approvalCounts(session)).toEqual({ pinPrompts: 1, approvals: 2 });
@@ -559,8 +568,7 @@ test('native: OTP mode fills six segmented boxes digit by digit', async () => {
   try {
     const page = await openFixture(session, 'S10', 'six-slots');
     const popup = await openPopup(session, page);
-    await names(popup).getByRole('option', { name: otpRow, exact: true }).click();
-    await expect(popup.locator('#status')).toHaveText(filled);
+    await pickCloses(popup, otpRow);
     for (let n = 0; n < 6; n += 1) await expect(page.locator(`#slot-${n}`)).toHaveValue(String(n + 1));
   } finally { await session.close(); }
 });

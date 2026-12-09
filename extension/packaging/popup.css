@@ -208,8 +208,8 @@ h1 {
   -webkit-mask-image: var(--icon-warning);
   mask-image: var(--icon-warning);
 }
-.state-warning::before {
-  background: var(--warning-glyph);
+.state-locked::before {
+  background: var(--error);
   -webkit-mask-image: var(--icon-lock);
   mask-image: var(--icon-lock);
 }
@@ -294,8 +294,6 @@ button {
   border: 2px solid var(--surface-container-highest);
   border-top-color: var(--primary);
 }
-
-.waiting-result { margin-top: var(--space-xs); color: var(--surface-text); font-size: var(--font-medium); }
 
 @media (prefers-reduced-motion: no-preference) {
   .spinner { animation: spin 0.9s linear infinite; }

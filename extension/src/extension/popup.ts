@@ -6,8 +6,13 @@ const forms = document.getElementById('forms')!;
 const jev = document.getElementById('jev')!;
 const jevNote = document.getElementById('jev-note')!;
 const vaultState = document.getElementById('vault-state')!;
+const footerHint = document.querySelector('.footer-hint') as HTMLElement | null;
 /** The last Ask Jev answer. It is plain text. It stays until the next ask or refresh. */
 let jevLines: string[] = [];
+/** After a pick the popup stays up only long enough to show an early host
+ * error. A later approval result belongs to Dux, and the Dux panel covers the
+ * popup on a desktop, so the popup then closes itself. */
+const EARLY_ERROR_WINDOW_MS = 500;
 const refresh = document.getElementById('refresh') as HTMLButtonElement;
 let busy = false;
 /** A state push that arrives while a pick or ask is in flight is kept and
@@ -33,14 +38,21 @@ function setStatus(text: string, level: 'info' | 'error' | 'warning'): void {
   statusView.className = text ? `notice notice-${level}` : 'notice';
 }
 
+/** Show the footer hint on the main list screen only (P6). The waiting, empty,
+ * locked and no-form screens do not need it. */
+function showFooter(visible: boolean): void {
+  if (footerHint) footerHint.hidden = !visible;
+}
+
 /** A centred state screen, like the Dux StatusScreen: one icon and one line in
  * the main content area, used when there is no list to show. */
-function renderState(text: string, level: 'info' | 'error' | 'warning' = 'info'): void {
+function renderState(text: string, level: 'info' | 'error' | 'locked' = 'info'): void {
   const state = document.createElement('p');
   state.setAttribute('role', 'status');
   state.className = level === 'info' ? 'state' : `state state-${level}`;
   state.textContent = text;
   forms.append(state);
+  showFooter(false);
 }
 
 /** Put keyboard focus on the first list row, like the Dux list. A call while
@@ -62,12 +74,13 @@ function applyVaultState(value: unknown): void {
   try { vaultState.textContent = vaultLabel(parseStatus(value)); } catch { /* Keep the last label. */ }
 }
 
-/** The waiting and result view, like the Dux approval screen: spinner, the item
- * name large and centred, the site small under it, then the result line. */
-function renderWaiting(name: string, site: string, result: string | null): void {
+/** The waiting view, like the Dux approval screen: a spinner, the item name
+ * large and centred, and the site small under it. Results are shown once, in
+ * the notice strip only (P3). */
+function renderWaiting(name: string, site: string, waiting: boolean): void {
   const view = document.createElement('div');
   view.className = 'waiting';
-  if (result === null) {
+  if (waiting) {
     const spinner = document.createElement('div');
     spinner.className = 'spinner';
     spinner.setAttribute('aria-hidden', 'true');
@@ -78,31 +91,45 @@ function renderWaiting(name: string, site: string, result: string | null): void 
   const where = document.createElement('p');
   where.textContent = site;
   view.append(title, where);
-  if (result !== null) {
-    const line = document.createElement('p');
-    line.className = 'waiting-result';
-    line.textContent = result;
-    view.append(line);
-  }
   forms.replaceChildren(view);
+  showFooter(false);
 }
 
 async function pick(context: unknown, groupHandle: string, itemId: string, name: string, site: string): Promise<void> {
   if (busy) return;
   busy = true;
-  // The list is dropped as soon as a row is picked. Only the result stays.
-  renderWaiting(name, site, null);
+  // The list is dropped as soon as a row is picked.
+  renderWaiting(name, site, true);
   setStatus('Waiting for approval in Dux Shell…', 'info');
-  try {
-    const outcome = parseOutcome(await send({ type: 'activate', context, groupHandle, itemId }));
-    const ok = outcome.status === 'filled';
-    const line = explainOutcome(outcome);
-    setStatus(line, ok ? 'info' : 'error');
-    renderWaiting(name, site, line);
-  } catch {
+  // The worker owns the whole approve, release and commit flow, so closing the
+  // popup never cancels it. Wait only for an early error (a broker refusal
+  // before any Dux prompt, which arrives in milliseconds).
+  const activation = send({ type: 'activate', context, groupHandle, itemId });
+  const early = await Promise.race([
+    activation.then(
+      (value) => ({ settled: true as const, value }),
+      () => ({ settled: false as const }),
+    ),
+    new Promise<{ settled: null }>((resolve) => {
+      setTimeout(() => resolve({ settled: null }), EARLY_ERROR_WINDOW_MS);
+    }),
+  ]);
+  // No early result: Dux shows the approval, and the page shows the fill. Close.
+  if (early.settled === null) { window.close(); return; }
+  if (early.settled === false) {
+    renderWaiting(name, site, false);
     setStatus(explain('native-unavailable'), 'error');
-    renderWaiting(name, site, explain('native-unavailable'));
-  } finally { endBusy(); }
+    endBusy();
+    return;
+  }
+  let outcome: ReturnType<typeof parseOutcome>;
+  try { outcome = parseOutcome(early.value); }
+  catch { outcome = { status: 'abstained' as const, reason: 'native-unavailable' }; }
+  if (outcome.status === 'filled' || outcome.status === 'partial') { window.close(); return; }
+  // An early error: keep the popup open and show the error once, in the notice.
+  renderWaiting(name, site, false);
+  setStatus(explainOutcome(outcome), 'error');
+  endBusy();
 }
 
 /** End a busy action and apply a state push that arrived during it. */
@@ -135,8 +162,11 @@ function setJevNote(text: string): void {
   jevNote.className = text ? 'notice notice-info' : 'notice';
 }
 
-function renderJev(frames: readonly FrameSummary[]): void {
+function renderJev(frames: readonly FrameSummary[], state: Status): void {
   jev.replaceChildren();
+  // Ask Jev writes through the host, so it is not offered while the vault is
+  // locked (P6).
+  if (state.locked) return;
   for (const frame of frames) {
     if (!jevOffered(frame, fillable)) continue;
     const button = document.createElement('button');
@@ -160,12 +190,15 @@ async function load(): Promise<void> {
   forms.replaceChildren();
   jev.replaceChildren();
   setJevNote(jevLines.join('\n'));
+  // The footer hint belongs to the main list screen only (P6).
+  showFooter(false);
   try {
     const snapshot = await send({ type: 'snapshot' }) as PopupSnapshot;
     const state = parseStatus(snapshot.status);
     vaultState.textContent = vaultLabel(state);
     if (!state.available) { renderState(explain('native-unavailable'), 'error'); return; }
     let shown = false;
+    let listShown = false;
     let ambiguous = false;
     for (const frame of snapshot.frames) {
       const group = popupGroup(frame, listFlows);
@@ -182,7 +215,9 @@ async function load(): Promise<void> {
       if (stateLine !== null) {
         // No list for this frame: show it as a centred state screen instead of
         // an empty section, as the Dux StatusScreen does.
-        const level = 'code' in reply ? (reply.code === 'vault-locked' ? 'warning' : 'error') : 'info';
+        // A locked vault uses the red error colour like Dux; a missing form is
+        // not a failure, so it keeps the neutral info icon (P4).
+        const level = 'code' in reply ? (reply.code === 'vault-locked' ? 'locked' : 'error') : 'info';
         renderState(stateLine, level);
         continue;
       }
@@ -220,15 +255,17 @@ async function load(): Promise<void> {
         section.append(title, body);
       }
       forms.append(section);
+      listShown = true;
     }
-    if (!shown) renderState(explain(ambiguous ? 'ambiguous-group' : 'no-authentication-group'), 'error');
+    if (!shown) renderState(explain(ambiguous ? 'ambiguous-group' : 'no-authentication-group'), ambiguous ? 'error' : 'info');
     if (state.pin === 'needed') {
       const hint = document.createElement('p');
       hint.className = 'hint';
       hint.textContent = PIN_NEEDED_HINT;
       forms.append(hint);
     }
-    renderJev(snapshot.frames);
+    renderJev(snapshot.frames, state);
+    showFooter(listShown);
     // Keyboard focus starts on the first row, the Dux list behaviour.
     // Up/Down/Home/End move from there.
     focusFirstRow();
