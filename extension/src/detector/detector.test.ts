@@ -482,3 +482,47 @@ test('segmented runs confirm on shape with context, reject mixed types, and abst
   // Non-box controls (split phone/date fields) break runs.
   assert.deepEqual(selectSlotRun([{ kind: 'break' }, { kind: 'break' }, { kind: 'break' }], true), []);
 });
+
+const noAuto = parseAutocomplete('off');
+const identifier = (overrides: Partial<FieldObservation> = {}) => field('u', 'username', { autocomplete: noAuto, ...overrides });
+
+test('auto-fill needs real login evidence, not the lone-identifier popup rule alone', () => {
+  // A login word in the context.
+  assert.equal(classifyGroup([identifier()], { text: ['Sign in'], hasSubmit: true }).autoFill, true);
+  // The identifier-login-name feature (a name like userLoginId).
+  assert.equal(classifyGroup([identifier({ featureIds: ['identifier-login-name'] })], { text: [], hasSubmit: true }).autoFill, true);
+  // autocomplete=username.
+  assert.equal(classifyGroup([field('u', 'username')], { text: [], hasSubmit: true }).autoFill, true);
+});
+
+test('auto-fill accepts autocomplete email and webauthn tokens on a matching page', () => {
+  const email = field('e', 'email-identifier', { autocomplete: parseAutocomplete('email') });
+  assert.equal(classifyGroup([email], { text: [], hasSubmit: true, savedLoginMatches: true }).autoFill, true);
+  const webauthn = identifier({ autocomplete: parseAutocomplete('username webauthn') });
+  assert.equal(classifyGroup([webauthn], { text: [], hasSubmit: true, savedLoginMatches: true }).autoFill, true);
+});
+
+test('the lone-identifier rule alone offers the popup but never auto-fills', () => {
+  const group = classifyGroup([identifier()], { text: [], hasSubmit: true, savedLoginMatches: true });
+  assert.equal(group.selectedFlow, 'identifier-first');
+  assert.equal(group.autoFill, false);
+});
+
+test('a password step is never auto-filled', () => {
+  const group = classifyGroup([identifier(), field('p', 'current-password')], { text: ['Sign in'] });
+  assert.equal(group.selectedFlow, 'login');
+  assert.equal(group.autoFill, false);
+});
+
+test('a box with a negative word never auto-fills even with a login word', () => {
+  for (const text of [['Sign in', 'Promo'], ['Sign in', 'Cupón'], ['Sign in', 'Gutschein'], ['Sign in', 'Промокод'],
+    ['Sign in', 'Contact'], ['Sign in', 'Comment'], ['Sign in', 'buscar'], ['Sign in', 'Newsletter']]) {
+    assert.equal(classifyGroup([identifier()], { text, hasSubmit: true }).autoFill, false, text.join(' '));
+  }
+});
+
+test('a subscribe or register submit never auto-fills even with a login word', () => {
+  for (const submit of [['Subscribe'], ['Suscribirse'], ['Abonnieren'], ["S'abonner"], ['Sign up'], ['Register']]) {
+    assert.equal(classifyGroup([identifier()], { text: ['Sign in'], hasSubmit: true, submitText: submit }).autoFill, false, submit[0]);
+  }
+});

@@ -9,6 +9,7 @@ import { FocusTracker, answerActiveOrigin } from './active-origin.js';
 import { BADGE_COUNT_COLOR, BADGE_LOCKED, BADGE_LOCKED_COLOR, BADGE_OTP_COLOR, BADGE_TEXT_COLOR, BadgeScheduler, badgeText } from './badge.js';
 import { NativeClient, token } from './native.js';
 import { Reconnector, startKeepAlive } from './reconnect.js';
+import { decideAutoFill } from './auto-fill.js';
 import {
   EXTENSION_VERSION, UNAVAILABLE, assertFillable, assertListed, parseOutcome, parsePopupActivate, parsePopupAskJev, parsePopupMatches, parsePopupOtpMatches, planReply, popupGroup, record, reportFill, text,
   type CountReply, type FrameSummary,type GroupSummary, type JevReply, type MatchesReply, type PopupSnapshot, type Status,
@@ -293,11 +294,6 @@ async function count(context: BrowserContext): Promise<{ reply: CountReply; otp:
   } catch { /* Fall through to the fixed unavailable code. */ }
   return { reply: { code: 'native-unavailable' }, otp: false };
 }
-/** True when a frame's selected group has one identifier field and no password. */
-function identifierOnly(group: GroupSummary): boolean {
-  return group.flow === 'identifier-first' && group.identifier && !group.password;
-}
-
 /** Fill only the identifier field of an identifier-only step. The host releases
  * only the username of a matching item, with no Dux prompt and no PIN. It never
  * fills a password or a code. */
@@ -364,9 +360,12 @@ async function runAutoFill(context: BrowserContext, id: string): Promise<void> {
     const frame = await collectFrame(context);
     if (!frame) return;
     const group = popupGroup({ context, groups: frame.groups, inputs: frame.inputs }, LIST_FLOWS);
-    if (!group || !identifierOnly(group)) return;
     const listed = await matches(context);
-    if ('code' in listed || listed.items.length !== 1) return;
+    const decision = decideAutoFill({ privateContext: context.privateContext, done: autoFillDone.has(id), available: state.available, locked: state.locked,
+      matchCount: counted.count, group, listedItems: 'code' in listed ? 0 : listed.items.length });
+    // The popup list uses the lone-identifier rule alone; an automatic fill
+    // needs real login evidence, which the detector reports as `autoFill`.
+    if (!decision || !group || 'code' in listed) return;
     // One attempt per document. A non-empty field or a host refusal does not retry.
     autoFillDone.add(id);
     const released = await native.request({ type: 'native-release-identifier', context, itemId: listed.items[0]!.id, frameUrl: await frameUrl(context) });
@@ -518,13 +517,14 @@ async function collectFrame(context: BrowserContext): Promise<{ groups: GroupSum
     const data = record(await send(context, { type: 'collect' }), ['groups', 'inputs']);
     if (!Array.isArray(data.groups) || data.groups.length > 32 || !Number.isSafeInteger(data.inputs) || (data.inputs as number) < 0 || (data.inputs as number) > 32) return null;
     const groups: GroupSummary[] = data.groups.map((input) => {
-      const group = record(input, ['groupHandle', 'flow', 'fieldCount', 'identifier', 'password', 'focused', 'delivered']);
+      const group = record(input, ['groupHandle', 'flow', 'fieldCount', 'identifier', 'password', 'focused', 'delivered', 'autoFill']);
       if (typeof group.identifier !== 'boolean' || typeof group.password !== 'boolean' || typeof group.focused !== 'boolean') throw new Error('invalid-summary');
       if (group.delivered !== undefined && typeof group.delivered !== 'boolean') throw new Error('invalid-summary');
+      if (group.autoFill !== undefined && typeof group.autoFill !== 'boolean') throw new Error('invalid-summary');
       const flow = text(group.flow, 64);
       if (!['login', 'identifier-first', 'reauthentication', 'registration', 'password-change', 'password-reset', 'otp-challenge', 'recovery-challenge', 'non-authentication', 'ambiguous'].includes(flow) || !Number.isSafeInteger(group.fieldCount)) throw new Error('invalid-summary');
       return { groupHandle: text(group.groupHandle), flow: flow as GroupSummary['flow'], fieldCount: group.fieldCount as number, identifier: group.identifier, password: group.password, focused: group.focused,
-        ...(group.delivered === true ? { delivered: true } : {}) };
+        ...(group.delivered === true ? { delivered: true } : {}), ...(group.autoFill === true ? { autoFill: true } : {}) };
     });
     return { groups, inputs: data.inputs as number };
   } catch { return null; }

@@ -225,6 +225,7 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, respond) => {
         identifier: group.fields.some((field) => (field.semanticRole === 'username' || field.semanticRole === 'email-identifier') && field.editable && field.visibleAtCollection),
         password: group.fields.some((field) => field.semanticRole === 'current-password' && field.editable && field.visibleAtCollection),
         delivered: group.delivered === true,
+        autoFill: group.autoFill === true,
         focused: (() => { const focused = lifecycle.snapshot().focusedElement; const handle = focused ? lifecycle.snapshot().handleFor(focused) : null; return handle !== null && group.fields.some((field) => field.handle === handle); })() })),
         inputs: candidates?.form.inputs.length ?? 0 };
     }

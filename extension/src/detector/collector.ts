@@ -227,11 +227,16 @@ function nearbyHeading(container: Element): string | null {
 
 function groupFeatures(container: Element | Document | ShadowRoot): GroupFeatures {
   const text: string[] = [];
+  const submitText: string[] = [];
   const submitSelector = 'button,input[type="submit" i],input[type="image" i],[role="button"]';
   let hasSubmit = false;
   if (container.nodeType === 1) {
     text.push(...naming(container as Element));
-    if ((container as Element).tagName === 'BUTTON') text.push(shortText(container as Element));
+    if ((container as Element).tagName === 'BUTTON') {
+      const name = shortText(container as Element);
+      text.push(name);
+      if (name.trim()) submitText.push(name);
+    }
   }
   for (const element of Array.from(container.querySelectorAll('h1,h2,h3,h4,legend,button,[role="button"],input[type="submit"]')).slice(0, 16)) {
     if (element.tagName === 'BUTTON' && (element as HTMLButtonElement).type !== 'submit') continue;
@@ -240,7 +245,7 @@ function groupFeatures(container: Element | Document | ShadowRoot): GroupFeature
     if (element.tagName === 'INPUT' || element.tagName === 'BUTTON' || element.getAttribute('role') === 'button') {
       hasSubmit = true;
       const name = submitAccessibleName(element);
-      if (name.trim()) text.push(name);
+      if (name.trim()) { text.push(name); submitText.push(name); }
     } else text.push(shortText(element));
   }
   if (container.nodeType === 1 && (container as Element).tagName === 'FORM') {
@@ -254,7 +259,7 @@ function groupFeatures(container: Element | Document | ShadowRoot): GroupFeature
         || (element.tagName === 'INPUT' && (element as HTMLInputElement).type === 'submit')) {
         hasSubmit = true;
         const name = submitAccessibleName(element);
-        if (name.trim()) text.push(name);
+        if (name.trim()) { text.push(name); submitText.push(name); }
       }
     }
   }
@@ -274,12 +279,14 @@ function groupFeatures(container: Element | Document | ShadowRoot): GroupFeature
         const controlForm = control.closest('form');
         if (containerForm && controlForm && controlForm !== containerForm) continue;
         hasSubmit = true;
+        const name = submitAccessibleName(control);
+        if (name.trim()) submitText.push(name);
         break;
       }
       if (hasSubmit) break;
     }
   }
-  return { text, hasSubmit };
+  return { text, hasSubmit, submitText };
 }
 
 /** True when `node` holds a visible form control or button besides `element`. */

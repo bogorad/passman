@@ -511,6 +511,67 @@ test('native: one matching login auto-fills a lone identifier with no click and 
   } finally { await session.close(); }
 });
 
+test('native: auto-fill never overwrites a non-empty identifier field', async () => {
+  const session = await launch({ unlock: true, approve: true });
+  try {
+    const page = await openFixture(session, 'S05', 'lone-identifier-prefilled');
+    // Give the detector and the debounced auto-fill more than enough time.
+    await page.waitForTimeout(2500);
+    await expect(page.locator('#doc')).toHaveValue('typed-by-the-user');
+    expect(await approvalCounts(session)).toEqual({ pinPrompts: 0, approvals: 0 });
+    expect(await submitCount(page)).toBe(0);
+  } finally { await session.close(); }
+});
+
+test('native: auto-fill does not run when two saved logins match, and the popup lists both', async () => {
+  const session = await launch({ unlock: true, approve: true, multiple: true });
+  try {
+    const page = await openFixture(session, 'S05', 'lone-identifier');
+    await page.waitForTimeout(2500);
+    await expect(page.locator('#doc')).toHaveValue('');
+    const popup = await openPopup(session, page);
+    await expect(names(popup).getByRole('option')).toHaveCount(2);
+    await expect(names(popup).getByRole('option', { name: primary, exact: true })).toBeVisible();
+    await expect(names(popup).getByRole('option', { name: alternate, exact: true })).toBeVisible();
+  } finally { await session.close(); }
+});
+
+test('native: a newsletter box on a matching page is never auto-filled', async () => {
+  const session = await launch({ unlock: true, approve: true });
+  try {
+    const page = await openFixture(session, 'G04', 'lone-newsletter');
+    await page.waitForTimeout(2500);
+    await expect(page.locator('#email')).toHaveValue('');
+    expect(await approvalCounts(session)).toEqual({ pinPrompts: 0, approvals: 0 });
+  } finally { await session.close(); }
+});
+
+test('native: auto-fill runs at most once per document, even after a later mutation', async () => {
+  const session = await launch({ unlock: true, approve: true });
+  try {
+    const page = await openFixture(session, 'S05', 'lone-identifier');
+    await expect(page.locator('#doc')).toHaveValue('synthetic-user', { timeout: 15_000 });
+    // Clear the field and force a fresh detector pass. A second automatic fill
+    // must not run for the same document.
+    await page.evaluate(() => { (document.querySelector('#doc') as HTMLInputElement).value = ''; document.body.append(document.createElement('div')); });
+    await page.waitForTimeout(2500);
+    await expect(page.locator('#doc')).toHaveValue('');
+    expect(await approvalCounts(session)).toEqual({ pinPrompts: 0, approvals: 0 });
+  } finally { await session.close(); }
+});
+
+test('native: a full login form is never auto-filled, so no password is written without a pick', async () => {
+  const session = await launch({ unlock: true, approve: true });
+  try {
+    const page = await openPage(session);
+    await page.waitForTimeout(2500);
+    await expect(page.locator('#user')).toHaveValue('');
+    await expect(page.locator('#password')).toHaveValue('');
+    expect(await approvalCounts(session)).toEqual({ pinPrompts: 0, approvals: 0 });
+    expect(await submitCount(page)).toBe(0);
+  } finally { await session.close(); }
+});
+
 test('native: Ask Jev is not offered for a login form that already has a username', async () => {
   const session = await launch({ unlock: true, approve: true });
   try {

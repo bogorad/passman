@@ -466,12 +466,19 @@ popup shows "Username filled." The password page then works as before, and its
 pick asks Dux for approval. A full form with a username and a password keeps
 one Dux approval for the fill of both fields.
 
-Auto-fill: when exactly one saved login matches the frame URL and it has a
-username, the worker fills the empty identifier field once for each document,
-with no click. It waits for the detector to settle (a 600 ms debounce). It
-never runs in a private window. It never writes a non-empty field. It never
-fills a password. A host refusal or a non-empty field ends the attempt for that
-document.
+Auto-fill is stricter than the toolbar list. The list can show an identifier
+step that has a lone identifier and saved-login matches. Auto-fill runs only
+when the step shows real login evidence. Real login evidence is a login or
+identity word in the group context, an identifier name such as `userLoginId`,
+an autocomplete token `username`, `email` or `webauthn`, or a password field. A
+box word (newsletter, subscribe, search, coupon, promo, contact or comment) in
+any supported language turns auto-fill off. A submit control named subscribe,
+sign up or register also turns it off. When exactly one saved login matches the
+frame URL and it has a username, the worker fills the empty identifier field
+once for each document, with no click. It waits for the detector to settle (a
+600 ms debounce). It never runs in a private window. It never writes a
+non-empty field. It never fills a password. A host refusal or a non-empty field
+ends the attempt for that document.
 
 ## Site rules and mappings
 

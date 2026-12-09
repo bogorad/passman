@@ -23,6 +23,9 @@ export interface GroupFeatures {
   readonly text: readonly string[];
   /** The group holds a submit control (a submit button, a submit input or a role=button). */
   readonly hasSubmit?: boolean;
+  /** Accessible names of the group's submit controls only. Auto-fill uses these
+   * to reject a subscribe/sign-up/register form without reading the whole text. */
+  readonly submitText?: readonly string[];
   /** The broker found saved logins that match the frame URL. A fact from native-count/native-match, never read here. */
   readonly savedLoginMatches?: boolean;
 }
@@ -85,6 +88,14 @@ export function loginNameIdentifier(value: string): boolean {
   const joined = normalizeText(value).replace(/[^\p{L}\p{N}]+/gu, '');
   return joined !== '' && !compoundReject.test(joined) && loginNameWord.test(joined) && loginNameIdentifierPattern.test(joined);
 }
+
+/** Box words that never get an automatic identifier fill: newsletter,
+ * subscribe, search, coupon, promo, contact and comment, in the supported
+ * languages (English, Spanish, German, French, Russian). */
+const autoFillNegativeText = word('newsletter|bolet[ií]n|рассылк\\p{L}*|subscribe|suscr\\p{L}*|abonn\\p{L}*|подпис\\p{L}*|search|buscar|busca|suche\\p{L}*|suchen|recherch\\p{L}*|поиск\\p{L}*|coupon|cup[oó]n|gutschein|купон\\p{L}*|promo(?:tion)?|promoci[oó]n|промокод\\p{L}*|contact\\p{L}*|kontakt\\p{L}*|comment\\p{L}*|kommentar\\p{L}*|coment\\p{L}*|коммент\\p{L}*');
+/** Submit words that mark a non-login form, so auto-fill stays off even when the
+ * group also holds a login word. */
+const autoFillNegativeSubmit = word('subscribe|suscr\\p{L}*|abonn\\p{L}*|подпис\\p{L}*|sign\\s*up|register|registr\\p{L}*|inscri\\p{L}*|зарегистр\\p{L}*');
 
 /** Compound id/name rule for OTPs: the joined value ends with a known OTP word. */
 const compoundOtp = /(otp|totp|otc|mfacode|2facode|twofactor|twofactorcode|verificationcode|onetimecode|authcode|otpcode)$/u;
@@ -369,12 +380,27 @@ export function classifyGroup(fields: readonly FieldObservation[], features: Gro
     if (!hypotheses.some((hypothesis) => hypothesis.flow === 'password-reset')) candidate('password-reset', 110);
     blockers.push('ambiguous-flow'); selectedFlow = 'ambiguous';
   }
+  // Auto-fill is stricter than the popup offer. The lone-identifier rule (saved
+  // matches only) may list the item in the popup, but an automatic fill needs
+  // real login evidence: a login/identity word, the identifier-login-name
+  // feature, autocomplete username/email/webauthn, or a password field in the
+  // form. A negative box word, or a subscribe/sign-up/register submit, keeps
+  // auto-fill off.
+  const autoFillAutocomplete = active.some((field) => (field.semanticRole === 'username' || field.semanticRole === 'email-identifier')
+    && field.inputType !== 'search' && !field.featureIds.includes('search-control')
+    && ((field.autocomplete.valid && (field.autocomplete.detail === 'username' || field.autocomplete.detail === 'email')) || field.autocomplete.webauthn));
+  const autoFillPassword = fields.some((field) => field.semanticRole === 'current-password');
+  const autoFillEvidence = ctx.login || loginNameIdentifierField || autoFillAutocomplete || autoFillPassword;
+  const autoFillNegative = autoFillNegativeText.test(groupText)
+    || (features.submitText ?? []).some((value) => autoFillNegativeSubmit.test(normalizeText(value)));
+  const autoFill = selectedFlow === 'identifier-first' && identifiers > 0 && current === 0 && fresh === 0 && confirmation === 0
+    && otp === 0 && autoFillEvidence && !autoFillNegative && !ctx.register && !ctx.reset && !ctx.change;
   const need: CredentialNeed = selectedFlow === 'ambiguous' ? 'unknown'
     : current ? 'current-secret-requested' : fresh || confirmation ? 'new-secret-requested'
     : otp || role('recovery-code') ? 'one-time-secret-requested' : selectedFlow === 'identifier-first' ? 'identifier-only'
     : 'no-secret-control-observed';
   const delivery = deliveryFlags(features);
-  return { groupHandle: first.groupHandle, revision: first.revision, fields: workingFields, hypotheses, selectedFlow, need, blockers: [...new Set(blockers)], ruleState: 'heuristic', contextFlags: contextFlags(features), delivered: delivery.delivered, authenticator: delivery.authenticator };
+  return { groupHandle: first.groupHandle, revision: first.revision, fields: workingFields, hypotheses, selectedFlow, need, blockers: [...new Set(blockers)], ruleState: 'heuristic', contextFlags: contextFlags(features), delivered: delivery.delivered, authenticator: delivery.authenticator, autoFill };
 }
 
 export type AssignmentResult = { readonly assignments: readonly FillAssignment[]; readonly reason: string | null };

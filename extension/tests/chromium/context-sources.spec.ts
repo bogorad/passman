@@ -22,7 +22,7 @@ test.beforeAll(async () => {
       lifecycle.start();
       function identity() { return { documentId:'fixture', registeredNonce:'fixture-nonce', navigationEpoch:1, topOrigin:location.origin, frameOrigin:location.origin, privateContext:false }; }
       function inspectGroups(groups) {
-        return groups.map(g => ({ flow: g.selectedFlow, need: g.need, blockers: g.blockers, contextFlags: g.contextFlags,
+        return groups.map(g => ({ flow: g.selectedFlow, need: g.need, blockers: g.blockers, contextFlags: g.contextFlags, autoFill: g.autoFill === true,
           fields: g.fields.map(f => ({ id: lifecycle.resolve(f.handle)?.id ?? null, type: f.inputType, role: f.semanticRole, visible: f.visibleAtCollection, editable: f.editable, features: f.featureIds })),
           identifier: assignFields(g, 'identifier'), login: assignFields(g, 'login') }));
       }
@@ -191,6 +191,9 @@ test('F17 negatives: heading inside another form never counts', async () => {
     // classifies it without any login word.
     expect(target.flow).toBe('identifier-first');
     expect(target.contextFlags).not.toContain('login');
+    // The popup may offer this group, but the lone rule alone never auto-fills:
+    // there is no login word, login-id name or autocomplete token.
+    expect(target.autoFill).toBe(false);
     // The lone identifier is the only assigned field; the cross-form heading
     // supplies no login flag and no second field.
     expect(target.identifier.assignments).toEqual([expect.objectContaining({ role: 'email-identifier', source: 'username' })]);

@@ -25,6 +25,9 @@ export interface GroupSummary {
   readonly focused: boolean;
   /** The page may deliver a one-time code out of band (SMS or e-mail). */
   readonly delivered?: boolean;
+  /** True only when the identifier step shows real login evidence, so the
+   * background may fill the username with no click. Never a password. */
+  readonly autoFill?: boolean;
 }
 /** `inputs` is the number of inputs that an Ask Jev request would send for this frame. */
 export interface FrameSummary { readonly context: BrowserContext; readonly groups: readonly GroupSummary[]; readonly inputs: number }

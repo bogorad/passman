@@ -749,7 +749,7 @@ test('fill: a target hidden by a class change after approval is not filled', asy
 // recorded initial expectation.
 const detectorExpectationCases = [
   'F05/floating-label', 'F11/lone-search', 'G04/lone-newsletter',
-  'S05/lone-identifier', 'S12/lone-coupon',
+  'S05/lone-identifier', 'S05/lone-identifier-prefilled', 'S12/lone-coupon',
   'F10/masked-authenticator',
   'S09/autocomplete-only', 'S09/label-2fa', 'S09/id-mfa', 'S09/data-form-type-otp',
   'S09/number-one-time', 'S09/numeric-heading', 'S09/code-inputmode', 'S09/code-no-shape',

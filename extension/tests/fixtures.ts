@@ -171,6 +171,14 @@ export function fixturePage(id: ScenarioId, variant: string): FixturePage {
         steps.push('Lone identifier step with no form and no label; expect identifier-first with a username role.');
         break;
       }
+      if (id === 'S05' && variant === 'lone-identifier-prefilled') {
+        // Same lone identifier step, but the user already typed a value, so an
+        // automatic fill must not overwrite it.
+        body = '<h1>Verifica tu identidad</h1><input id="doc" data-fixture-field="user" name="userLoginId" value="typed-by-the-user" maxlength="50"><button id="submit" type="submit">Validar</button>';
+        steps.push('Lone identifier step with a non-empty field; expect identifier-first with a username role.');
+        steps.push('Auto-fill must leave the typed value unchanged and send no approval.');
+        break;
+      }
       body = login(user()); mutations.next = variant === 'full-navigation-step' ? 'location.assign("?id=G09&variant=reauthentication");' : `document.getElementById("login").innerHTML=${JSON.stringify(`<h2>Enter password</h2><p>${id === 'S07' ? 'different-person' : 'fixture-person'}@example.invalid</p>${password()}`)};`; steps.push('Select account and fill identifier; run next; require fresh password-step authorization.'); break;
     case 'S08': mutations.fail = 'const p=document.createElement("p");p.setAttribute("role","alert");p.textContent="Incorrect password";document.getElementById("login").append(p);'; steps.push('Perform a selected fill; run fail; attempt a user-triggered retry; inspect host update history.'); break;
     case 'S09': {

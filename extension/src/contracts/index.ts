@@ -90,6 +90,9 @@ export interface GroupAssessment extends GroupIdentity {
   /** Internal detector hints for later UI copy. Not part of the diagnostics wire. */
   readonly delivered?: boolean;
   readonly authenticator?: boolean;
+  /** True only when the identifier step shows real login evidence, so the
+   * background may fill the username with no click. Never a password. */
+  readonly autoFill?: boolean;
 }
 
 export interface FillAssignment {

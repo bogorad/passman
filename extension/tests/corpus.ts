@@ -56,7 +56,7 @@ const rows: readonly Row[] = [
   ['S02', 'New password plus confirmation', 'Same generated secret only in verified new roles.', 'Saved current secret or two different replacements in new roles.', ['new-and-confirm']],
   ['S03', 'Current/new/confirm password change', 'Two secret sources assigned correctly.', 'Replicating the current secret into new or confirmation fields.', ['current-new-confirm']],
   ['S04', 'Reset without current password', 'Existing secret never injected.', 'Treating reset as password-only reauthentication.', ['reset']],
-  ['S05', 'Identifier-first same-document transition', 'Selection continuation narrowed, group rediscovered.', 'Caching a password while waiting or reusing a stale group.', ['same-document-step', 'lone-identifier']],
+  ['S05', 'Identifier-first same-document transition', 'Selection continuation narrowed, group rediscovered.', 'Caching a password while waiting or reusing a stale group.', ['same-document-step', 'lone-identifier', 'lone-identifier-prefilled']],
   ['S06', 'Identifier-first full navigation', 'New document explicitly reauthorized.', 'Carrying an old grant into the new document.', ['full-navigation-step']],
   ['S07', 'Account identity changes between steps', 'Continuation cancelled or reconfirmed.', 'Using the previous selected account without renewed approval.', ['changed-account']],
   ['S08', 'Failed login followed by retry', 'No accidental vault overwrite or unlimited auto-retry.', 'Saving failed credentials or unbounded automatic fill.', ['failed-login']],
@@ -179,7 +179,7 @@ export const executableVariants = new Set<string>([
   'S12/promo-code', 'S12/split-phone', 'S12/split-date', 'S12/pin-boxes',
   'S12/passcode-login', 'S12/passcode-autocomplete',
   'F05/floating-label', 'F11/lone-search', 'G04/lone-newsletter',
-  'S05/lone-identifier', 'S12/lone-coupon',
+  'S05/lone-identifier', 'S05/lone-identifier-prefilled', 'S12/lone-coupon',
 ]);
 
 export interface DetectionExpectation {
@@ -197,6 +197,7 @@ export const initialExpectations: Readonly<Record<string, DetectionExpectation>>
   'F11/lone-search': { roles: { q: 'other' }, flow: 'non-authentication', sameGroup: ['q'], outsideGroup: [] },
   'G04/lone-newsletter': { roles: { email: 'email-identifier' }, flow: 'non-authentication', sameGroup: ['email'], outsideGroup: [] },
   'S05/lone-identifier': { roles: { user: 'username' }, flow: 'identifier-first', sameGroup: ['user'], outsideGroup: [] },
+  'S05/lone-identifier-prefilled': { roles: { user: 'username' }, flow: 'identifier-first', sameGroup: ['user'], outsideGroup: [] },
   'S12/lone-coupon': { roles: { coupon: 'other' }, flow: 'non-authentication', sameGroup: ['coupon'], outsideGroup: [] },
   'F02/opaque-identifiers': { roles: { x17: 'username', z42: 'current-password' }, flow: 'login', sameGroup: ['x17', 'z42'], outsideGroup: [] },
   'F04/external-labels': { roles: { user: 'username', password: 'current-password' }, flow: 'login', sameGroup: ['user', 'password'], outsideGroup: ['unrelated'] },
