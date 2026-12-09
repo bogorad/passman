@@ -41,7 +41,7 @@ each sentence.
 The plugin speaks the `passman-dux/7` protocol on
 `$XDG_RUNTIME_DIR/passman/dux.sock`. The connection rules, the message tables,
 the size limits and the strict parse are in the
-[Dux socket section of the broker README](../broker/README.md#dux-socket-passman-dux6).
+[Dux socket section of the broker README](../broker/README.md#dux-socket-passman-dux7).
 The file `PassmanProtocol.js` implements the Dux side.
 
 Dux connects. The broker sends `hello`. Dux sends `hello` with
