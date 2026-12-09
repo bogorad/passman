@@ -116,7 +116,9 @@ h1 {
 
 #forms section { display: flex; flex-direction: column; gap: var(--space-s); }
 
-#forms h2 {
+/* Card section headings only. The waiting view's name (h2) is a direct child
+ * of #forms, not inside a section, so it keeps its own large Dux style. */
+#forms section h2 {
   margin: 0;
   font-size: var(--font-small);
   font-weight: 600;
@@ -278,7 +280,7 @@ button {
 }
 .waiting h2 {
   margin: 0;
-  font-size: var(--font-large);
+  font-size: var(--font-xlarge);
   font-weight: 500;
   color: var(--surface-text);
   overflow-wrap: anywhere;
