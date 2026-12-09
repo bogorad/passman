@@ -271,7 +271,8 @@ installed relay executable.
 
 ## Not in version 1
 
+Editing in the Dux explorer is in [vault-edit](vault-edit.md).
+
 Password generation and save (see [password-generation](password-generation.md)),
-save/update of typed passwords, a button in the input field, editing in the
-explorer, filling a one-time
-code on page load, SMS or e-mail codes, Chromium, Firefox.
+save/update of typed passwords from a page, a button in the input field,
+filling a one-time code on page load, SMS or e-mail codes, Chromium, Firefox.

@@ -33,6 +33,22 @@ TypeScript, or QML with JavaScript.
   the decode. Never print or log a value.
 - An empty or missing field is a clear result (for example `no-password`),
   not an error of the broker.
+- Exception for editing: the edit path reads the full item with
+  `rbw item get -- <UUID>` (see [vault-edit](docs/adr/vault-edit.md)).
+- The system `rbw` is `rbw-ng`, pinned by the nix-config overlay.
+
+## Writing the vault
+
+- Write only with `rbw item edit -- <UUID>`, the item JSON on stdin. Step 2
+  of [vault-edit](docs/adr/vault-edit.md) adds `rbw item create` and
+  `rbw item delete -- <UUID>`.
+- Never use `rbw add`, `rbw edit`, `rbw remove`, or `rbw generate` with an
+  entry name. `rbw generate <length>` with no name makes a password and does
+  not write; it is allowed.
+- Values go on stdin only, never in argv or the environment.
+- Tests write only to a fake `rbw` or to a disposable Vaultwarden container
+  with a throwaway account. Never run a write against a real vault, and never
+  point a test at `~/.config/rbw` or the real `rbw-agent`.
 
 ## Version numbers
 

@@ -135,5 +135,5 @@ Editing is not in version 1.
 
 ## Not in version 1
 
-Editing (see [open decisions](../open-decisions.md)), attachments, password
-history, and Card and Identity items.
+Attachments, password history, and Card and Identity items. Editing is in
+[vault-edit](vault-edit.md).

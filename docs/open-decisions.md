@@ -13,7 +13,5 @@ The [Passman ADRs](adr/README.md) record the accepted design.
   The extension ID is fixed: the `key` in the
   [manifest](../extension/packaging/manifest.json) gives the ID
   `gnedknoeakplbcecobhfcackkajkgmfh`.
-- **Explorer editing.** The write path is open: `rbw-ng` (`edit --field`,
-  `item` JSON) for Passman only, while the system keeps upstream `rbw`.
-  Check that the two can share one `rbw-agent`, or give Passman its own
-  `rbw` profile. Test writes only on a disposable Vaultwarden.
+- **Editing step 2.** The TOTP secret, new items and delete to the trash are
+  planned in [vault-edit](adr/vault-edit.md). Decide the order after step 1.
