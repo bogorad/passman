@@ -7,7 +7,7 @@
 set -euo pipefail
 # shellcheck source=common.sh
 source "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/common.sh"
-ICON_X=${ICON_X:-1582}
+ICON_X=${ICON_X:-1796}
 ICON_Y=${ICON_Y:-22}
 B=$HARNESS_DIR/bin
 say() { printf '\n== %s\n' "$*"; }

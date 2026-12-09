@@ -52,7 +52,7 @@ iso_path_prepend() {
 wayland_env() {
   local w s
   w=$(find "$T/run" -maxdepth 1 -name 'wayland-[0-9]' -printf '%f\n' -quit 2>/dev/null || true)
-  s=$(find "$T/run" -maxdepth 1 -name 'sway-ipc.*.sock' -printf '%f\n' -quit 2>/dev/null || true)
+  s=$(find "$T/run" -maxdepth 1 -name 'sway-ipc.*.sock' -print -quit 2>/dev/null || true)
   [[ -n $w && -n $s ]] || return 1
   printf 'WAYLAND_DISPLAY=%s\nSWAYSOCK=%s\n' "$w" "$s"
 }

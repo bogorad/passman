@@ -8,6 +8,11 @@ set -euo pipefail
 # shellcheck source=common.sh
 source "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/common.sh"
 
+if [[ ! -d $T ]]; then
+  printf 'stop: no work dir %s; nothing to stop\n' "$T"
+  exit 0
+fi
+
 uid=$(id -u)
 NAMES='^(sway|swaybg|swaymsg|\.?quickshell.*|qs|\.?qs-wrapped|passsman-.*|promptclient|wl-copy|wl-paste|\.wl-copy.*|\.wl-paste.*|systemd-socket.*|dbus-daemon|dms|\.dms-wrapped|grim|wtype|vptr|chromium|.chromium-wrap.*|chrome|chrome_crashpad.*|staticd|fakebroker|chrome-bridge|fakelogind|fake-rbw|nsrun|nsjoin|nsenter|setpriv|unshare|script)$'
 

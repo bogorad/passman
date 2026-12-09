@@ -9,7 +9,16 @@
 set -euo pipefail
 self=$(readlink -f -- "${BASH_SOURCE[0]}")
 HARNESS_DIR=$(dirname -- "$(dirname -- "$self")")
-T=${PASSMAN_LIVETEST:?fake-rbw: PASSMAN_LIVETEST is not set}
+# T comes from PASSMAN_LIVETEST when the harness sets it. The broker runs
+# rbw with a filtered non-secret environment that drops that variable, so fall
+# back to the call path: the harness installs this file at $T/bin/fake-rbw.
+T=${PASSMAN_LIVETEST:-}
+if [[ -z $T ]]; then
+  case ${BASH_SOURCE[0]} in
+    */bin/fake-rbw|*/bin/rbw) T=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P) ;;
+  esac
+fi
+T=${T:?fake-rbw: cannot locate the work dir}
 V=$T/vault
 SEED=$HARNESS_DIR/fixtures/vault-seed/items.json
 JQ=${FAKE_RBW_JQ:-jq}

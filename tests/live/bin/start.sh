@@ -56,21 +56,23 @@ derive_shell_tree() {
 resolve_dux() {
   if command -v dms >/dev/null 2>&1; then DMS_BIN=$(command -v dms); fi
   if [[ -n ${DUX_SHELL:-} ]]; then
-    SHELL_TREE=$(readlink -f -- "$DUX_SHELL")
-    [[ -d $SHELL_TREE ]] || die "DUX_SHELL is not a directory: $DUX_SHELL"
-    if [[ ! -f $SHELL_TREE/shell.qml ]]; then
-      local c
-      for c in "$SHELL_TREE/share/dux/shell" "$SHELL_TREE/share/dms/shell" "$SHELL_TREE/share/quickshell/dux" "$SHELL_TREE/share/dux" "$SHELL_TREE/share/dms"; do
-        if [[ -d $c ]]; then SHELL_TREE=$c; break; fi
-      done
-    fi
-    [[ -z $DMS_BIN && -x $SHELL_TREE/bin/dms ]] && DMS_BIN=$SHELL_TREE/bin/dms
+    local root c
+    root=$(readlink -f -- "$DUX_SHELL")
+    [[ -d $root ]] || die "DUX_SHELL is not a directory: $DUX_SHELL"
+    # A QML tree ships shell.qml at its root or in a known subfolder. A package
+    # that embeds its UI has none; dms then runs without -c (embedded UI).
+    SHELL_TREE=
+    for c in "$root" "$root/share/dux/shell" "$root/share/dms/shell" \
+             "$root/share/quickshell/dux" "$root/share/dux" "$root/share/dms"; do
+      if [[ -f $c/shell.qml ]]; then SHELL_TREE=$c; break; fi
+    done
+    [[ -z $DMS_BIN && -x $root/bin/dms ]] && DMS_BIN=$root/bin/dms
   else
     [[ -n $DMS_BIN ]] || die "DUX_SHELL is not set and dms is not on PATH; set DUX_SHELL to the Dux shell QML tree"
     SHELL_TREE=$(derive_shell_tree "$DMS_BIN" || true)
   fi
   if [[ $DUX == qs ]]; then
-    [[ -n $SHELL_TREE ]] || die "--dux qs needs DUX_SHELL (the Dux shell QML tree)"
+    [[ -n $SHELL_TREE ]] || die "--dux qs needs DUX_SHELL (the Dux shell QML tree with shell.qml)"
   elif [[ -z $DMS_BIN ]]; then
     die "dms is not on PATH; put it on PATH or set DUX_SHELL to a package with bin/dms"
   fi
@@ -139,14 +141,17 @@ install_broker() {
 install_extension() {
   local src=$1
   [[ -f $src/manifest.json ]] || die "no manifest.json in extension output $src"
+  if [[ -d $T/extension ]]; then chmod -R u+w "$T/extension" 2>/dev/null || true; fi
   rm -rf "$T/extension"
   mkdir -p "$T/extension"
   rsync -a --delete "$src/" "$T/extension/" || die "extension copy failed"
+  chmod -R u+w "$T/extension" || die "extension copy failed"
 }
 
 install_plugin() {
   local src=$1 dst=$T/home/.config/dms/plugins/passman wlcopy
   [[ -f $src/plugin.json ]] || die "no plugin.json in plugin output $src"
+  if [[ -d $dst ]]; then chmod -R u+w "$dst" 2>/dev/null || true; fi
   rm -rf "$dst"
   mkdir -p "$dst"
   rsync -a --exclude tests/ --exclude README.md --exclude THIRD-PARTY-NOTICES.md "$src/" "$dst/" || die "plugin copy failed"
@@ -169,6 +174,10 @@ build_go_tool() {
     || { tail -n 40 "$T/logs/build.log"; die "$name build failed"; }
 }
 
+# The work dir must exist before the first write (run.pids).
+mkdir -p "$T" || die "cannot create work dir $T"
+chmod 0700 "$T" || die "cannot set mode on $T"
+
 if [[ -s $PIDS ]]; then
   while read -r _ p; do
     alive "$p" && die "stack already running (pid $p); run stop.sh first"
@@ -177,7 +186,7 @@ fi
 : >"$PIDS" || die "cannot write $PIDS"
 
 step "prepare directories under $T"
-mkdir -p "$T"/{home/.config/dms/plugins,home/.local/share,home/.local/state,home/.cache,logs,shots,vault,etc/passsman,ns,sway,build,cache} || die "mkdir failed"
+mkdir -p "$T"/{home/.config/dms/plugins,home/.local/share,home/.local/state,home/.cache,logs,shots,vault,etc/passsman,ns,sway,bin,build,cache} || die "mkdir failed"
 install -d -m 0700 "$T/run" "$T/run/passman" "$T/state" "$T/state/pin" || die "install -d failed"
 chmod 0700 "$T/run" "$T/run/passman" "$T/state" "$T/state/pin" "$T/vault"
 rm -f "$T"/run/passman/*.sock "$T"/run/wayland-* "$T"/run/sway-ipc.*.sock "$T/run/bus" "$T/run/system_bus_socket"
@@ -248,11 +257,16 @@ cp -f "$HARNESS_DIR/dux-settings/settings.json" "$cfg/settings.json" || die "set
 jq --arg c "$CLEAR" '.passman = ((.passman // {}) + {enabled: true} + (if $c == "" then {} else {clipboardClear: $c} end))' \
   "$HARNESS_DIR/dux-settings/plugin_settings.json" >"$cfg/plugin_settings.json" || die "plugin_settings.json failed"
 # Skip the first-launch and "What's New" windows (markers in the config dir).
+# The tree may carry a VERSION file; an embedded-UI package does not, so ask
+# dms itself for the major.minor version.
 touch "$cfg/.firstlaunch"
+shellver=
 if [[ -n $SHELL_TREE && -f $SHELL_TREE/VERSION ]]; then
   shellver=$(sed 's/^v//' "$SHELL_TREE/VERSION" | grep -oE '^[0-9]+\.[0-9]+' || true)
-  [[ -n $shellver ]] && touch "$cfg/.changelog-$shellver"
+elif [[ -n $DMS_BIN ]]; then
+  shellver=$("$DMS_BIN" version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+' | head -n 1 || true)
 fi
+[[ -n $shellver ]] && touch "$cfg/.changelog-$shellver"
 
 step "private D-Bus session bus"
 env -i "${ISO_ENV[@]}" setsid dbus-daemon --session --address="unix:path=$T/run/bus" --nofork --nopidfile \
