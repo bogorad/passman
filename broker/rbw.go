@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -255,7 +257,12 @@ var (
 	// value. They are clear results, not failures of the broker.
 	errNoUsername = errors.New("no-username")
 	errNoPassword = errors.New("no-password")
+	// errNoTOTP says that the item has no TOTP secret.
+	errNoTOTP = errors.New("no-totp")
 )
+
+// syncTimeout bounds one `rbw sync` run.
+const syncTimeout = 2 * time.Minute
 
 // rbwLoginDoc is all that Extract and Password decode from `rbw get --raw`: the
 // username and the password of a Login item. The values stay raw bytes so that
@@ -505,4 +512,117 @@ func parseTOTPCode(data []byte) ([]byte, bool) {
 		}
 	}
 	return data, true
+}
+
+// ExplorerFlags returns the copy affordances of every Login item from the match
+// index. A Note is never in the index, so it gets no entry and stays false. An
+// item that was not read with `rbw get --raw` (it has no saved URI) gets no
+// entry either: the flag is left unknown rather than guessed.
+func (r *RBWBackend) ExplorerFlags(ctx context.Context) (map[string]ExplorerFlags, error) {
+	guard, cancel, err := r.guarded(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer cancel()
+	if _, err := r.Command.Run(guard, []string{"unlocked"}, nil, 4096); err != nil {
+		return nil, err
+	}
+	revision, err := r.cacheRevision()
+	if err != nil {
+		return nil, err
+	}
+	idx, err := r.indexFor(guard, revision)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]ExplorerFlags, len(idx.items))
+	for _, it := range idx.items {
+		if len(it.URIs) == 0 {
+			continue
+		}
+		out[it.ID] = ExplorerFlags{HasPassword: !it.NoPassword, HasTotp: it.HasTOTP}
+	}
+	return out, nil
+}
+
+// totpPeriodValue parses data.totp of `rbw get --raw` and keeps only the
+// period. The value is an otpauth URI with a period= parameter, or a bare
+// secret (period 30). The secret never leaves this decode.
+type totpPeriodValue struct {
+	present bool
+	period  int
+}
+
+func (t *totpPeriodValue) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+	if len(trimmed) < 2 || trimmed[0] != '"' {
+		return errInvalid
+	}
+	var s string
+	if json.Unmarshal(trimmed, &s) != nil {
+		return errInvalid
+	}
+	t.present = true
+	t.period = 30
+	if u, err := url.Parse(s); err == nil && u.Scheme == "otpauth" {
+		if v := u.Query().Get("period"); v != "" {
+			if n, err := strconv.Atoi(v); err == nil && n > 0 && n <= 86400 {
+				t.period = n
+			}
+		}
+	}
+	return nil
+}
+
+// TOTPPeriod reads the period of one item's TOTP from `rbw get --raw` and drops
+// the secret at once. A missing TOTP gives errNoTOTP.
+func (r *RBWBackend) TOTPPeriod(ctx context.Context, id string) (int, error) {
+	if !rbwID.MatchString(id) {
+		return 0, errInvalid
+	}
+	data, err := r.getRaw(ctx, id)
+	if err != nil {
+		return 0, err
+	}
+	defer clear(data)
+	var wire struct {
+		Data struct {
+			TOTP totpPeriodValue `json:"totp"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(data, &wire) != nil {
+		return 0, errInvalid
+	}
+	if !wire.Data.TOTP.present {
+		return 0, errNoTOTP
+	}
+	return wire.Data.TOTP.period, nil
+}
+
+// Sync runs `rbw sync` with a bounded timeout, then drops and rebuilds the match
+// index. The new index is ready when Sync returns nil.
+func (r *RBWBackend) Sync(ctx context.Context) error {
+	guard, cancel, err := r.guarded(ctx)
+	if err != nil {
+		return err
+	}
+	defer cancel()
+	if _, err := r.Command.Run(guard, []string{"unlocked"}, nil, 4096); err != nil {
+		return err
+	}
+	syncCtx, syncCancel := context.WithTimeout(guard, syncTimeout)
+	defer syncCancel()
+	if _, err := r.Command.Run(syncCtx, []string{"sync"}, nil, 4096); err != nil {
+		return err
+	}
+	r.dropIndex()
+	revision, err := r.cacheRevision()
+	if err != nil {
+		return err
+	}
+	_, err = r.indexFor(guard, revision)
+	return err
 }

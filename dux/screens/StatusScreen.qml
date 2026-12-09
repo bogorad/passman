@@ -1,9 +1,10 @@
-// Derived from coldi1337/dms-bitwarden-cli@fae8cc8 Panel.qml empty/status overlay (MIT). See dux/THIRD-PARTY-NOTICES.md.
-// The not-connected, version-mismatch and vault-locked views. The locked view
-// has an Unlock vault button that runs `rbw unlock` (through PassmanService).
+// Derived from coldi1337/dms-bitwarden-cli@fae8cc8 Panel.qml locked/status view (MIT). See dux/THIRD-PARTY-NOTICES.md.
+// The not-connected, version-mismatch and vault-locked views: a centred column
+// with a large glyph, a title, a hint, and (locked only) an Unlock Vault button.
 import QtQuick
 import qs.Common
 import qs.DCommon.Widgets
+import "../components/kit"
 
 FocusScope {
     id: root
@@ -13,8 +14,14 @@ FocusScope {
     signal unlockRequested()
     signal closeRequested()
 
+    readonly property bool locked: root.reason === "locked"
+    readonly property string titleText: root.locked ? "Vault Locked"
+        : root.reason === "version-mismatch" ? "Version mismatch" : "Not connected"
+    readonly property string hintText: root.reason === "version-mismatch" ? "Passman broker version does not match this plugin."
+        : root.locked ? "rbw unlock opens its own dialog" : "Passman broker not running"
+
     function focusInitial() {
-        if (root.reason === "locked" && unlockButton.visible)
+        if (root.locked && unlockButton.visible)
             unlockButton.forceActiveFocus();
         else
             root.forceActiveFocus();
@@ -26,36 +33,71 @@ FocusScope {
         if (event.key === Qt.Key_Escape) {
             root.closeRequested();
             event.accepted = true;
+        } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && root.locked) {
+            root.unlockRequested();
+            event.accepted = true;
         }
     }
 
-    implicitHeight: column.implicitHeight + Theme.spacingS * 2
+    implicitHeight: column.implicitHeight + Style.space(16)
 
     Column {
         id: column
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
-        anchors.margins: Theme.spacingS
-        spacing: Theme.spacingS
+        anchors.margins: Style.space(10)
+        spacing: Style.space(8)
 
-        StyledText {
-            objectName: "passmanStatusText"
+        PanelSeparator { width: parent.width }
+
+        Column {
             width: parent.width
-            wrapMode: Text.Wrap
-            textFormat: Text.PlainText
-            color: Theme.surfaceText
-            text: root.reason === "version-mismatch" ? "Passman broker version does not match this plugin."
-                : root.reason === "locked" ? "Vault is locked"
-                : "Passman broker not running"
-        }
+            topPadding: Style.space(12)
+            spacing: Style.space(6)
 
-        DButton {
-            id: unlockButton
-            objectName: "passmanUnlock"
-            visible: root.reason === "locked"
-            text: "Unlock vault"
-            onClicked: root.unlockRequested()
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                textFormat: Text.PlainText
+                text: root.locked ? "\uF030B" : "\uF0780"
+                color: root.locked ? Theme.primary : Theme.surfaceVariantText
+                opacity: root.locked ? 0.85 : 1.0
+                font.family: "Symbols Nerd Font"
+                font.pixelSize: Style.space(38)
+            }
+
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                textFormat: Text.PlainText
+                text: root.titleText
+                color: Theme.surfaceText
+                font.family: Style.font.family
+                font.pixelSize: Style.space(20)
+                font.bold: true
+            }
+
+            Text {
+                objectName: "passmanStatusText"
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+                color: Theme.surfaceVariantText
+                font.family: Style.font.family
+                font.pixelSize: Style.font.caption
+                text: root.hintText
+            }
+
+            DButton {
+                id: unlockButton
+                objectName: "passmanUnlock"
+                visible: root.locked
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: parent.width
+                text: "Unlock vault"
+                onClicked: root.unlockRequested()
+            }
         }
     }
 }

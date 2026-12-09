@@ -1,8 +1,7 @@
-// Derived from coldi1337/dms-bitwarden-cli@fae8cc8 Panel.qml detail view (~4052) (MIT). See dux/THIRD-PARTY-NOTICES.md.
-// One item: the type label, a Back button and a scrolling list of DetailField
-// rows. Password and custom field values reveal through the broker; a copy of
-// the password, a field value or the notes asks the broker to copy; a copy of
-// the name, username, URI or folder is a plain local copy.
+// Derived from coldi1337/dms-bitwarden-cli@fae8cc8 Panel.qml detail view (MIT). See dux/THIRD-PARTY-NOTICES.md.
+// One item: Back, a header with the name and type, and a scrolling list of
+// field boxes. Password and custom field values reveal through the broker; the
+// one-time code refreshes while the screen stays open and is dropped on leave.
 pragma ComponentBehavior: Bound
 
 import QtQuick
@@ -10,6 +9,7 @@ import qs.Common
 import qs.DCommon.Widgets
 import "../PassmanProtocol.js" as Logic
 import "../components" as Components
+import "../components/kit"
 
 Item {
     id: root
@@ -21,6 +21,11 @@ Item {
     property string revealedPassword: ""
     property var revealedFields: ({})
     property string statusText: ""
+    property bool statusIsError: false
+    property string totpCode: ""
+    property int totpPeriod: 0
+    property int totpRemaining: 0
+    property string totpItemId: ""
 
     signal backRequested()
     signal copyPlain(string text, string kind)
@@ -29,11 +34,13 @@ Item {
     signal copyNotes(string itemId)
     signal revealPassword(string itemId)
     signal revealField(string itemId, int index)
+    signal copyTotp(string itemId)
 
     property var detailModel: []
     property int rowIndex: -1
 
-    readonly property string rowSig: (root.item ? root.item.type : "") + "|" + (root.item && root.item.uris ? root.item.uris.length : 0) + "|" + (root.details && root.details.fields ? root.details.fields.length : 0) + "|" + (root.details !== null ? "d" : "-")
+    readonly property bool hasTotp: root.item && root.item.hasTotp === true
+    readonly property string rowSig: (root.item ? root.item.type : "") + "|" + (root.item && root.item.uris ? root.item.uris.length : 0) + "|" + (root.details && root.details.fields ? root.details.fields.length : 0) + "|" + (root.details !== null ? "d" : "-") + "|" + (root.hasTotp ? "t" : "-")
 
     function focusInitial() {
         root.restoreRow();
@@ -41,7 +48,7 @@ Item {
 
     function rebuildRows() {
         const hadFocus = root.rowIndex >= 0;
-        root.detailModel = Logic.detailRows(root.item ? root.item.type : "", root.item && root.item.uris ? root.item.uris.length : 0, root.details && root.details.fields ? root.details.fields.length : 0, root.details !== null);
+        root.detailModel = Logic.detailRows(root.item ? root.item.type : "", root.item && root.item.uris ? root.item.uris.length : 0, root.details && root.details.fields ? root.details.fields.length : 0, root.details !== null, root.hasTotp);
         if (hadFocus)
             root.restoreRow();
     }
@@ -76,9 +83,34 @@ Item {
 
     onRowSigChanged: root.rebuildRows()
 
+    function anyTextMode() {
+        for (let i = 0; i < detailRepeater.count; i++) {
+            const row = detailRepeater.itemAt(i);
+            if (row && row.textMode)
+                return true;
+        }
+        return false;
+    }
+
     Keys.onPressed: event => {
-        if (event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace) {
+        if (event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace || event.key === Qt.Key_B || event.key === Qt.Key_Q) {
             root.backRequested();
+            event.accepted = true;
+            return;
+        }
+        if (root.anyTextMode())
+            return;
+        if ((event.key === Qt.Key_Y || event.key === Qt.Key_P) && root.item) {
+            root.copyPassword(root.item.id);
+            event.accepted = true;
+        } else if (event.key === Qt.Key_U && root.item && root.item.user) {
+            root.copyPlain(root.item.user, "user");
+            event.accepted = true;
+        } else if (event.key === Qt.Key_M && root.item && root.hasTotp) {
+            root.copyTotp(root.item.id);
+            event.accepted = true;
+        } else if (event.key === Qt.Key_V && root.item) {
+            root.revealPassword(root.item.id);
             event.accepted = true;
         }
     }
@@ -92,14 +124,16 @@ Item {
             return { label: "Name", text: s ? s.name : "", copyEnabled: true };
         case "user":
             return { label: "Username", text: s && s.user ? s.user : "", emptyText: "No username", copyEnabled: !!(s && s.user) };
-        case "uri":
-            return { label: uris.length > 1 ? "URI " + (row.index + 1) : "URI", text: uris[row.index] ?? "", copyEnabled: true };
-        case "folder":
-            return { label: "Folder", text: s && s.folder ? s.folder : "", emptyText: "No folder", copyEnabled: !!(s && s.folder) };
         case "password": {
             const shown = s !== null && root.revealedId === s.id;
             return { label: "Password", text: shown ? root.revealedPassword : "", secret: true, monospace: true, canReveal: true, revealed: shown, copyEnabled: true };
         }
+        case "totp":
+            return { label: "Verification Code", text: root.totpItemId === (s ? s.id : "") ? Logic.formatCode(root.totpCode) : "", emptyText: "Loading code…", monospace: true, countdownPeriod: root.totpPeriod, countdownRemaining: root.totpRemaining, copyEnabled: true };
+        case "uri":
+            return { label: uris.length > 1 ? "URI " + (row.index + 1) : "URI", text: uris[row.index] ?? "", copyEnabled: true };
+        case "folder":
+            return { label: "Folder", text: s && s.folder ? s.folder : "", emptyText: "No folder", copyEnabled: !!(s && s.folder) };
         case "notes":
             return { label: "Notes", text: d && d.notes ? d.notes : "", emptyText: "No notes", maxBodyHeight: 130, copyEnabled: !!(d && d.notes) };
         case "field": {
@@ -134,6 +168,9 @@ Item {
         case "password":
             root.copyPassword(s.id);
             break;
+        case "totp":
+            root.copyTotp(s.id);
+            break;
         case "field": {
             const f = root.details && root.details.fields ? root.details.fields[row.index] : null;
             if (f)
@@ -156,33 +193,72 @@ Item {
         }
     }
 
-    implicitHeight: column.implicitHeight + Theme.spacingS * 2
+    implicitHeight: column.implicitHeight + Style.space(12)
 
     Column {
         id: column
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
-        anchors.margins: Theme.spacingS
-        spacing: Theme.spacingXS
+        anchors.margins: Style.space(10)
+        spacing: Style.space(6)
+
+        Button {
+            id: backButton
+            objectName: "passmanBack"
+            text: "Back (Esc)"
+            iconText: "\uF004D"
+            fontFamily: "Symbols Nerd Font"
+            fontSize: Style.font.caption
+            iconSize: Style.space(14)
+            horizontalPadding: Style.space(12)
+            verticalPadding: Style.space(6)
+            background: "transparent"
+            onClicked: root.backRequested()
+        }
+
+        PanelSeparator {}
 
         Row {
             width: parent.width
-            spacing: Theme.spacingS
+            spacing: Style.space(10)
 
-            DButton {
-                objectName: "passmanBack"
-                text: "Back"
-                variant: "tonal"
-                onClicked: root.backRequested()
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: root.item ? Logic.typeGlyph(root.item.type) : ""
+                color: Theme.primary
+                font.family: "Symbols Nerd Font"
+                font.pixelSize: Style.space(26)
             }
 
-            StyledText {
+            Column {
                 anchors.verticalCenter: parent.verticalCenter
-                textFormat: Text.PlainText
-                font.pixelSize: Theme.fontSizeSmall
-                color: Theme.surfaceVariantText
-                text: root.item && root.item.type === "note" ? "Secure Note" : "Login"
+                width: parent.width - Style.space(36)
+                spacing: 2
+
+                Text {
+                    width: parent.width
+                    elide: Text.ElideRight
+                    textFormat: Text.PlainText
+                    text: root.item ? root.item.name : ""
+                    color: Theme.surfaceText
+                    font.family: Style.font.family
+                    font.pixelSize: Style.space(20)
+                    font.bold: true
+                }
+
+                Text {
+                    textFormat: Text.PlainText
+                    color: Theme.surfaceVariantText
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.caption
+                    text: {
+                        if (!root.item)
+                            return "";
+                        const kind = Logic.typeLabel(root.item.type);
+                        return root.item.folder ? kind + " • \uF024B " + root.item.folder : kind;
+                    }
+                }
             }
         }
 
@@ -198,7 +274,7 @@ Item {
         DFlickable {
             id: detailFlick
             width: parent.width
-            height: Math.min(detailColumn.height, 420)
+            height: Math.min(detailColumn.height, Style.space(380))
             clip: true
             contentWidth: width
             contentHeight: detailColumn.height
@@ -208,7 +284,7 @@ Item {
             Column {
                 id: detailColumn
                 width: detailFlick.width
-                spacing: Theme.spacingXS
+                spacing: Style.space(6)
 
                 Repeater {
                     id: detailRepeater
@@ -227,6 +303,8 @@ Item {
                         canReveal: detailRow.spec.canReveal ?? false
                         revealed: detailRow.spec.revealed ?? false
                         copyEnabled: detailRow.spec.copyEnabled
+                        countdownPeriod: detailRow.spec.countdownPeriod ?? 0
+                        countdownRemaining: detailRow.spec.countdownRemaining ?? 0
                         maxBodyHeight: detailRow.spec.maxBodyHeight ?? 56
                         onCopyClicked: root.rowCopy(detailRow.modelData)
                         onRevealClicked: root.rowReveal(detailRow.modelData)
@@ -245,7 +323,7 @@ Item {
             visible: root.statusText !== ""
             width: parent.width
             textFormat: Text.PlainText
-            color: Theme.surfaceVariantText
+            color: root.statusIsError ? Theme.error : Theme.primary
             font.pixelSize: Theme.fontSizeSmall
             text: root.statusText
         }

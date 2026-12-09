@@ -76,8 +76,10 @@ in
       };
     };
 
-    # passsman-pin on PATH for the PIN recipes.
-    home.packages = [ broker ];
+    # passsman-pin on PATH for the PIN recipes. The Symbols Nerd Font supplies
+    # the explorer glyphs; only enabled with the service.
+    home.packages = [ broker pkgs.nerd-fonts.symbols-only ];
+    fonts.fontconfig.enable = true;
 
     # A fixed path for the unpacked extension. The `key` in its manifest keeps
     # the extension ID the same when the store path changes.

@@ -24,7 +24,7 @@ Item {
 
     property bool brokerConnected: false
     property bool versionMismatch: false
-    // True only after a valid passman-dux/6 hello from the broker. Before it,
+    // True only after a valid passman-dux/7 hello from the broker. Before it,
     // any first line that is not that hello is a version mismatch.
     property bool helloDone: false
     property bool vaultLocked: true
@@ -75,6 +75,14 @@ Item {
     property string revealedId: ""
     property string revealedPassword: ""
     property var revealedFields: ({})
+    // The one-time code of the open detail. It holds only the code, the period
+    // and the seconds left. It is dropped like a revealed password.
+    property string totpCode: ""
+    property int totpPeriod: 0
+    property int totpRemaining: 0
+    property string totpItemId: ""
+    property string totpRequestId: ""
+    property string syncId: ""
     property var pending: ({})
     property int retryMs: 1000
     property string _lastClear: ""
@@ -183,7 +191,7 @@ Item {
 
     function handleLine(line) {
         const msg = Logic.parseBrokerLine(line);
-        // The broker's very first line must be a valid passman-dux/6 hello. A
+        // The broker's very first line must be a valid passman-dux/7 hello. A
         // line with another version, or one that does not parse, is a version
         // mismatch: show it and wait 30 s instead of reconnect storming.
         if (!svc.helloDone) {
@@ -234,6 +242,12 @@ Item {
             break;
         case "copied":
             svc.onCopied(msg);
+            break;
+        case "totp":
+            svc.onTotp(msg);
+            break;
+        case "synced":
+            svc.onSynced(msg);
             break;
         }
     }
@@ -537,6 +551,7 @@ Item {
         svc.selectedId = "";
         svc.revealedId = "";
         svc.revealedPassword = "";
+        svc.dropTotp();
         svc.details = null;
         svc.detailsId = "";
         svc.detailsError = "";
@@ -581,6 +596,18 @@ Item {
             svc.detailsError = Logic.errorText(msg.code);
             return;
         }
+        if (msg.id === svc.syncId) {
+            svc.syncId = "";
+            svc.setStatus(Logic.errorText(msg.code), true, 0);
+            return;
+        }
+        if (msg.id === svc.totpRequestId) {
+            svc.totpRequestId = "";
+            svc.totpCode = "";
+            svc.totpRemaining = 0;
+            svc.setStatus(Logic.errorText(msg.code), true, 0);
+            return;
+        }
         if (svc.pending[msg.id] !== undefined) {
             delete svc.pending[msg.id];
             svc.setStatus(Logic.errorText(msg.code), true, 0);
@@ -601,6 +628,13 @@ Item {
             svc.detailsId = "";
             svc.detailsError = Logic.errorText("unavailable");
         }
+        const items = svc.explorerItems;
+        for (let i = 0; i < items.length; i++) {
+            if (items[i].id === itemId && items[i].hasTotp === true) {
+                svc.requestTotp(itemId);
+                break;
+            }
+        }
     }
 
     function onDetails(msg) {
@@ -617,6 +651,79 @@ Item {
     function hidePassword() {
         svc.revealedId = "";
         svc.revealedPassword = "";
+    }
+
+    // ---- one-time code ---------------------------------------------------
+
+    function dropTotp() {
+        svc.totpCode = "";
+        svc.totpPeriod = 0;
+        svc.totpRemaining = 0;
+        svc.totpItemId = "";
+        svc.totpRequestId = "";
+        totpTick.stop();
+    }
+
+    // Ask the broker for the current code of itemId. Only one request runs at
+    // a time; a new one replaces the old.
+    function requestTotp(itemId) {
+        if (svc.explorerId === "" || svc.selectedId !== itemId)
+            return;
+        const id = Logic.newId();
+        svc.totpRequestId = id;
+        svc.totpItemId = itemId;
+        if (!svc.send(Logic.buildTotp(id, itemId))) {
+            svc.totpRequestId = "";
+            svc.setStatus(Logic.errorText("unavailable"), true, 0);
+        }
+    }
+
+    function onTotp(msg) {
+        if (msg.id !== svc.totpRequestId || msg.itemId !== svc.selectedId || svc.selectedId === "")
+            return;
+        svc.totpRequestId = "";
+        svc.totpItemId = msg.itemId;
+        svc.totpCode = msg.code;
+        svc.totpPeriod = msg.period;
+        svc.totpRemaining = msg.remaining;
+        totpTick.restart();
+    }
+
+    Timer {
+        id: totpTick
+        interval: 1000
+        repeat: true
+        onTriggered: {
+            if (svc.totpRemaining > 0)
+                svc.totpRemaining--;
+            if (svc.totpRemaining <= 0)
+                svc.requestTotp(svc.totpItemId);
+        }
+    }
+
+    function copyTotp(itemId) {
+        svc.sendCopy(itemId, "totp");
+    }
+
+    // ---- sync ------------------------------------------------------------
+
+    function syncVault() {
+        if (!svc.brokerConnected || svc.versionMismatch || svc.vaultLocked || svc.explorerId === "")
+            return;
+        svc.syncId = Logic.newId();
+        svc.setStatus("Syncing…", false, 0);
+        if (!svc.send(Logic.buildSync(svc.syncId))) {
+            svc.syncId = "";
+            svc.setStatus(Logic.errorText("unavailable"), true, 0);
+        }
+    }
+
+    function onSynced(msg) {
+        if (msg.id !== svc.syncId)
+            return;
+        svc.syncId = "";
+        svc.setStatus("", false, 0);
+        svc.openExplorer();
     }
 
     // Send a reveal request. Only reveal uses the password/field read messages;

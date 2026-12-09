@@ -20,6 +20,17 @@ taken.
 | `dux/screens/ExplorerScreen.qml` | `Panel.qml` (explorer view) |
 | `dux/screens/DetailScreen.qml` | `Panel.qml` (detail view) |
 | `dux/screens/StatusScreen.qml` | `Panel.qml` (empty and status overlays) |
+| `dux/components/QuickBar.qml` | `Panel.qml` (quick bar) |
+| `dux/components/FilterTile.qml` | `Panel.qml` (VaultFilterButton) |
+| `dux/components/kit/Style.qml` | `DmsUi/Style.qml` |
+| `dux/components/kit/DmsColor.qml` | `DmsUi/DmsColor.qml` |
+| `dux/components/kit/Border.qml` | `DmsUi/Border.qml` |
+| `dux/components/kit/BorderSurface.qml` | `DmsUi/BorderSurface.qml` |
+| `dux/components/kit/PanelActionButton.qml` | `DmsUi/PanelActionButton.qml` |
+| `dux/components/kit/PanelSectionHeader.qml` | `DmsUi/PanelSectionHeader.qml` |
+| `dux/components/kit/PanelSeparator.qml` | `DmsUi/PanelSeparator.qml` |
+| `dux/components/kit/PanelToolTip.qml` | `DmsUi/PanelToolTip.qml` |
+| `dux/components/kit/Button.qml` | `DmsUi/Button.qml` |
 
 Every derived file starts with the comment
 `// Derived from coldi1337/dms-bitwarden-cli@fae8cc8 <upstream path> (MIT). See dux/THIRD-PARTY-NOTICES.md.`

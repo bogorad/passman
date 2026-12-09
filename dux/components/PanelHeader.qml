@@ -1,10 +1,9 @@
-// Derived from coldi1337/dms-bitwarden-cli@fae8cc8 DmsUi/PanelHero.qml (~847) (MIT). See dux/THIRD-PARTY-NOTICES.md.
-// The title, the connection/PIN status line and the explorer item count, with
-// a close button. The widget passes ready-made text; nothing here reads state.
+// Derived from coldi1337/dms-bitwarden-cli@fae8cc8 DmsUi/PanelHero.qml (MIT). See dux/THIRD-PARTY-NOTICES.md.
+// The hero: an accent tile, the title, the vault state as an uppercase meta
+// line, the item count pill, and the Lock and Close buttons.
 import QtQuick
-import QtQuick.Controls
 import qs.Common
-import qs.DCommon.Widgets
+import "./kit"
 
 Item {
     id: header
@@ -12,80 +11,118 @@ Item {
     property string title: "Passman"
     property string status: ""
     property int count: -1
-    // Show the Lock button while the broker is connected and rbw is unlocked.
     property bool canLock: false
 
     signal closeRequested()
     signal lockRequested()
 
-    implicitHeight: titleRow.implicitHeight + Theme.spacingS * 2
+    implicitHeight: Math.max(tile.height, titleColumn.implicitHeight) + Style.space(12)
     width: parent ? parent.width : 0
 
+    readonly property string glyphFont: "Symbols Nerd Font"
+
     Row {
-        id: titleRow
+        id: leftRow
         anchors.left: parent.left
-        anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
-        anchors.leftMargin: Theme.spacingS
-        anchors.rightMargin: Theme.spacingS
-        spacing: Theme.spacingS
+        spacing: Style.space(10)
+
+        Rectangle {
+            id: tile
+            anchors.verticalCenter: parent.verticalCenter
+            width: Style.space(40)
+            height: Style.space(40)
+            radius: Style.cornerRadius
+            color: Theme.withAlpha(Theme.primary, 0.16)
+
+            Text {
+                anchors.centerIn: parent
+                text: "\uF0780"
+                color: Theme.primary
+                font.family: header.glyphFont
+                font.pixelSize: Style.space(20)
+            }
+        }
 
         Column {
+            id: titleColumn
             anchors.verticalCenter: parent.verticalCenter
-            width: parent.width - closeButton.width - lockButton.width - countLabel.implicitWidth - parent.spacing * 4
+            spacing: 2
 
-            StyledText {
+            Text {
                 textFormat: Text.PlainText
-                font.pixelSize: Theme.fontSizeLarge
-                font.weight: Font.Medium
-                color: Theme.surfaceText
                 text: header.title
+                color: Theme.surfaceText
+                font.family: Style.font.family
+                font.pixelSize: Style.space(20)
+                font.bold: true
             }
 
-            StyledText {
+            Text {
                 visible: header.status !== ""
                 textFormat: Text.PlainText
-                font.pixelSize: Theme.fontSizeSmall
+                text: header.status.toUpperCase()
                 color: Theme.surfaceVariantText
-                text: header.status
+                font.family: Style.font.family
+                font.pixelSize: Style.font.caption
+                font.bold: true
+                font.letterSpacing: 1.2
             }
         }
 
-        StyledText {
-            id: countLabel
+    }
+
+    Row {
+        id: rightRow
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        spacing: Style.space(8)
+
+        Rectangle {
+            id: countPill
             anchors.verticalCenter: parent.verticalCenter
             visible: header.count >= 0
-            textFormat: Text.PlainText
-            font.pixelSize: Theme.fontSizeSmall
-            color: Theme.surfaceVariantText
-            text: header.count + " items"
-        }
+            implicitWidth: countLabel.implicitWidth + Style.space(10)
+            implicitHeight: countLabel.implicitHeight + Style.space(4)
+            radius: Style.cornerRadius
+            color: "transparent"
+            border.width: 1
+            border.color: Theme.withAlpha(Theme.surfaceText, 0.25)
 
-        DIconButton {
-            id: lockButton
-            objectName: "passmanLock"
-            anchors.verticalCenter: parent.verticalCenter
-            visible: header.canLock
-            iconName: "lock"
-            size: "s"
-            Accessible.name: "Lock vault"
-            ToolTip.text: "Lock vault"
-            ToolTip.visible: lockHover.hovered
-            ToolTip.delay: 400
-            onClicked: header.lockRequested()
-
-            HoverHandler {
-                id: lockHover
+            Text {
+                id: countLabel
+                anchors.centerIn: parent
+                textFormat: Text.PlainText
+                text: header.count + " items"
+                color: Theme.surfaceVariantText
+                font.family: Style.font.family
+                font.pixelSize: Style.font.body
+                font.bold: true
             }
         }
 
-        DIconButton {
-            id: closeButton
-            objectName: "passmanClose"
+        Row {
             anchors.verticalCenter: parent.verticalCenter
-            iconName: "close"
-            size: "s"
-            onClicked: header.closeRequested()
+            spacing: Style.space(4)
+
+            PanelActionButton {
+                id: lockButton
+                objectName: "passmanLock"
+                visible: header.canLock
+                iconText: "\uF033E"
+                tooltipText: "Lock vault"
+                fontSize: Style.space(16)
+                onClicked: header.lockRequested()
+            }
+
+            PanelActionButton {
+                id: closeButton
+                objectName: "passmanClose"
+                iconText: "\uF0156"
+                tooltipText: "Close"
+                fontSize: Style.space(16)
+                onClicked: header.closeRequested()
+            }
         }
     }
 }

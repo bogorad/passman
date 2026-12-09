@@ -1,9 +1,9 @@
 // Derived from coldi1337/dms-bitwarden-cli@fae8cc8 StatusNotice.qml (MIT). See dux/THIRD-PARTY-NOTICES.md.
-// A short notice strip under the header. It fades in and out; level "error"
-// uses the error color, level "info" the primary color.
+// An overlay notice above the bottom of the panel. INFO uses the accent, an
+// error uses the error tone and can be dismissed.
 import QtQuick
 import qs.Common
-import qs.DCommon.Widgets
+import "./kit"
 
 Item {
     id: notice
@@ -12,10 +12,14 @@ Item {
     property string level: "info"
 
     readonly property bool shown: notice.message !== ""
-    readonly property color tone: notice.level === "error" ? Theme.error : Theme.primary
+    readonly property bool isError: notice.level === "error"
+    readonly property color tone: notice.isError ? Theme.error : Theme.primary
 
-    width: parent ? parent.width : 0
-    implicitHeight: notice.shown ? noticeRow.implicitHeight + Theme.spacingS * 2 : 0
+    signal dismissed()
+
+    width: parent ? Math.min(parent.width - Style.space(20), Style.space(390)) : 0
+    implicitHeight: notice.shown ? card.implicitHeight : 0
+    visible: notice.shown || opacity > 0
     opacity: notice.shown ? 1 : 0
 
     Behavior on opacity {
@@ -23,34 +27,61 @@ Item {
     }
 
     Rectangle {
-        anchors.fill: parent
-        anchors.leftMargin: Theme.spacingS
-        anchors.rightMargin: Theme.spacingS
-        radius: Theme.cornerRadius
-        color: Theme.withAlpha(notice.tone, 0.12)
+        id: card
+        width: notice.width
+        height: bodyColumn.implicitHeight + Style.space(16)
+        radius: Style.cornerRadius
+        color: Theme.surface
+        border.width: 1
+        border.color: notice.tone
 
         Row {
-            id: noticeRow
+            id: bodyRow
             anchors.fill: parent
-            anchors.margins: Theme.spacingS
-            spacing: Theme.spacingS
+            anchors.margins: Style.space(8)
+            spacing: Style.space(8)
 
-            StyledText {
-                anchors.verticalCenter: parent.verticalCenter
-                textFormat: Text.PlainText
+            Text {
+                id: glyph
+                anchors.top: parent.top
+                text: notice.isError ? "\uF015A" : "\uF02FC"
                 color: notice.tone
-                font.pixelSize: Theme.fontSizeMedium
-                text: notice.level === "error" ? "!" : "i"
+                font.family: "Symbols Nerd Font"
+                font.pixelSize: Style.space(14)
             }
 
-            StyledText {
-                width: parent.width - Theme.fontSizeMedium - Theme.spacingS * 2
-                anchors.verticalCenter: parent.verticalCenter
-                wrapMode: Text.Wrap
-                textFormat: Text.PlainText
-                color: Theme.surfaceText
-                font.pixelSize: Theme.fontSizeSmall
-                text: notice.message
+            Column {
+                id: bodyColumn
+                width: bodyRow.width - glyph.width - (notice.isError ? dismiss.width : 0) - bodyRow.spacing * 2
+                spacing: 2
+
+                Text {
+                    textFormat: Text.PlainText
+                    text: notice.isError ? "NEEDS ATTENTION" : "STATUS"
+                    color: notice.tone
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.caption
+                    font.bold: true
+                }
+
+                Text {
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    textFormat: Text.PlainText
+                    text: notice.message
+                    color: Theme.surfaceText
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.caption
+                }
+            }
+
+            PanelActionButton {
+                id: dismiss
+                anchors.top: parent.top
+                visible: notice.isError
+                iconText: "\uF0156"
+                fontSize: Style.space(12)
+                onClicked: notice.dismissed()
             }
         }
     }

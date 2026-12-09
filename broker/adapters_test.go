@@ -155,6 +155,14 @@ func commandFixture() int {
 		}
 		fmt.Fprint(os.Stdout, os.Getenv("PASSSMAN_COMMAND_CODE"))
 		return 0
+	case "sync":
+		if len(args) != 1 {
+			return 96
+		}
+		if _, err := os.Stat(state); err != nil {
+			return 1
+		}
+		return 0
 	case "block":
 		time.Sleep(30 * time.Second)
 		return 0

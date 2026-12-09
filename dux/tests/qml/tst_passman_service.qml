@@ -35,7 +35,7 @@ TestCase {
     }
 
     function hello(version) {
-        return JSON.stringify({ version: version || "passman-dux/6", type: "hello" })
+        return JSON.stringify({ version: version || "passman-dux/7", type: "hello" })
     }
 
     function feed(obj) {
@@ -77,7 +77,7 @@ TestCase {
 
     // The explorer only opens for an unlocked vault.
     function unlockVaultState() {
-        feed({ version: "passman-dux/6", type: "vault", locked: false, pin: "given" })
+        feed({ version: "passman-dux/7", type: "vault", locked: false, pin: "given" })
         tryVerify(() => !svc.vaultLocked)
     }
 
@@ -86,7 +86,7 @@ TestCase {
         const w = sock().writes
         verify(w.length >= 1)
         const msg = JSON.parse(w[0])
-        compare(msg.version, "passman-dux/6")
+        compare(msg.version, "passman-dux/7")
         compare(msg.type, "hello")
         compare(msg.clipboardClear, 30)
     }
@@ -109,12 +109,12 @@ TestCase {
 
     function test_vault_state_to_icon() {
         waitConnected()
-        feed({ version: "passman-dux/6", type: "vault", locked: false, pin: "needed" })
+        feed({ version: "passman-dux/7", type: "vault", locked: false, pin: "needed" })
         compare(svc.vaultLocked, false)
         compare(svc.iconState, "yellow")
-        feed({ version: "passman-dux/6", type: "vault", locked: false, pin: "given" })
+        feed({ version: "passman-dux/7", type: "vault", locked: false, pin: "given" })
         compare(svc.iconState, "green")
-        feed({ version: "passman-dux/6", type: "vault", locked: true, pin: "needed" })
+        feed({ version: "passman-dux/7", type: "vault", locked: true, pin: "needed" })
         compare(svc.iconState, "red")
         sock().__disconnect()
         tryVerify(() => !svc.brokerConnected)
@@ -132,21 +132,21 @@ TestCase {
 
     function test_notice_toasts_when_popup_closed() {
         waitConnected()
-        feed({ version: "passman-dux/6", type: "notice", code: "totp-failed" })
+        feed({ version: "passman-dux/7", type: "notice", code: "totp-failed" })
         compare(ToastService.errors.length, 1)
         compare(ToastService.errors[0], "One-time code not copied.")
-        feed({ version: "passman-dux/6", type: "notice", code: "otp-continued", item: "X" })
+        feed({ version: "passman-dux/7", type: "notice", code: "otp-continued", item: "X" })
         compare(ToastService.infos[ToastService.infos.length - 1], "One-time code filled for X")
     }
 
     function test_prompt_result_approved() {
         waitConnected()
-        feed({ version: "passman-dux/6", type: "prompt", id: "0123456789abcdef0123456789abcdef", item: "X", site: "https://x.example", pinRequired: false, overwrite: false, totp: false, jev: false, otp: false })
+        feed({ version: "passman-dux/7", type: "prompt", id: "0123456789abcdef0123456789abcdef", item: "X", site: "https://x.example", pinRequired: false, overwrite: false, totp: false, jev: false, otp: false })
         tryVerify(() => svc.prompt !== null)
         verify(svc.approve(""))
         compare(svc.promptPhase, "checking")
         svc.popupOpened()
-        feed({ version: "passman-dux/6", type: "prompt-result", id: "0123456789abcdef0123456789abcdef", result: "approved" })
+        feed({ version: "passman-dux/7", type: "prompt-result", id: "0123456789abcdef0123456789abcdef", result: "approved" })
         compare(svc.promptPhase, "result")
         compare(svc.promptResultText, "Approved")
         compare(svc.promptResultOk, true)
@@ -156,7 +156,7 @@ TestCase {
 
     function test_popup_close_denies_a_pending_prompt() {
         waitConnected()
-        feed({ version: "passman-dux/6", type: "prompt", id: "0123456789abcdef0123456789abcdef", item: "X", site: "https://x.example", pinRequired: false, overwrite: false, totp: false, jev: false, otp: false })
+        feed({ version: "passman-dux/7", type: "prompt", id: "0123456789abcdef0123456789abcdef", item: "X", site: "https://x.example", pinRequired: false, overwrite: false, totp: false, jev: false, otp: false })
         tryVerify(() => svc.prompt !== null)
         svc.popupOpened()
         svc.popupClosed()
@@ -178,7 +178,7 @@ TestCase {
         tryVerify(() => Sockets.last().connected)
         compare(svc.retryMs, 4000, "connect must not reset the backoff")
         compare(svc.helloDone, false)
-        feed({ version: "passman-dux/6", type: "hello" })
+        feed({ version: "passman-dux/7", type: "hello" })
         compare(svc.helloDone, true)
         compare(svc.retryMs, 1000, "a valid hello resets the backoff")
     }
@@ -208,9 +208,9 @@ TestCase {
     function test_new_prompt_clears_stale_notice() {
         waitConnected()
         svc.popupOpened()
-        feed({ version: "passman-dux/6", type: "notice", code: "otp-continued", item: "Old" })
+        feed({ version: "passman-dux/7", type: "notice", code: "otp-continued", item: "Old" })
         compare(svc.noticeText, "One-time code filled for Old")
-        feed({ version: "passman-dux/6", type: "prompt", id: "0123456789abcdef0123456789abcdef", item: "X", site: "https://x.example", pinRequired: false, overwrite: false, totp: false, jev: false, otp: false })
+        feed({ version: "passman-dux/7", type: "prompt", id: "0123456789abcdef0123456789abcdef", item: "X", site: "https://x.example", pinRequired: false, overwrite: false, totp: false, jev: false, otp: false })
         tryVerify(() => svc.prompt !== null)
         compare(svc.noticeText, "", "a new prompt clears the strip")
         svc.endPrompt()
@@ -222,8 +222,8 @@ TestCase {
     function test_notice_queue_flushes_on_close() {
         waitConnected()
         svc.popupOpened()
-        feed({ version: "passman-dux/6", type: "notice", code: "fill-done", item: "X", status: "filled" })
-        feed({ version: "passman-dux/6", type: "notice", code: "totp-copied", clearAfter: 30 })
+        feed({ version: "passman-dux/7", type: "notice", code: "fill-done", item: "X", status: "filled" })
+        feed({ version: "passman-dux/7", type: "notice", code: "totp-copied", clearAfter: 30 })
         compare(svc.noticeText, "Filled: X", "the first notice stays")
         compare(ToastService.infos.length, 0, "nothing is toasted while open")
         svc.popupClosed()
@@ -241,7 +241,7 @@ TestCase {
         svc.copyPassword("item-1")
         const copy = lastWrite("copy")
         verify(copy !== null)
-        feed({ version: "passman-dux/6", type: "explorer-error", id: copy.id, code: "no-password" })
+        feed({ version: "passman-dux/7", type: "explorer-error", id: copy.id, code: "no-password" })
         compare(svc.statusText, "No password in the vault")
         compare(svc.statusIsError, true)
         svc.popupClosed()
@@ -255,7 +255,7 @@ TestCase {
         svc.copyPassword("item-1")
         const copy = lastWrite("copy")
         verify(copy !== null)
-        feed({ version: "passman-dux/6", type: "copied", id: copy.id, clearAfter: 1 })
+        feed({ version: "passman-dux/7", type: "copied", id: copy.id, clearAfter: 1 })
         compare(svc.statusText, "Copied. Clears in 1 s.")
         compare(svc.statusIsError, false)
         tryVerify(() => svc.statusText === "", 2500)
@@ -267,12 +267,12 @@ TestCase {
     function test_result_while_closed_ends_prompt_and_toasts() {
         waitConnected()
         unlockVaultState()
-        feed({ version: "passman-dux/6", type: "prompt", id: "0123456789abcdef0123456789abcdef", item: "X", site: "https://x.example", pinRequired: false, overwrite: false, totp: false, jev: false, otp: false })
+        feed({ version: "passman-dux/7", type: "prompt", id: "0123456789abcdef0123456789abcdef", item: "X", site: "https://x.example", pinRequired: false, overwrite: false, totp: false, jev: false, otp: false })
         tryVerify(() => svc.prompt !== null)
         verify(svc.approve(""))
         compare(svc.promptPhase, "checking")
         compare(svc.openCount, 0)
-        feed({ version: "passman-dux/6", type: "prompt-result", id: "0123456789abcdef0123456789abcdef", result: "wrong-pin", retryAfter: 9 })
+        feed({ version: "passman-dux/7", type: "prompt-result", id: "0123456789abcdef0123456789abcdef", result: "wrong-pin", retryAfter: 9 })
         tryVerify(() => svc.prompt === null)
         compare(svc.promptPhase, "idle")
         compare(ToastService.errors[ToastService.errors.length - 1], "Wrong PIN. Try again in 9 s.")
@@ -311,7 +311,7 @@ TestCase {
 
         const lock = lastWrite("lock")
         verify(lock !== null)
-        compare(lock.version, "passman-dux/6")
+        compare(lock.version, "passman-dux/7")
         compare(svc.explorerId, "", "explorer dropped at once")
         compare(svc.explorerItems.length, 0, "item data dropped at once")
 
@@ -349,5 +349,92 @@ TestCase {
         verify(run !== null)
         compare(run.command[1], "lock")
         run.proc.__exit(0)
+    }
+
+    // ---- explorer TOTP and Sync -----------------------------------------
+
+    function itemRecord(id, hasTotp) {
+        return { id: id, type: "login", name: "Item " + id, user: "u" + id, folder: null, uris: [], hasPassword: true, hasTotp: hasTotp === true }
+    }
+
+    function openWith(items) {
+        svc.openExplorer()
+        tryVerify(() => svc.explorerId !== "")
+        feed({ version: "passman-dux/7", type: "explorer-items", id: svc.explorerId, items: items, done: true, hint: null })
+        tryVerify(() => !svc.explorerLoading)
+    }
+
+    function test_totp_request_reply_and_drop() {
+        waitConnected()
+        openWith([itemRecord("a", true)])
+        tryVerify(() => svc.explorerItems.length === 1)
+        svc.selectItem("a")
+        tryVerify(() => svc.totpRequestId !== "")
+        const tid = svc.totpRequestId
+        feed({ version: "passman-dux/7", type: "totp", id: tid, itemId: "a", code: "123456", period: 30, remaining: 18 })
+        compare(svc.totpCode, "123456")
+        compare(svc.totpPeriod, 30)
+        compare(svc.totpRemaining, 18)
+        compare(svc.totpItemId, "a")
+        // Leaving the detail drops the code like a revealed password.
+        svc.selectItem("")
+        compare(svc.totpCode, "")
+        compare(svc.totpPeriod, 0)
+        compare(svc.totpItemId, "")
+        svc.dropExplorer()
+    }
+
+    function test_totp_error_sets_status() {
+        waitConnected()
+        openWith([itemRecord("a", true)])
+        svc.selectItem("a")
+        tryVerify(() => svc.totpRequestId !== "")
+        feed({ version: "passman-dux/7", type: "explorer-error", id: svc.totpRequestId, code: "no-totp" })
+        compare(svc.totpCode, "")
+        compare(svc.statusText, "No one-time code in the vault")
+        compare(svc.statusIsError, true)
+        svc.selectItem("")
+        svc.dropExplorer()
+    }
+
+    function test_sync_flow_reopens_explorer() {
+        waitConnected()
+        openWith([itemRecord("a", false)])
+        const opens = () => sock().writes.filter(function (w) { return JSON.parse(w).type === "explorer-open" }).length
+        const before = opens()
+        svc.syncVault()
+        tryVerify(() => svc.syncId !== "")
+        const sid = svc.syncId
+        feed({ version: "passman-dux/7", type: "synced", id: sid })
+        tryVerify(() => opens() === before + 1)
+        compare(svc.syncId, "")
+        svc.dropExplorer()
+    }
+
+    function test_sync_error_sets_status() {
+        waitConnected()
+        openWith([itemRecord("a", false)])
+        svc.syncVault()
+        tryVerify(() => svc.syncId !== "")
+        feed({ version: "passman-dux/7", type: "explorer-error", id: svc.syncId, code: "sync-failed" })
+        compare(svc.syncId, "")
+        compare(svc.statusText, "Sync failed")
+        compare(svc.statusIsError, true)
+        svc.dropExplorer()
+    }
+
+    function test_totp_renews_at_period_end() {
+        waitConnected()
+        openWith([itemRecord("a", true)])
+        svc.selectItem("a")
+        const tid = svc.totpRequestId
+        const totpWrites = () => sock().writes.filter(function (w) { return JSON.parse(w).type === "totp" }).length
+        feed({ version: "passman-dux/7", type: "totp", id: tid, itemId: "a", code: "111111", period: 30, remaining: 1 })
+        const before = totpWrites()
+        // One second later the code is spent: the service asks again.
+        wait(1200)
+        tryVerify(() => totpWrites() > before)
+        svc.selectItem("")
+        svc.dropExplorer()
     }
 }

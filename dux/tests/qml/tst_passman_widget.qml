@@ -66,6 +66,11 @@ TestCase {
         property string revealedId: ""
         property string revealedPassword: ""
         property var revealedFields: ({})
+        property string totpCode: ""
+        property int totpPeriod: 0
+        property int totpRemaining: 0
+        property string totpItemId: ""
+        property string syncId: ""
         property var calls: []
         property int claimedSeq: -1
 
@@ -97,13 +102,18 @@ TestCase {
             revealedId = ""
             revealedPassword = ""
             revealedFields = ({})
+            totpCode = ""
+            totpPeriod = 0
+            totpRemaining = 0
+            totpItemId = ""
+            syncId = ""
             calls = []
             claimedSeq = -1
             explorerItems = [
-                { id: "a", type: "login", name: "Alpha", user: "ua", folder: "Work", uris: ["https://a.example", "https://a2.example"], hintMatch: true },
-                { id: "b", type: "login", name: "Beta", user: "ub", folder: null, uris: [] },
-                { id: "c", type: "note", name: "Gamma note", user: null, folder: null, uris: [] },
-                { id: "d", type: "login", name: "Delta", user: "ud", folder: null, uris: ["https://d.example"], hintMatch: false }
+                { id: "a", type: "login", name: "Alpha", user: "ua", folder: "Work", uris: ["https://a.example", "https://a2.example"], hintMatch: true, hasPassword: true, hasTotp: true },
+                { id: "b", type: "login", name: "Beta", user: "ub", folder: null, uris: [], hasPassword: true, hasTotp: false },
+                { id: "c", type: "note", name: "Gamma note", user: null, folder: null, uris: [], hasPassword: false, hasTotp: false },
+                { id: "d", type: "login", name: "Delta", user: "ud", folder: null, uris: ["https://d.example"], hintMatch: false, hasPassword: true, hasTotp: false }
             ]
         }
 
@@ -132,6 +142,8 @@ TestCase {
         function copyPassword(id) { calls = calls.concat([["copyPassword", id]]) }
         function copyField(id, index) { calls = calls.concat([["copyField", id, index]]) }
         function copyNotes(id) { calls = calls.concat([["copyNotes", id]]) }
+        function copyTotp(id) { calls = calls.concat([["copyTotp", id]]) }
+        function syncVault() { calls = calls.concat([["sync"]]) }
         function toggleReveal(id) {
             if (revealedId === id) { revealedId = ""; revealedPassword = "" }
             else calls = calls.concat([["reveal", id]])
@@ -305,10 +317,13 @@ TestCase {
         return found
     }
 
+    // Enter the list (Down from the search box) and open the item at `downs`
+    // with `e`; smart Enter on a login copies its password instead.
     function openItem(downs) {
+        key(Qt.Key_Down)
         for (let i = 0; i < downs; i++)
             key(Qt.Key_Down)
-        key(Qt.Key_Return)
+        key(Qt.Key_E)
         tryVerify(() => daemon.selectedId !== "")
         tryVerify(() => where() === "row:Name")
         tryVerify(() => daemon.details !== null)
@@ -389,6 +404,9 @@ TestCase {
     }
 
     function test_explorer_navigation_and_enter() {
+        // The first Down leaves the search box for the list without moving.
+        key(Qt.Key_Down)
+        compare(screen().hiIndex, 0)
         key(Qt.Key_Down)
         compare(screen().hiIndex, 1)
         key(Qt.Key_Down); key(Qt.Key_Down)
@@ -403,20 +421,99 @@ TestCase {
         compare(screen().hiIndex, 3)
         key(Qt.Key_Home)
         compare(screen().hiIndex, 0)
+        // Smart Enter on a login copies its password instead of opening it.
+        daemon.calls = []
         key(Qt.Key_Return)
+        tryVerify(() => daemon.calls.some(c => c[0] === "copyPassword" && c[1] === "a"))
+        compare(daemon.selectedId, "", "smart Enter on a login does not open it")
+        // `e` opens the item.
+        key(Qt.Key_E)
         compare(daemon.selectedId, "a")
         tryVerify(() => where() === "row:Name")
         compare(tc.leaked.length, 0, "navigation keys must not leak")
     }
 
+    function test_explorer_smart_enter_opens_note() {
+        // Item c is a note: smart Enter opens it instead of copying.
+        key(Qt.Key_Down)
+        key(Qt.Key_Down)
+        key(Qt.Key_Down)
+        compare(screen().filtered[screen().hiIndex].id, "c")
+        key(Qt.Key_Return)
+        tryVerify(() => daemon.selectedId === "c")
+        daemon.selectedId = ""
+    }
+
     function test_explorer_ctrl_c_and_ctrl_u() {
         key(Qt.Key_Down)
         key(Qt.Key_C, Qt.ControlModifier)
-        tryVerify(() => daemon.calls.some(c => c[0] === "copyPassword" && c[1] === "b"))
+        tryVerify(() => daemon.calls.some(c => c[0] === "copyPassword" && c[1] === "a"))
         key(Qt.Key_U, Qt.ControlModifier)
-        tryVerify(() => daemon.calls.some(c => c[0] === "text" && c[1] === "ub"))
+        tryVerify(() => daemon.calls.some(c => c[0] === "text" && c[1] === "ua"))
     }
 
+    function test_explorer_list_shortcuts() {
+        // Down enters the list at Alpha (a): y/u/m all act on it.
+        key(Qt.Key_Down)
+        daemon.calls = []
+        key(Qt.Key_Y)
+        tryVerify(() => daemon.calls.some(c => c[0] === "copyPassword" && c[1] === "a"))
+        key(Qt.Key_U)
+        tryVerify(() => daemon.calls.some(c => c[0] === "text" && c[1] === "ua"))
+        key(Qt.Key_M)
+        tryVerify(() => daemon.calls.some(c => c[0] === "copyTotp" && c[1] === "a"))
+        key(Qt.Key_L)
+        tryVerify(() => daemon.calls.some(c => c[0] === "lock"))
+        key(Qt.Key_R)
+        tryVerify(() => daemon.calls.some(c => c[0] === "sync"))
+    }
+
+    function test_explorer_folder_drawer_filters() {
+        compare(screen().filtered.length, 4)
+        // `f` opens the Folders drawer; it lists All folders and Work.
+        key(Qt.Key_Down)
+        key(Qt.Key_F)
+        tryVerify(() => screen().openGroup === "folders")
+        tryVerify(() => screen().currentOptions.length === 2)
+        // Cursor down to the Work option and apply it with Enter.
+        key(Qt.Key_Down)
+        key(Qt.Key_Return)
+        tryVerify(() => screen().filterFolder === "Work")
+        compare(screen().filtered.length, 1)
+        compare(screen().filtered[0].id, "a")
+        // `f` again opens, Enter on "All folders" clears it.
+        key(Qt.Key_F)
+        tryVerify(() => screen().openGroup === "folders")
+        key(Qt.Key_Return)
+        tryVerify(() => screen().filterFolder === "")
+        compare(screen().filtered.length, 4)
+    }
+
+    function test_explorer_type_drawer_and_cycle() {
+        key(Qt.Key_Down)
+        key(Qt.Key_T)
+        tryVerify(() => screen().openGroup === "types")
+        // All types, Login, Secure Note.
+        key(Qt.Key_Down); key(Qt.Key_Down)
+        key(Qt.Key_Return)
+        tryVerify(() => screen().filterType === "note")
+        compare(screen().filtered.length, 1)
+        compare(screen().filtered[0].id, "c")
+        // Left/Right cycle the type filter.
+        key(Qt.Key_Right)
+        tryVerify(() => screen().filterType === "")
+        key(Qt.Key_Left)
+        tryVerify(() => screen().filterType === "note")
+    }
+
+    function test_explorer_escape_closes_drawer_first() {
+        key(Qt.Key_Down)
+        key(Qt.Key_F)
+        tryVerify(() => screen().openGroup === "folders")
+        key(Qt.Key_Escape)
+        compare(screen().openGroup, "", "first Escape closes the drawer")
+        compare(tc.closes, 0)
+    }
     function test_site_chip_filters_and_backspace_removes_it() {
         daemon.explorerHint = "https://a.example"
         daemon.siteEnabled = true
@@ -442,7 +539,9 @@ TestCase {
 
     function test_details_rows_reveal_copy_and_text_mode() {
         openItem(0)
-        const expected = ["Name", "Username", "URI 1", "URI 2", "Folder", "Password", "Notes", "PIN"]
+        // Login with a one-time code: name, username, password, code, URIs,
+        // folder, notes, then the custom fields.
+        const expected = ["Name", "Username", "Password", "Verification Code", "URI 1", "URI 2", "Folder", "Notes", "PIN"]
         for (let i = 0; i < expected.length; i++) {
             compare(where(), "row:" + expected[i])
             if (i < expected.length - 1)
@@ -451,16 +550,16 @@ TestCase {
         // Last row: Enter copies the custom field through the broker.
         key(Qt.Key_Return)
         tryVerify(() => daemon.calls.some(c => c[0] === "copyField" && c[1] === "a" && c[2] === 0))
-        // Back to Password: Enter copies through the broker, R reveals.
-        for (let i = 0; i < 2; i++)
+        // Back to Password: Enter copies through the broker, V reveals.
+        for (let i = 0; i < 6; i++)
             key(Qt.Key_Up)
         compare(where(), "row:Password")
         key(Qt.Key_Return)
         tryVerify(() => daemon.calls.some(c => c[0] === "copyPassword" && c[1] === "a"))
-        key(Qt.Key_R)
+        key(Qt.Key_V)
         tryVerify(() => daemon.calls.some(c => c[0] === "reveal" && c[1] === "a"))
         // Name row is a plain local copy.
-        for (let i = 0; i < 5; i++)
+        for (let i = 0; i < 2; i++)
             key(Qt.Key_Up)
         compare(where(), "row:Name")
         key(Qt.Key_Return)
@@ -474,9 +573,26 @@ TestCase {
         compare(tc.escapes, 0)
     }
 
+    function test_details_shortcut_keys_copy() {
+        openItem(0)
+        daemon.calls = []
+        // y and p copy the password from anywhere on the detail screen.
+        key(Qt.Key_Y)
+        tryVerify(() => daemon.calls.some(c => c[0] === "copyPassword" && c[1] === "a"))
+        daemon.calls = []
+        key(Qt.Key_U)
+        tryVerify(() => daemon.calls.some(c => c[0] === "text" && c[1] === "ua"))
+        daemon.calls = []
+        key(Qt.Key_M)
+        tryVerify(() => daemon.calls.some(c => c[0] === "copyTotp" && c[1] === "a"))
+        // q goes back.
+        key(Qt.Key_Q)
+        compare(daemon.selectedId, "")
+    }
+
     function test_details_hidden_secret_cannot_enter_text_mode() {
         openItem(0)
-        for (let i = 0; i < 5; i++)
+        for (let i = 0; i < 2; i++)
             key(Qt.Key_Down)
         compare(where(), "row:Password")
         key(Qt.Key_Space)
@@ -536,7 +652,7 @@ TestCase {
         compare(widget.view, "explorer")
         tryVerify(() => widget.popoutHeight > 0)
         const pad = PopoutMetrics.contentPadding * 2
-        compare(widget.popoutHeight, Math.min(pop.implicitHeight + pad, Math.round(640 * 1.0)))
+        compare(widget.popoutHeight, Math.min(pop.implicitHeight + pad, Math.round(720 * 1.0)))
         daemon.prompt = { id: "0123456789abcdef0123456789abcdef", item: "X", site: "https://x.example", embeddedIn: null, pinRequired: true, overwrite: false, totp: false, jev: false, otp: false }
         daemon.promptSeq++
         tryVerify(() => widget.view === "approve")
@@ -548,7 +664,7 @@ TestCase {
         const line = byName("passmanResult")
         const bottom = line.mapToItem(null, 0, line.height).y
         verify(bottom <= widget.popoutHeight, "result bottom " + bottom + " within " + widget.popoutHeight)
-        compare(widget.popoutHeight, Math.min(pop.implicitHeight + pad, Math.round(640 * 1.0)))
+        compare(widget.popoutHeight, Math.min(pop.implicitHeight + pad, Math.round(720 * 1.0)))
         daemon.prompt = null
         daemon.promptPhase = "idle"
     }
@@ -601,7 +717,9 @@ TestCase {
 
     // P2: the panel height must include the popout padding and follow both the
     // approval result and the notice strip as they appear and disappear.
-    function test_popout_height_includes_strip_and_result() {
+    // The notice is an overlay: it appears 10px above the bottom without
+    // changing the panel height, and the result line stays inside.
+    function test_notice_overlay_and_result_height() {
         const pad = PopoutMetrics.contentPadding * 2
         daemon.prompt = { id: "0123456789abcdef0123456789abcdef", item: "X", site: "https://x.example", embeddedIn: null, pinRequired: true, overwrite: false, totp: false, jev: false, otp: false }
         daemon.promptSeq++
@@ -610,23 +728,29 @@ TestCase {
         daemon.promptResultText = "Approved"
         daemon.promptResultOk = true
         tryVerify(() => byName("passmanResult") !== null && byName("passmanResult").visible)
+        const before = pop.implicitHeight
 
         daemon.noticeText = "Filled: X"
         daemon.noticeLevel = "info"
-        tryVerify(() => pop.implicitHeight > 0)
-        const withStrip = pop.implicitHeight
-        verify(widget.popoutHeight >= withStrip + pad, "height " + widget.popoutHeight + " >= " + (withStrip + pad))
+        tryVerify(() => byName("passmanNotice") !== null && byName("passmanNotice").visible)
+        compare(pop.implicitHeight, before, "the overlay does not change the content height")
         const line = byName("passmanResult")
         const bottom = line.mapToItem(null, 0, line.height).y
         verify(bottom <= widget.popoutHeight, "result bottom " + bottom + " within " + widget.popoutHeight)
+        verify(widget.popoutHeight >= before + pad)
 
         daemon.noticeText = ""
-        tryVerify(() => pop.implicitHeight < withStrip)
-        const without = pop.implicitHeight
-        verify(widget.popoutHeight >= without + pad, "shrunk height " + widget.popoutHeight + " >= " + (without + pad))
-        verify(widget.popoutHeight < withStrip + pad, "height shrinks back with the strip")
+        tryVerify(() => byName("passmanNotice") === null || !byName("passmanNotice").visible)
         daemon.prompt = null
         daemon.promptPhase = "idle"
+    }
+
+    // The bar pill carries a corner badge with a distinct glyph per state.
+    function test_bar_pill_badge() {
+        const item = widget.horizontalBarPill.createObject(null)
+        verify(item !== null)
+        compare(item.width > 0, true)
+        item.destroy()
     }
 
     // The header lock icon is shown while connected and unlocked, and its

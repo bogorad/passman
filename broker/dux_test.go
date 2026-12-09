@@ -206,11 +206,11 @@ func TestDuxHelloThenVaultOnConnectAndChange(t *testing.T) {
 func TestDuxRejectsBadHello(t *testing.T) {
 	for name, line := range map[string]string{
 		"wrong version":  `{"version":"passman-dux/4","type":"hello","clipboardClear":30}`,
-		"wrong type":     `{"version":"passman-dux/6","type":"state","clipboardClear":30}`,
-		"bad clear":      `{"version":"passman-dux/6","type":"hello","clipboardClear":42}`,
-		"missing clear":  `{"version":"passman-dux/6","type":"hello"}`,
-		"extra field":    `{"version":"passman-dux/6","type":"hello","clipboardClear":30,"x":1}`,
-		"duplicate key":  `{"version":"passman-dux/6","type":"hello","clipboardClear":30,"clipboardClear":30}`,
+		"wrong type":     `{"version":"passman-dux/7","type":"state","clipboardClear":30}`,
+		"bad clear":      `{"version":"passman-dux/7","type":"hello","clipboardClear":42}`,
+		"missing clear":  `{"version":"passman-dux/7","type":"hello"}`,
+		"extra field":    `{"version":"passman-dux/7","type":"hello","clipboardClear":30,"x":1}`,
+		"duplicate key":  `{"version":"passman-dux/7","type":"hello","clipboardClear":30,"clipboardClear":30}`,
 		"not json":       `hello`,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -293,20 +293,20 @@ func TestDuxDeny(t *testing.T) {
 
 func TestDuxAnswerLineValidation(t *testing.T) {
 	id := strings.Repeat("a", 32)
-	answer := `{"version":"passman-dux/6","type":"answer","id":"` + id + `","approved":true}`
-	base := `{"version":"passman-dux/6","type":"answer","id":"` + id + `","approved":false`
+	answer := `{"version":"passman-dux/7","type":"answer","id":"` + id + `","approved":true}`
+	base := `{"version":"passman-dux/7","type":"answer","id":"` + id + `","approved":false`
 	cases := map[string]string{
-		"pin not six":       `{"version":"passman-dux/6","type":"answer","id":"` + id + `","approved":true,"pin":"12345a"}`,
-		"bad pin number":    `{"version":"passman-dux/6","type":"answer","id":"` + id + `","approved":true,"pin":123456}`,
+		"pin not six":       `{"version":"passman-dux/7","type":"answer","id":"` + id + `","approved":true,"pin":"12345a"}`,
+		"bad pin number":    `{"version":"passman-dux/7","type":"answer","id":"` + id + `","approved":true,"pin":123456}`,
 		"pin on deny":       base + `,"pin":"123456"}`,
 		"unknown field":     base + `,"extra":1}`,
 		"duplicate key":     base + `,"approved":true}`,
-		"wrong type":        `{"version":"passman-dux/6","type":"answer","id":"` + id + `","approved":"yes"}`,
+		"wrong type":        `{"version":"passman-dux/7","type":"answer","id":"` + id + `","approved":"yes"}`,
 		"trailing data":     answer + ` {}`,
 		"bad version":       `{"version":"x","type":"answer","id":"` + id + `","approved":false}`,
-		"bad id":            `{"version":"passman-dux/6","type":"answer","id":"ZZ","approved":false}`,
+		"bad id":            `{"version":"passman-dux/7","type":"answer","id":"ZZ","approved":false}`,
 		"not json":          `hello`,
-		"missing field":     `{"version":"passman-dux/6","type":"answer","id":"` + id + `"}`,
+		"missing field":     `{"version":"passman-dux/7","type":"answer","id":"` + id + `"}`,
 		"oversize":          base + `,"pad":"` + strings.Repeat("x", 5000) + `"}`,
 	}
 	for name, line := range cases {
@@ -511,8 +511,8 @@ func TestDuxSettingsUpdatesClear(t *testing.T) {
 	if got := h.d.ClipboardClear(); got != 30 {
 		t.Fatalf("initial clear %d", got)
 	}
-	c.send(`{"version":"passman-dux/6","type":"settings","clipboardClear":120}`)
+	c.send(`{"version":"passman-dux/7","type":"settings","clipboardClear":120}`)
 	waitFor(t, func() bool { return h.d.ClipboardClear() == 120 })
-	c.send(`{"version":"passman-dux/6","type":"settings","clipboardClear":7}`)
+	c.send(`{"version":"passman-dux/7","type":"settings","clipboardClear":7}`)
 	c.expectClosed()
 }

@@ -23,8 +23,8 @@ const plain = o => (o === null ? null : JSON.parse(JSON.stringify(o)));
 
 // ---- ids and version -----------------------------------------------------
 
-check("VERSION is passman-dux/6", () => {
-  assert.strictEqual(L.VERSION, "passman-dux/6");
+check("VERSION is passman-dux/7", () => {
+  assert.strictEqual(L.VERSION, "passman-dux/7");
 });
 
 check("newId is 32 lowercase hex with crypto", () => {
@@ -116,35 +116,35 @@ check("connectionText for every state", () => {
 
 // ---- builders ------------------------------------------------------------
 
-check("builders produce passman-dux/6 Dux lines", () => {
-  assert.deepStrictEqual(plain(L.buildHello(30)), { version: "passman-dux/6", type: "hello", clipboardClear: 30 });
-  assert.deepStrictEqual(plain(L.buildSettings(0)), { version: "passman-dux/6", type: "settings", clipboardClear: 0 });
-  assert.deepStrictEqual(plain(L.buildRefresh()), { version: "passman-dux/6", type: "refresh" });
-  assert.deepStrictEqual(plain(L.buildLock()), { version: "passman-dux/6", type: "lock" });
+check("builders produce passman-dux/7 Dux lines", () => {
+  assert.deepStrictEqual(plain(L.buildHello(30)), { version: "passman-dux/7", type: "hello", clipboardClear: 30 });
+  assert.deepStrictEqual(plain(L.buildSettings(0)), { version: "passman-dux/7", type: "settings", clipboardClear: 0 });
+  assert.deepStrictEqual(plain(L.buildRefresh()), { version: "passman-dux/7", type: "refresh" });
+  assert.deepStrictEqual(plain(L.buildLock()), { version: "passman-dux/7", type: "lock" });
   assert.deepStrictEqual(plain(L.buildAnswer("0123456789abcdef0123456789abcdef", true, "123456")),
-    { version: "passman-dux/6", type: "answer", id: "0123456789abcdef0123456789abcdef", approved: true, pin: "123456" });
+    { version: "passman-dux/7", type: "answer", id: "0123456789abcdef0123456789abcdef", approved: true, pin: "123456" });
   assert.deepStrictEqual(plain(L.buildAnswer("0123456789abcdef0123456789abcdef", false)),
-    { version: "passman-dux/6", type: "answer", id: "0123456789abcdef0123456789abcdef", approved: false });
+    { version: "passman-dux/7", type: "answer", id: "0123456789abcdef0123456789abcdef", approved: false });
   assert.deepStrictEqual(plain(L.buildExplorerOpen("0123456789abcdef0123456789abcdef")),
-    { version: "passman-dux/6", type: "explorer-open", id: "0123456789abcdef0123456789abcdef" });
-  assert.deepStrictEqual(plain(L.buildExplorerClose()), { version: "passman-dux/6", type: "explorer-close" });
+    { version: "passman-dux/7", type: "explorer-open", id: "0123456789abcdef0123456789abcdef" });
+  assert.deepStrictEqual(plain(L.buildExplorerClose()), { version: "passman-dux/7", type: "explorer-close" });
   assert.deepStrictEqual(plain(L.buildItemDetails("0123456789abcdef0123456789abcdef", "u")),
-    { version: "passman-dux/6", type: "item-details", id: "0123456789abcdef0123456789abcdef", itemId: "u" });
+    { version: "passman-dux/7", type: "item-details", id: "0123456789abcdef0123456789abcdef", itemId: "u" });
   assert.deepStrictEqual(plain(L.buildPassword("0123456789abcdef0123456789abcdef", "u")),
-    { version: "passman-dux/6", type: "password", id: "0123456789abcdef0123456789abcdef", itemId: "u" });
+    { version: "passman-dux/7", type: "password", id: "0123456789abcdef0123456789abcdef", itemId: "u" });
   assert.deepStrictEqual(plain(L.buildField("0123456789abcdef0123456789abcdef", "u", 2)),
-    { version: "passman-dux/6", type: "field", id: "0123456789abcdef0123456789abcdef", itemId: "u", index: 2 });
+    { version: "passman-dux/7", type: "field", id: "0123456789abcdef0123456789abcdef", itemId: "u", index: 2 });
   assert.deepStrictEqual(plain(L.buildCopy("0123456789abcdef0123456789abcdef", "u", "password")),
-    { version: "passman-dux/6", type: "copy", id: "0123456789abcdef0123456789abcdef", itemId: "u", what: "password" });
+    { version: "passman-dux/7", type: "copy", id: "0123456789abcdef0123456789abcdef", itemId: "u", what: "password" });
   assert.deepStrictEqual(plain(L.buildCopy("0123456789abcdef0123456789abcdef", "u", "field", 3)),
-    { version: "passman-dux/6", type: "copy", id: "0123456789abcdef0123456789abcdef", itemId: "u", what: "field", index: 3 });
-  assert.strictEqual(L.encode(L.buildRefresh()), '{"version":"passman-dux/6","type":"refresh"}\n');
-  assert.strictEqual(L.encode(L.buildLock()), '{"version":"passman-dux/6","type":"lock"}\n');
+    { version: "passman-dux/7", type: "copy", id: "0123456789abcdef0123456789abcdef", itemId: "u", what: "field", index: 3 });
+  assert.strictEqual(L.encode(L.buildRefresh()), '{"version":"passman-dux/7","type":"refresh"}\n');
+  assert.strictEqual(L.encode(L.buildLock()), '{"version":"passman-dux/7","type":"lock"}\n');
 });
 
 // ---- parser --------------------------------------------------------------
 
-const V = "passman-dux/6";
+const V = "passman-dux/7";
 const id = "0123456789abcdef0123456789abcdef";
 const line = o => JSON.stringify(Object.assign({ version: V }, o));
 
@@ -294,8 +294,10 @@ check("hintText, subtitle, glyphs and tags", () => {
   assert.strictEqual(L.itemSubtitle({ user: null, uris: ["https://x.example/a"], folder: "F" }), "x.example");
   assert.strictEqual(L.itemSubtitle({ user: null, uris: [], folder: "F" }), "F");
   assert.strictEqual(L.itemSubtitle({ user: null, uris: [], folder: null }), "");
-  assert.strictEqual(L.typeGlyph("login"), "person");
-  assert.strictEqual(L.typeGlyph("note"), "note");
+  assert.strictEqual(L.typeGlyph("login"), "\uF030B");
+  assert.strictEqual(L.typeGlyph("note"), "\uF0219");
+  assert.strictEqual(L.typeLabel("login"), "Login");
+  assert.strictEqual(L.typeLabel("note"), "Secure Note");
   assert.strictEqual(L.folderTag({ folder: "Work" }), "Work");
   assert.strictEqual(L.folderTag({ folder: null }), "");
   assert.strictEqual(L.siteTag({ hintMatch: true }), "Site");
@@ -311,9 +313,11 @@ check("sortItems is case-insensitive and does not mutate", () => {
 
 check("detailRows: login order, note, and details not loaded", () => {
   const rows = Array.from(L.detailRows("login", 2, 2, true), r => r.kind + ":" + r.index);
-  assert.deepStrictEqual(rows, ["name:0", "user:0", "uri:0", "uri:1", "folder:0", "password:0", "notes:0", "field:0", "field:1"]);
+  assert.deepStrictEqual(rows, ["name:0", "user:0", "password:0", "uri:0", "uri:1", "folder:0", "notes:0", "field:0", "field:1"]);
+  const withTotp = Array.from(L.detailRows("login", 1, 0, false, true), r => r.kind);
+  assert.deepStrictEqual(withTotp, ["name", "user", "password", "totp", "uri", "folder"]);
   assert.deepStrictEqual(Array.from(L.detailRows("note", 0, 1, true), r => r.kind + ":" + r.index), ["name:0", "folder:0", "notes:0", "field:0"]);
-  assert.deepStrictEqual(Array.from(L.detailRows("login", 0, 0, false), r => r.kind), ["name", "user", "folder", "password"]);
+  assert.deepStrictEqual(Array.from(L.detailRows("login", 0, 0, false), r => r.kind), ["name", "user", "password", "folder"]);
 });
 
 check("fieldLabel: name, or position for an unnamed field", () => {
@@ -340,6 +344,64 @@ check("stepIndex and clampIndex", () => {
   assert.strictEqual(L.clampIndex(-2, 3), 0);
   assert.strictEqual(L.clampIndex(0, 0), -1);
   assert.strictEqual(L.clampIndex(NaN, 3), 0);
+});
+
+check("errorText for no-totp and sync-failed", () => {
+  assert.strictEqual(L.errorText("no-totp"), "No one-time code in the vault");
+  assert.strictEqual(L.errorText("sync-failed"), "Sync failed");
+  assert.ok(L.EXPLORER_ERROR_CODES.indexOf("no-totp") >= 0);
+  assert.ok(L.EXPLORER_ERROR_CODES.indexOf("sync-failed") >= 0);
+});
+
+check("formatCode splits six and eight digit codes", () => {
+  assert.strictEqual(L.formatCode("123456"), "123 456");
+  assert.strictEqual(L.formatCode("12345678"), "1234 5678");
+  assert.strictEqual(L.formatCode("12345"), "12345");
+  assert.strictEqual(L.formatCode(null), "");
+});
+
+check("folderList, filterVault by folder and type", () => {
+  const list = [
+    { id: "1", type: "login", name: "A", user: "u", folder: "Work", uris: [] },
+    { id: "2", type: "note", name: "B", user: null, folder: "Work", uris: [] },
+    { id: "3", type: "login", name: "C", user: null, folder: null, uris: [] }
+  ];
+  assert.deepStrictEqual(Array.from(L.folderList(list)), ["Work"]);
+  assert.deepStrictEqual(Array.from(L.filterVault(list, "", false, "Work", ""), i => i.id), ["1", "2"]);
+  assert.deepStrictEqual(Array.from(L.filterVault(list, "", false, "", "login"), i => i.id), ["1", "3"]);
+  assert.deepStrictEqual(Array.from(L.filterVault(list, "", false, "Work", "note"), i => i.id), ["2"]);
+  assert.deepStrictEqual(Array.from(L.filterVault(list, "c", false, "", ""), i => i.id), ["3"]);
+});
+
+check("buildTotp and buildSync", () => {
+  assert.deepStrictEqual(plain(L.buildTotp("0123456789abcdef0123456789abcdef", "u")),
+    { version: "passman-dux/7", type: "totp", id: "0123456789abcdef0123456789abcdef", itemId: "u" });
+  assert.deepStrictEqual(plain(L.buildSync("0123456789abcdef0123456789abcdef")),
+    { version: "passman-dux/7", type: "sync", id: "0123456789abcdef0123456789abcdef" });
+});
+
+check("parse totp and synced", () => {
+  const t = L.parseBrokerLine(line({ type: "totp", id, itemId: "u", code: "123456", period: 30, remaining: 18 }));
+  assert.deepStrictEqual(plain(t), { type: "totp", id, itemId: "u", code: "123456", period: 30, remaining: 18 });
+  assert.strictEqual(L.parseBrokerLine(line({ type: "totp", id, itemId: "u", code: "123456", period: 0, remaining: 1 })), null);
+  assert.strictEqual(L.parseBrokerLine(line({ type: "totp", id, itemId: "u", code: "123456", period: 30, remaining: -1 })), null);
+  assert.strictEqual(L.parseBrokerLine(line({ type: "totp", id, itemId: "u", code: "123456", period: 30 })), null);
+  assert.deepStrictEqual(plain(L.parseBrokerLine(line({ type: "synced", id }))), { type: "synced", id });
+  assert.strictEqual(L.parseBrokerLine(line({ type: "synced", id: "x" })), null);
+});
+
+check("explorer items carry hasPassword and hasTotp flags", () => {
+  const a = L.parseBrokerLine(line({ type: "explorer-items", id, done: true, hint: null, items: [
+    { id: "1", name: "P", type: "login", user: "u", folder: null, uris: [], hasPassword: true, hasTotp: true },
+    { id: "2", name: "N", type: "note", user: null, folder: null, uris: [], hasPassword: false, hasTotp: false }
+  ] }));
+  assert.strictEqual(a.items[0].hasPassword, true);
+  assert.strictEqual(a.items[0].hasTotp, true);
+  assert.strictEqual(a.items[1].hasPassword, false);
+  assert.strictEqual(a.items[1].hasTotp, false);
+  assert.strictEqual(L.parseBrokerLine(line({ type: "explorer-items", id, done: true, hint: null, items: [
+    { id: "3", name: "X", hasPassword: "yes" }
+  ] })).items.length, 0, "a bad flag drops that item");
 });
 
 console.log(count + " checks passed");

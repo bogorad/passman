@@ -30,7 +30,7 @@ for the command contract and its limits.
 ## Dux plugin
 
 The [Dux plugin](dux/README.md) is a separate front end. It holds only the
-view, the keyboard model and the socket client for `passman-dux/6`. Dux does
+view, the keyboard model and the socket client for `passman-dux/7`. Dux does
 not read the vault; the broker does. Dux runs only `rbw unlock`, when the user
 clicks the red icon.
 
@@ -54,6 +54,17 @@ project (each starts with a source comment):
 | [`dux/screens/ExplorerScreen.qml`](dux/screens/ExplorerScreen.qml) | `Panel.qml` (explorer view) |
 | [`dux/screens/DetailScreen.qml`](dux/screens/DetailScreen.qml) | `Panel.qml` (detail view) |
 | [`dux/screens/StatusScreen.qml`](dux/screens/StatusScreen.qml) | `Panel.qml` (empty and status overlays) |
+| [`dux/components/QuickBar.qml`](dux/components/QuickBar.qml) | `Panel.qml` (quick bar) |
+| [`dux/components/FilterTile.qml`](dux/components/FilterTile.qml) | `VaultFilterButton` |
+| [`dux/components/kit/Style.qml`](dux/components/kit/Style.qml) | `DmsUi/Style.qml` |
+| [`dux/components/kit/DmsColor.qml`](dux/components/kit/DmsColor.qml) | `DmsUi/DmsColor.qml` |
+| [`dux/components/kit/Border.qml`](dux/components/kit/Border.qml) | `DmsUi/Border.qml` |
+| [`dux/components/kit/BorderSurface.qml`](dux/components/kit/BorderSurface.qml) | `DmsUi/BorderSurface.qml` |
+| [`dux/components/kit/PanelActionButton.qml`](dux/components/kit/PanelActionButton.qml) | `DmsUi/PanelActionButton.qml` |
+| [`dux/components/kit/PanelSectionHeader.qml`](dux/components/kit/PanelSectionHeader.qml) | `DmsUi/PanelSectionHeader.qml` |
+| [`dux/components/kit/PanelSeparator.qml`](dux/components/kit/PanelSeparator.qml) | `DmsUi/PanelSeparator.qml` |
+| [`dux/components/kit/PanelToolTip.qml`](dux/components/kit/PanelToolTip.qml) | `DmsUi/PanelToolTip.qml` |
+| [`dux/components/kit/Button.qml`](dux/components/kit/Button.qml) | `DmsUi/Button.qml` |
 
 No `bw` command logic and no Rust helper code was taken. The full MIT text and
 the file list are in [`dux/THIRD-PARTY-NOTICES.md`](dux/THIRD-PARTY-NOTICES.md).

@@ -1,10 +1,9 @@
-// Derived from coldi1337/dms-bitwarden-cli@fae8cc8 Panel.qml list delegate (~3527-3800) (MIT). See dux/THIRD-PARTY-NOTICES.md.
-// One list row of the vault explorer: a type glyph, the name, a subtitle
-// (username, else the first URI host, else the folder), a folder tag and a
-// "Site" tag when the broker matched the item to the site hint.
+// Derived from coldi1337/dms-bitwarden-cli@fae8cc8 Panel.qml list delegate (MIT). See dux/THIRD-PARTY-NOTICES.md.
+// One list row: a type glyph, the name, the user (or type) with the folder, and
+// the copy actions that show on hover or selection.
 import QtQuick
 import qs.Common
-import qs.DCommon.Widgets
+import "./kit"
 import "../PassmanProtocol.js" as Logic
 
 Item {
@@ -15,16 +14,28 @@ Item {
     property int rowIndex: 0
 
     signal activated()
+    signal copyPassword()
+    signal copyUser()
+    signal copyTotp()
 
     readonly property bool hovered: mouse.containsMouse
-    implicitHeight: content.implicitHeight + Theme.spacingS * 2
+    readonly property string glyphFont: "Symbols Nerd Font"
+    readonly property bool actionsShown: row.hovered || row.selected
+    readonly property string subtitle: {
+        if (!row.item)
+            return "";
+        return (row.item.user && row.item.user !== "") ? row.item.user : Logic.typeLabel(row.item.type);
+    }
+
+    implicitHeight: Style.space(64)
     width: parent ? parent.width : 0
 
     Rectangle {
         anchors.fill: parent
-        radius: Theme.cornerRadius
-        color: row.selected ? Theme.withAlpha(Theme.primary, 0.18) : row.hovered ? Theme.surfaceTextHover : "transparent"
-        border.width: row.selected ? 2 : 0
+        radius: Style.cornerRadius
+        color: row.selected ? Theme.withAlpha(Theme.primary, 0.20)
+            : row.hovered ? Theme.withAlpha(Theme.primary, 0.12) : "transparent"
+        border.width: row.selected ? 1 : 0
         border.color: Theme.primary
     }
 
@@ -35,85 +46,106 @@ Item {
         onClicked: row.activated()
     }
 
-    Row {
-        id: content
-        anchors.fill: parent
-        anchors.leftMargin: Theme.spacingS
-        anchors.rightMargin: Theme.spacingS
-        anchors.topMargin: Theme.spacingS
-        anchors.bottomMargin: Theme.spacingS
-        spacing: Theme.spacingS
+    Text {
+        id: typeIcon
+        anchors.left: parent.left
+        anchors.leftMargin: Style.space(10)
+        anchors.verticalCenter: parent.verticalCenter
+        text: row.item ? Logic.typeGlyph(row.item.type) : ""
+        color: Theme.surfaceVariantText
+        font.family: row.glyphFont
+        font.pixelSize: Style.space(20)
+    }
 
-        DIcon {
-            anchors.verticalCenter: parent.verticalCenter
-            name: Logic.typeGlyph(row.item ? row.item.type : "login")
-            size: Theme.fontSizeLarge
-            color: Theme.surfaceVariantText
-        }
+    Column {
+        id: textColumn
+        anchors.left: typeIcon.right
+        anchors.leftMargin: Style.space(10)
+        anchors.right: actions.left
+        anchors.rightMargin: Style.space(8)
+        anchors.verticalCenter: parent.verticalCenter
+        spacing: 2
 
-        Column {
-            anchors.verticalCenter: parent.verticalCenter
-            width: parent.width - parent.spacing - Theme.fontSizeLarge - tags.width - parent.spacing
-            spacing: 2
-
-            StyledText {
-                width: parent.width
-                elide: Text.ElideRight
-                textFormat: Text.PlainText
-                font.pixelSize: Theme.fontSizeMedium
-                color: Theme.surfaceText
-                text: row.item ? row.item.name : ""
-            }
-
-            StyledText {
-                width: parent.width
-                elide: Text.ElideRight
-                textFormat: Text.PlainText
-                font.pixelSize: Theme.fontSizeSmall
-                color: Theme.surfaceVariantText
-                text: Logic.itemSubtitle(row.item)
-                visible: text !== ""
-            }
+        Text {
+            width: parent.width
+            elide: Text.ElideRight
+            textFormat: Text.PlainText
+            text: row.item ? row.item.name : ""
+            color: Theme.surfaceText
+            font.family: Style.font.family
+            font.pixelSize: Style.font.body
+            font.bold: true
         }
 
         Row {
-            id: tags
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: Theme.spacingXS
+            width: parent.width
+            spacing: Style.space(6)
 
-            Rectangle {
-                visible: Logic.folderTag(row.item) !== ""
-                implicitHeight: folderLabel.implicitHeight + 4
-                implicitWidth: folderLabel.implicitWidth + Theme.spacingS
-                radius: Theme.cornerRadius
-                color: Theme.withAlpha(Theme.surfaceVariantText, 0.18)
-
-                StyledText {
-                    id: folderLabel
-                    anchors.centerIn: parent
-                    textFormat: Text.PlainText
-                    font.pixelSize: Theme.fontSizeSmall
-                    color: Theme.surfaceVariantText
-                    text: Logic.folderTag(row.item)
-                }
+            Text {
+                visible: row.item && row.item.hintMatch === true
+                textFormat: Text.PlainText
+                text: "\uF0320 Suggested"
+                color: Theme.primary
+                font.family: row.glyphFont
+                font.pixelSize: Style.font.caption
+                font.bold: true
             }
 
-            Rectangle {
-                visible: Logic.siteTag(row.item) !== ""
-                implicitHeight: siteLabel.implicitHeight + 4
-                implicitWidth: siteLabel.implicitWidth + Theme.spacingS
-                radius: Theme.cornerRadius
-                color: Theme.withAlpha(Theme.primary, 0.18)
-
-                StyledText {
-                    id: siteLabel
-                    anchors.centerIn: parent
-                    textFormat: Text.PlainText
-                    font.pixelSize: Theme.fontSizeSmall
-                    color: Theme.primary
-                    text: "Site"
-                }
+            Text {
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+                text: row.subtitle
+                color: Theme.surfaceVariantText
+                font.family: Style.font.family
+                font.pixelSize: Style.font.caption
             }
+
+            Text {
+                visible: row.item && typeof row.item.folder === "string" && row.item.folder !== ""
+                text: "\uF024B " + (row.item && row.item.folder ? row.item.folder : "")
+                elide: Text.ElideRight
+                maximumLineCount: 1
+                width: Math.min(implicitWidth, Style.space(90))
+                color: Theme.surfaceVariantText
+                font.family: row.glyphFont
+                font.pixelSize: Style.font.caption
+            }
+        }
+    }
+
+    Row {
+        id: actions
+        anchors.right: parent.right
+        anchors.rightMargin: Style.space(8)
+        anchors.verticalCenter: parent.verticalCenter
+        spacing: Style.space(2)
+        visible: row.actionsShown
+
+        PanelActionButton {
+            objectName: "passmanRowCopyPassword"
+            visible: row.item && row.item.hasPassword === true
+            iconText: "\uF0306"
+            fontSize: Style.space(14)
+            size: Style.space(28)
+            onClicked: row.copyPassword()
+        }
+
+        PanelActionButton {
+            objectName: "passmanRowCopyUser"
+            visible: row.item && typeof row.item.user === "string" && row.item.user !== ""
+            iconText: "\uF007"
+            fontSize: Style.space(14)
+            size: Style.space(28)
+            onClicked: row.copyUser()
+        }
+
+        PanelActionButton {
+            objectName: "passmanRowCopyTotp"
+            visible: row.item && row.item.hasTotp === true
+            iconText: "\uF0954"
+            fontSize: Style.space(14)
+            size: Style.space(28)
+            onClicked: row.copyTotp()
         }
     }
 }

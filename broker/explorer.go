@@ -30,6 +30,30 @@ type explorerBackend interface {
 	Field(context.Context, string, int) ([]byte, error)
 }
 
+// ExplorerFlags are the per-item copy affordances that the explorer list
+// needs. They come from the match index and hold no secret.
+type ExplorerFlags struct {
+	HasPassword bool
+	HasTotp     bool
+}
+
+// explorerFlagsBackend is implemented by backends that can report the flags of
+// every login from the match index. *RBWBackend does.
+type explorerFlagsBackend interface {
+	ExplorerFlags(context.Context) (map[string]ExplorerFlags, error)
+}
+
+// totpPeriodBackend reads the TOTP period of one item without keeping the
+// secret. *RBWBackend does.
+type totpPeriodBackend interface {
+	TOTPPeriod(context.Context, string) (int, error)
+}
+
+// syncBackend runs rbw sync and rebuilds the match index. *RBWBackend does.
+type syncBackend interface {
+	Sync(context.Context) error
+}
+
 // AttachExplorer lets the Dux socket serve the vault explorer from b.
 func (b *Broker) AttachExplorer(d *DuxServer) {
 	a := &explorerAdapter{b: b}
@@ -111,6 +135,20 @@ func (a *explorerAdapter) Open(ctx context.Context) ([]ExplorerItem, *string, st
 		<-hintCh
 		a.setSession(gen, nil)
 		return nil, nil, a.failCode(ctx)
+	}
+	// Flags come from the match index. A Note always reports false. When the
+	// index is not available the list stays usable; the flags are best effort.
+	if fb, ok := a.b.backend.(explorerFlagsBackend); ok {
+		if flags, ferr := fb.ExplorerFlags(ctx); ferr == nil {
+			for i := range items {
+				if flags[items[i].ID].HasPassword {
+					items[i].HasPassword = true
+				}
+				if flags[items[i].ID].HasTotp {
+					items[i].HasTotp = true
+				}
+			}
+		}
 	}
 	sess := make(map[string]string, len(items))
 	for _, it := range items {
@@ -229,7 +267,7 @@ func (a *explorerAdapter) Copy(ctx context.Context, itemID, what string, index, 
 		return "item-not-found"
 	}
 	switch what {
-	case "password":
+	case "password", "totp":
 		if t != "login" {
 			return "item-not-found"
 		}
@@ -256,6 +294,12 @@ func (a *explorerAdapter) Copy(ctx context.Context, itemID, what string, index, 
 		val, err = be.Notes(ctx, itemID)
 	case "field":
 		val, err = be.Field(ctx, itemID, index)
+	case "totp":
+		tb, ok := a.b.backend.(totpBackend)
+		if !ok {
+			return "unavailable"
+		}
+		val, err = tb.Code(ctx, itemID)
 	}
 	defer clear(val)
 	if err != nil {
@@ -277,6 +321,59 @@ func (a *explorerAdapter) Copy(ctx context.Context, itemID, what string, index, 
 	}
 	if err := a.b.clipboard.Copy(val, clearAfter); err != nil {
 		return "clipboard-unavailable"
+	}
+	return ""
+}
+
+// TOTP reads the current one-time code and its period. It returns the code
+// buffer, the period and the seconds left. The caller clears the code.
+func (a *explorerAdapter) TOTP(ctx context.Context, itemID string) ([]byte, int, int, string) {
+	if _, code := a.checkItem(ctx, itemID, "login"); code != "" {
+		return nil, 0, 0, code
+	}
+	tb, ok := a.b.backend.(totpBackend)
+	if !ok {
+		return nil, 0, 0, "unavailable"
+	}
+	pb, ok := a.b.backend.(totpPeriodBackend)
+	if !ok {
+		return nil, 0, 0, "unavailable"
+	}
+	period, err := pb.TOTPPeriod(ctx, itemID)
+	if err != nil {
+		if errors.Is(err, errNoTOTP) {
+			return nil, 0, 0, "no-totp"
+		}
+		return nil, 0, 0, a.failCode(ctx)
+	}
+	code, err := tb.Code(ctx, itemID)
+	if err != nil {
+		return nil, 0, 0, a.failCode(ctx)
+	}
+	if period <= 0 {
+		period = 30
+	}
+	remaining := period - int(time.Now().Unix()%int64(period))
+	if remaining <= 0 {
+		remaining = period
+	}
+	return code, period, remaining, ""
+}
+
+// Sync runs rbw sync and rebuilds the match index.
+func (a *explorerAdapter) Sync(ctx context.Context) string {
+	sb, ok := a.b.backend.(syncBackend)
+	if !ok {
+		return "unavailable"
+	}
+	if !a.b.backend.Ready(ctx) {
+		return "vault-locked"
+	}
+	if err := sb.Sync(ctx); err != nil {
+		if !a.b.backend.Ready(ctx) {
+			return "vault-locked"
+		}
+		return "sync-failed"
 	}
 	return ""
 }

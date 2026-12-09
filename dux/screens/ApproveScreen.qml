@@ -1,11 +1,12 @@
 // Derived from coldi1337/dms-bitwarden-cli@fae8cc8 Panel.qml approval view (MIT). See dux/THIRD-PARTY-NOTICES.md.
-// The fill approval: item, site, the fixed one-time-code/Jev/overwrite lines,
-// the vault PIN when needed, and Approve/Deny. After the answer it shows
-// "Checking…" and then the broker's prompt-result.
+// The fill approval: the request line, the ITEM and SITE sections, the fixed
+// one-time-code/Jev/overwrite lines, the vault PIN when needed, and
+// Approve/Deny. After the answer it shows "Checking…" then the prompt-result.
 import QtQuick
 import qs.Common
 import qs.DCommon.Widgets
 import "../PassmanProtocol.js" as Logic
+import "../components/kit"
 
 FocusScope {
     id: root
@@ -69,15 +70,42 @@ FocusScope {
         }
     }
 
-    implicitHeight: column.implicitHeight + Theme.spacingS * 2
+    implicitHeight: column.implicitHeight + Style.space(16)
 
     Column {
         id: column
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
-        anchors.margins: Theme.spacingS
-        spacing: Theme.spacingS
+        anchors.margins: Style.space(10)
+        spacing: Style.space(6)
+
+        PanelSeparator { width: parent.width }
+
+        Row {
+            width: parent.width
+            spacing: Style.space(8)
+
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: "\uF0306"
+                color: Theme.primary
+                font.family: "Symbols Nerd Font"
+                font.pixelSize: Style.font.bodySmall
+            }
+
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                textFormat: Text.PlainText
+                text: "Fill request"
+                color: Theme.surfaceText
+                font.family: Style.font.family
+                font.pixelSize: Style.font.body
+                font.bold: true
+            }
+        }
+
+        PanelSectionHeader { text: "ITEM" }
 
         StyledText {
             objectName: "passmanPromptItem"
@@ -90,12 +118,15 @@ FocusScope {
             text: root.prompt ? root.prompt.item : ""
         }
 
+        PanelSectionHeader { text: "SITE" }
+
         StyledText {
             objectName: "passmanPromptSite"
             width: parent.width
             wrapMode: Text.Wrap
             textFormat: Text.PlainText
             color: Theme.surfaceText
+            font.pixelSize: Style.font.bodySmall
             text: {
                 const p = root.prompt;
                 if (!p)
@@ -161,16 +192,14 @@ FocusScope {
         Row {
             id: buttons
             visible: root.phase === "idle"
-            spacing: Theme.spacingS
+            spacing: Style.space(8)
 
             DButton {
                 id: approveButton
                 objectName: "passmanApprove"
                 text: "Approve"
+                variant: "filled"
                 enabled: !(root.prompt && root.prompt.pinRequired === true) || pinField.text.length === 6
-                // Enter on the focused button also emits clicked; a real mouse
-                // press is recorded by the observer so only that path skips the
-                // guard.
                 onClicked: root.doApprove(Date.now() - root.pointerPressAt < 1000)
 
                 MouseArea {
@@ -184,7 +213,7 @@ FocusScope {
 
             DButton {
                 objectName: "passmanDeny"
-                text: "Deny"
+                text: "Deny (Esc)"
                 variant: "tonal"
                 onClicked: root.denyRequested()
             }

@@ -37,6 +37,10 @@ PluginComponent {
     readonly property string revealedId: svc.revealedId
     readonly property string revealedPassword: svc.revealedPassword
     readonly property var revealedFields: svc.revealedFields
+    readonly property string totpCode: svc.totpCode
+    readonly property int totpPeriod: svc.totpPeriod
+    readonly property int totpRemaining: svc.totpRemaining
+    readonly property string totpItemId: svc.totpItemId
 
     signal promptArrived()
     signal closeRequested()
@@ -59,6 +63,8 @@ PluginComponent {
     function copyPassword(itemId) { svc.copyPassword(itemId); }
     function copyField(itemId, index) { svc.copyField(itemId, index); }
     function copyNotes(itemId) { svc.copyNotes(itemId); }
+    function copyTotp(itemId) { svc.copyTotp(itemId); }
+    function syncVault() { svc.syncVault(); }
     function toggleReveal(itemId) { svc.toggleReveal(itemId); }
     function toggleFieldReveal(itemId, index) { svc.toggleFieldReveal(itemId, index); }
     function approve(pinValue) { return svc.approve(pinValue); }

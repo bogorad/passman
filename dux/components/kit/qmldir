@@ -1,0 +1,9 @@
+singleton Style 1.0 Style.qml
+singleton DmsColor 1.0 DmsColor.qml
+singleton Border 1.0 Border.qml
+BorderSurface 1.0 BorderSurface.qml
+PanelActionButton 1.0 PanelActionButton.qml
+PanelSectionHeader 1.0 PanelSectionHeader.qml
+PanelSeparator 1.0 PanelSeparator.qml
+PanelToolTip 1.0 PanelToolTip.qml
+Button 1.0 Button.qml

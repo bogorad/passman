@@ -51,10 +51,10 @@ func dtSetup(t *testing.T, get string) *duxClient {
 }
 
 func reqDetails(id, item string) string {
-	return `{"version":"passman-dux/6","type":"item-details","id":"` + id + `","itemId":"` + item + `"}`
+	return `{"version":"passman-dux/7","type":"item-details","id":"` + id + `","itemId":"` + item + `"}`
 }
 func reqField(id, item string, index int) string {
-	return fmt.Sprintf(`{"version":"passman-dux/6","type":"field","id":%q,"itemId":%q,"index":%d}`, id, item, index)
+	return fmt.Sprintf(`{"version":"passman-dux/7","type":"field","id":%q,"itemId":%q,"index":%d}`, id, item, index)
 }
 
 // readLong keeps the original wire line for escaping and disclosure checks.
@@ -94,7 +94,7 @@ func TestDetailsWireLoginWithNotesAndFields(t *testing.T) {
 	c := dtSetup(t, dtRaw(`"line1\nline2 <&>"`, `[{"name":"Q","value":"A-VALUE","type":"hidden","extra":1},{"name":null,"value":null}]`))
 	c.send(reqDetails(exID1, dtLogin))
 	line, _ := c.readLong()
-	want := `{"version":"passman-dux/6","type":"item-details","id":"` + exID1 + `","itemId":"` + dtLogin +
+	want := `{"version":"passman-dux/7","type":"item-details","id":"` + exID1 + `","itemId":"` + dtLogin +
 		`","notes":"line1\nline2 <&>","fields":[{"index":0,"name":"Q"},{"index":1,"name":null}]}` + "\n"
 	if line != want {
 		t.Fatalf("got %q", line)
@@ -122,7 +122,7 @@ func TestFieldWireAndPasswordOnNote(t *testing.T) {
 		t.Fatalf("got %q", line)
 	}
 	noSecrets(t, line)
-	c.send(`{"version":"passman-dux/6","type":"password","id":"` + exID2 + `","itemId":"` + dtNote + `"}`)
+	c.send(`{"version":"passman-dux/7","type":"password","id":"` + exID2 + `","itemId":"` + dtNote + `"}`)
 	if _, m := c.readLong(); m["type"] != "explorer-error" || m["code"] != "item-not-found" {
 		t.Fatalf("got %v", m)
 	}
@@ -209,7 +209,7 @@ func TestDetailsAndFieldErrorCodesPassThrough(t *testing.T) {
 }
 
 func TestDetailsFieldStrictDecode(t *testing.T) {
-	p := `{"version":"passman-dux/6","type":"`
+	p := `{"version":"passman-dux/7","type":"`
 	i := `"id":"` + exID1 + `","itemId":"` + exUID + `"`
 	bad := []string{
 		p + `item-details",` + i + `,"x":1}`,
@@ -252,7 +252,7 @@ func TestDetailsAndFieldShareBusyLimit(t *testing.T) {
 	})
 	c := h.connect()
 	ids := []string{exID1, exID2, exID3, "44444444444444444444444444444444", "55555555555555555555555555555555"}
-	c.send(`{"version":"passman-dux/6","type":"password","id":"` + ids[0] + `","itemId":"` + exUID + `"}`)
+	c.send(`{"version":"passman-dux/7","type":"password","id":"` + ids[0] + `","itemId":"` + exUID + `"}`)
 	c.send(reqDetails(ids[1], exUID))
 	c.send(reqField(ids[2], exUID, 0))
 	c.send(reqDetails(ids[3], exUID))

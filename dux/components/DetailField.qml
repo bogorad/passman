@@ -28,6 +28,9 @@ Item {
     property bool revealed: false
     property bool canReveal: false
     property bool copyEnabled: true
+    // One-time code countdown. Zero means no countdown.
+    property int countdownPeriod: 0
+    property int countdownRemaining: 0
     // Tallest the value box grows before it scrolls.
     property int maxBodyHeight: 56
     // Shown instead of the value (for example "No notes").
@@ -126,7 +129,7 @@ Item {
             } else if (event.key === Qt.Key_Space || event.key === Qt.Key_F2) {
                 field.enterTextMode();
                 event.accepted = true;
-            } else if (event.key === Qt.Key_R && field.canReveal) {
+            } else if (event.key === Qt.Key_V && field.canReveal) {
                 field.revealClicked();
                 event.accepted = true;
             }
@@ -156,8 +159,9 @@ Item {
             elide: Text.ElideRight
             textFormat: Text.PlainText
             font.pixelSize: Theme.fontSizeSmall
+            font.bold: true
             color: Theme.surfaceVariantText
-            text: field.label
+            text: field.label.toUpperCase() + (field.countdownRemaining > 0 ? "  " + field.countdownRemaining + "s" : "")
         }
 
         // Copy comes first in the tree (Tab order); right-to-left layout keeps
@@ -314,5 +318,17 @@ Item {
             y: flick.maxY > 0 ? (flick.contentY / flick.contentHeight) * flick.height : 0
             height: flick.contentHeight > 0 ? flick.height * flick.height / flick.contentHeight : 0
         }
+    }
+
+    // Countdown bar of a one-time code.
+    Rectangle {
+        visible: field.countdownPeriod > 0
+        anchors.left: parent.left
+        anchors.leftMargin: Theme.spacingS
+        anchors.bottom: parent.bottom
+        height: 3
+        width: field.countdownPeriod > 0 ? (parent.width - Theme.spacingS * 2) * field.countdownRemaining / field.countdownPeriod : 0
+        radius: 1
+        color: Theme.primary
     }
 }

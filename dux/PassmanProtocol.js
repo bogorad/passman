@@ -5,7 +5,7 @@
 // it parses broker lines, builds Dux lines, and turns codes into fixed text.
 // It never runs `rbw` and never holds a password it did not ask to reveal.
 
-var VERSION = "passman-dux/6";
+var VERSION = "passman-dux/7";
 
 // Fixed lines of the approval screen.
 var OTP_LINE = "Fill one-time code";
@@ -26,7 +26,7 @@ var CLEAR_OPTIONS = [
     { label: "5 minutes", value: "300" }
 ];
 
-var EXPLORER_ERROR_CODES = ["vault-locked", "unavailable", "busy", "item-not-found", "field-not-found", "too-large", "no-password", "clipboard-unavailable"];
+var EXPLORER_ERROR_CODES = ["vault-locked", "unavailable", "busy", "item-not-found", "field-not-found", "too-large", "no-password", "clipboard-unavailable", "no-totp", "sync-failed"];
 var RESULT_CODES = ["approved", "denied", "wrong-pin", "rate-limited", "sleep-watch-unavailable", "cancelled"];
 
 // ---- ids -----------------------------------------------------------------
@@ -133,6 +133,10 @@ function errorText(code) {
         return "No password in the vault";
     case "clipboard-unavailable":
         return "Clipboard unavailable";
+    case "no-totp":
+        return "No one-time code in the vault";
+    case "sync-failed":
+        return "Sync failed";
     case "unavailable":
         return "Broker unavailable";
     }
@@ -247,9 +251,26 @@ function itemSubtitle(item) {
     return "";
 }
 
-// A Material glyph for the item type (login or note).
+// A Symbols Nerd Font glyph for the item type (login or note).
 function typeGlyph(type) {
-    return type === "note" ? "note" : "person";
+    return type === "note" ? "\uF0219" : "\uF030B";
+}
+
+// Human label of an item type.
+function typeLabel(type) {
+    return type === "note" ? "Secure Note" : "Login";
+}
+
+// A one-time code split for reading: "123 456" for six digits, "1234 5678"
+// for eight. Any other length is shown as is.
+function formatCode(code) {
+    if (typeof code !== "string")
+        return "";
+    if (code.length === 6)
+        return code.substring(0, 3) + " " + code.substring(3);
+    if (code.length === 8)
+        return code.substring(0, 4) + " " + code.substring(4);
+    return code;
 }
 
 function folderTag(item) {
@@ -259,6 +280,38 @@ function folderTag(item) {
 // The "Site" tag shows only when the broker matched the item to the hint.
 function siteTag(item) {
     return item !== null && typeof item === "object" && item.hintMatch === true ? "Site" : "";
+}
+
+// Distinct folder names, sorted, from a list of items.
+function folderList(items) {
+    var seen = {};
+    var out = [];
+    var list = Array.isArray(items) ? items : [];
+    for (var i = 0; i < list.length; i++) {
+        var f = list[i] && typeof list[i].folder === "string" ? list[i].folder : "";
+        if (f !== "" && !seen[f]) {
+            seen[f] = true;
+            out.push(f);
+        }
+    }
+    out.sort(function (a, b) { return a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : 0; });
+    return out;
+}
+
+// Filter rows by site hint (hintMatch), text (name or user), folder and type.
+// An empty folder or type means "all". Types are "login" and "note".
+function filterVault(items, text, siteOn, folder, type) {
+    var list = filterItems(items, text, siteOn);
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+        var item = list[i];
+        if (folder && (typeof item.folder !== "string" || item.folder !== folder))
+            continue;
+        if (type && item.type !== type)
+            continue;
+        out.push(item);
+    }
+    return out;
 }
 
 // Filter rows. When `siteOn` is true the chip is on: only hintMatch items
@@ -333,19 +386,22 @@ function copyArgs(mode) {
     return mode === "plain" ? ["--type", "text/plain"] : ["--sensitive", "--type", "text/plain"];
 }
 
-// Rows of the detail screen in keyboard order: name, username (login), each
-// URI, folder, password (login), notes (when the details are loaded) and each
-// custom field. `index` counts URIs or custom fields.
-function detailRows(type, uriCount, fieldCount, hasDetails) {
+// Rows of the detail screen in keyboard order: name, username and password
+// (login), the one-time code (login with TOTP), each URI, folder, notes (when
+// the details are loaded) and each custom field. `index` counts URIs or custom
+// fields.
+function detailRows(type, uriCount, fieldCount, hasDetails, hasTotp) {
     var login = type === "login";
     var rows = [{ kind: "name", index: 0 }];
-    if (login)
+    if (login) {
         rows.push({ kind: "user", index: 0 });
+        rows.push({ kind: "password", index: 0 });
+        if (hasTotp === true)
+            rows.push({ kind: "totp", index: 0 });
+    }
     for (var i = 0; i < uriCount; i++)
         rows.push({ kind: "uri", index: i });
     rows.push({ kind: "folder", index: 0 });
-    if (login)
-        rows.push({ kind: "password", index: 0 });
     if (hasDetails)
         rows.push({ kind: "notes", index: 0 });
     for (var j = 0; j < fieldCount; j++)
@@ -382,7 +438,7 @@ function clampIndex(index, count) {
 function normalizeItem(raw) {
     if (!isObject(raw))
         return null;
-    if (!fieldsAllowed(raw, ["id", "type", "name", "user", "folder", "uris", "hintMatch"], ["id", "name"]))
+    if (!fieldsAllowed(raw, ["id", "type", "name", "user", "folder", "uris", "hintMatch", "hasPassword", "hasTotp"], ["id", "name"]))
         return null;
     if (typeof raw.id !== "string" || raw.id === "" || typeof raw.name !== "string")
         return null;
@@ -398,6 +454,10 @@ function normalizeItem(raw) {
         return null;
     if (raw.hintMatch !== undefined && !isBool(raw.hintMatch))
         return null;
+    if (raw.hasPassword !== undefined && !isBool(raw.hasPassword))
+        return null;
+    if (raw.hasTotp !== undefined && !isBool(raw.hasTotp))
+        return null;
     return {
         id: raw.id,
         type: type,
@@ -405,7 +465,9 @@ function normalizeItem(raw) {
         user: optString(raw.user),
         folder: optString(raw.folder),
         uris: uris,
-        hintMatch: raw.hintMatch === true
+        hintMatch: raw.hintMatch === true,
+        hasPassword: raw.hasPassword === true,
+        hasTotp: raw.hasTotp === true
     };
 }
 
@@ -579,6 +641,19 @@ function parseBrokerLine(line) {
         if (!isId(m.id) || (m.clearAfter !== null && !(isInt(m.clearAfter) && m.clearAfter >= 0)))
             return null;
         return { type: "copied", id: m.id, clearAfter: m.clearAfter };
+    case "totp":
+        if (!fieldsAllowed(m, ["version", "type", "id", "itemId", "code", "period", "remaining"],
+                ["version", "type", "id", "itemId", "code", "period", "remaining"]))
+            return null;
+        if (!isId(m.id) || typeof m.itemId !== "string" || typeof m.code !== "string")
+            return null;
+        if (!isInt(m.period) || m.period <= 0 || !isInt(m.remaining) || m.remaining < 0)
+            return null;
+        return { type: "totp", id: m.id, itemId: m.itemId, code: m.code, period: m.period, remaining: m.remaining };
+    case "synced":
+        if (!fieldsAllowed(m, ["version", "type", "id"], ["version", "type", "id"]) || !isId(m.id))
+            return null;
+        return { type: "synced", id: m.id };
     }
     return null;
 }
@@ -633,6 +708,14 @@ function buildCopy(id, itemId, what, index) {
     if (what === "field")
         msg.index = index;
     return msg;
+}
+
+function buildTotp(id, itemId) {
+    return { version: VERSION, type: "totp", id: id, itemId: itemId };
+}
+
+function buildSync(id) {
+    return { version: VERSION, type: "sync", id: id };
 }
 
 // One LF-ended line for the socket.

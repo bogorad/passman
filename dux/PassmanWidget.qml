@@ -50,15 +50,13 @@ PluginComponent {
     verticalBarPill: pill
     pillClickAction: root.pillAction
     popoutContent: popup
-    popoutWidth: Math.round(480 * Theme.fontScale)
-    // Follow the content height so the panel grows on every screen (and after
-    // "Approved" or a notice strip), capped so a very tall screen scrolls
-    // inside instead. Dux places the plugin content inside
-    // PopoutMetrics.contentPadding, so the panel must reserve it too or the
-    // last line (the result) is drawn below the background.
+    popoutWidth: Math.round(520 * (Theme.fontSizeMedium / 14))
+    // Follow the content height so the panel grows on every screen, capped so a
+    // very tall screen scrolls inside instead. Dux places the plugin content
+    // inside PopoutMetrics.contentPadding, so the panel must reserve it too.
     readonly property real popoutPadding: PopoutMetrics.contentPadding * 2
     property real contentHeight: 0
-    popoutHeight: Math.min(root.contentHeight + root.popoutPadding, Math.max(0, Math.round(640 * Theme.fontScale)))
+    popoutHeight: Math.min(root.contentHeight + root.popoutPadding, Math.max(0, Math.round(720 * Theme.fontScale)))
 
     function unlockVault() {
         root.daemon?.unlockVault();
@@ -87,13 +85,40 @@ PluginComponent {
         }
     }
 
+    // The bar pill: a shield glyph with a small corner badge tinted by state.
     Component {
         id: pill
 
-        DIcon {
-            name: root.tone === "red" ? "lock" : root.tone === "yellow" ? "key" : root.tone === "green" ? "verified_user" : "link_off"
-            size: root.iconSize
-            color: root.tone === "green" ? Theme.success : root.tone === "yellow" ? Theme.warning : root.tone === "red" ? Theme.error : Theme.surfaceVariantText
+        Item {
+            width: root.iconSize
+            height: root.iconSize
+            implicitWidth: root.iconSize
+            implicitHeight: root.iconSize
+
+            Text {
+                anchors.centerIn: parent
+                text: "\uF0780"
+                color: root.tone === "green" ? Theme.success : root.tone === "yellow" ? Theme.warning : root.tone === "red" ? Theme.error : Theme.surfaceVariantText
+                font.family: "Symbols Nerd Font"
+                font.pixelSize: root.iconSize
+            }
+
+            Rectangle {
+                width: Math.round(root.iconSize * 0.62)
+                height: width
+                radius: width / 2
+                anchors.right: parent.right
+                anchors.top: parent.top
+                color: root.tone === "green" ? Theme.success : root.tone === "yellow" ? Theme.warning : root.tone === "red" ? Theme.error : Theme.surfaceVariantText
+
+                Text {
+                    anchors.centerIn: parent
+                    text: root.tone === "red" ? "\uF033E" : root.tone === "yellow" ? "\uF0306" : root.tone === "green" ? "\uF012C" : "\uF0319"
+                    color: Theme.surface
+                    font.family: "Symbols Nerd Font"
+                    font.pixelSize: Math.round(root.iconSize * 0.45)
+                }
+            }
         }
     }
 
@@ -137,13 +162,12 @@ PluginComponent {
             }
 
             onViewKeyChanged: Qt.callLater(pop.refocus)
-            // Dux sizes the popout from the content's implicitHeight; keep the
-            // widget's popoutHeight in step so every screen grows the panel.
             onImplicitHeightChanged: root.contentHeight = pop.implicitHeight
 
             Column {
+                id: mainColumn
                 width: parent.width
-                spacing: 0
+                spacing: 12
 
                 Components.PanelHeader {
                     title: "Passman"
@@ -157,9 +181,9 @@ PluginComponent {
                     }
                 }
 
-                Components.StatusNotice {
-                    message: root.daemon?.noticeText ?? ""
-                    level: root.daemon?.noticeLevel ?? "info"
+                Components.QuickBar {
+                    visible: root.view === "explorer" || root.view === "detail"
+                    onSyncRequested: root.daemon?.syncVault()
                 }
 
                 Loader {
@@ -173,6 +197,18 @@ PluginComponent {
 
                     onLoaded: Qt.callLater(pop.refocus)
                 }
+            }
+
+            // Notice overlay, 10px above the bottom.
+            Components.StatusNotice {
+                objectName: "passmanNotice"
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: 10
+                z: 20
+                message: root.daemon?.noticeText ?? ""
+                level: root.daemon?.noticeLevel ?? "info"
+                onDismissed: root.daemon?.dismissNotice()
             }
 
             // A fallback: a screen that does not consume Escape lets the popout
@@ -216,6 +252,9 @@ PluginComponent {
                     onSiteRemoved: root.daemon?.setSiteEnabled(false)
                     onPasswordCopied: itemId => root.daemon?.copyPassword(itemId)
                     onUserCopied: text => root.daemon?.copyText(text)
+                    onTotpCopied: itemId => root.daemon?.copyTotp(itemId)
+                    onLockRequested: root.daemon?.lockVault()
+                    onSyncRequested: root.daemon?.syncVault()
                     onCloseRequested: {
                         if (pop.closePopout)
                             pop.closePopout();
@@ -234,11 +273,17 @@ PluginComponent {
                     revealedPassword: root.daemon?.revealedPassword ?? ""
                     revealedFields: root.daemon?.revealedFields ?? ({})
                     statusText: root.daemon?.statusText ?? ""
+                    statusIsError: root.daemon?.statusIsError ?? false
+                    totpCode: root.daemon?.totpCode ?? ""
+                    totpPeriod: root.daemon?.totpPeriod ?? 0
+                    totpRemaining: root.daemon?.totpRemaining ?? 0
+                    totpItemId: root.daemon?.totpItemId ?? ""
                     onBackRequested: root.daemon?.selectItem("")
                     onCopyPlain: (text, kind) => root.daemon?.copyText(text)
                     onCopyPassword: itemId => root.daemon?.copyPassword(itemId)
                     onCopyField: (itemId, index) => root.daemon?.copyField(itemId, index)
                     onCopyNotes: itemId => root.daemon?.copyNotes(itemId)
+                    onCopyTotp: itemId => root.daemon?.copyTotp(itemId)
                     onRevealPassword: itemId => root.daemon?.toggleReveal(itemId)
                     onRevealField: (itemId, index) => root.daemon?.toggleFieldReveal(itemId, index)
                 }

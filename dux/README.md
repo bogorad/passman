@@ -26,8 +26,11 @@ each sentence.
 | `PassmanSettings.qml` | One setting: `clipboardClear`. The values are never, 10, 20, 30, 60, 120 and 300 seconds. The default is 30 seconds. |
 | `components/PanelHeader.qml` | The title, the status line, the item count and the close button. |
 | `components/StatusNotice.qml` | The notice strip. It fades in and out. The levels are info and error. |
-| `components/ItemRow.qml` | One row of the explorer list. |
-| `components/DetailField.qml` | One row of the detail screen. It has a Copy button and, for secrets, a Reveal button and a text mode. |
+| `components/ItemRow.qml` | One row of the explorer list, with the copy actions and the Suggested caption. |
+| `components/QuickBar.qml` | The quick bar. It has the Sync action. |
+| `components/FilterTile.qml` | One 58px Folders or Types tile above the drawer. |
+| `components/kit/` | Ports of the upstream `DmsUi` kit: Style, DmsColor, Border, BorderSurface, PanelActionButton, PanelSectionHeader, PanelSeparator, PanelToolTip and Button. |
+| `components/DetailField.qml` | One row of the detail screen: an uppercase label, an optional countdown, and a read-only selectable value with Copy and, for secrets, Reveal. |
 | `screens/ApproveScreen.qml` | The fill approval. |
 | `screens/ExplorerScreen.qml` | The vault list with the search field and the site chip. |
 | `screens/DetailScreen.qml` | One item with all its fields. |
@@ -35,7 +38,7 @@ each sentence.
 
 ## Protocol
 
-The plugin speaks the `passman-dux/6` protocol on
+The plugin speaks the `passman-dux/7` protocol on
 `$XDG_RUNTIME_DIR/passman/dux.sock`. The connection rules, the message tables,
 the size limits and the strict parse are in the
 [Dux socket section of the broker README](../broker/README.md#dux-socket-passman-dux6).
@@ -45,9 +48,11 @@ Dux connects. The broker sends `hello`. Dux sends `hello` with
 `clipboardClear`. The broker sends `vault`. The broker sends `prompt`,
 `prompt-result`, `notice`, `explorer-items`, `copied` and `explorer-error` when
 they occur. Dux sends `answer`, `refresh`, `lock`, `explorer-open`,
-`explorer-close`, `item-details`, `password`, `field`, `copy` and `settings`.
+`explorer-close`, `item-details`, `password`, `field`, `copy`, `totp`, `sync` and
+`settings`. The broker answers `totp` with a code, a period and the seconds left,
+and `sync` with `synced`. `explorer-items` carries `hasPassword` and `hasTotp`.
 
-The protocol version of the broker must be `passman-dux/6`. If the version does
+The protocol version of the broker must be `passman-dux/7`. If the version does
 not match, the plugin shows a grey icon. It waits 30 seconds before the next
 try.
 
@@ -62,8 +67,8 @@ time.
 | Panel header | The lock icon button runs the Lock action while the broker is connected and the vault is unlocked. |
 | Any screen | Ctrl+L runs the Lock action. The PIN field and the search field leave Ctrl+L to the panel. |
 | Approval | Enter approves. Escape denies. The digits go to the PIN field. |
-| Explorer | Typing filters the list. Up and Down, PageUp and PageDown, Home and End move the selection. Enter opens the details. Ctrl+C copies the password of the selected login through the broker. Ctrl+U copies the username with a plain copy. Backspace in an empty search removes the site chip. Escape clears the search, then closes the popout. |
-| Details | Up and Down move between the rows. Enter copies the row. R reveals or hides a secret row. Space or F2 enters the text mode. Escape or Backspace goes back. |
+| Explorer | Typing filters the list. Up and Down, PageUp and PageDown, Home and End move the selection; Left and Right cycle the type. Down from the search takes the list keys. Enter on a login copies its password, on a note opens it. y and p copy the password, u and c the username, m the one-time code, e opens, l locks, r syncs. f and t open the Folders and Types drawers; Up and Down move inside, Enter applies, Escape closes. Backspace in an empty search removes the site chip. Escape closes the drawer, then clears the search, then closes the popout. |
+| Details | Up and Down move between the rows. Enter copies the row. y and p copy the password, u the username, m the one-time code, v reveals, b, q, Escape and Backspace go back. Space or F2 enters the text mode. |
 
 In the text mode the user selects the text by character. Ctrl+C copies the
 selection. Escape leaves the text mode. A hidden secret cannot enter the text
@@ -74,9 +79,10 @@ also has `toggle` to open or close the panel.
 
 ## Behavior
 
-- The icon has one shape and one Theme color. A red lock means the vault is
-  locked. A yellow key means the PIN is needed. A green `verified_user` means
-  the PIN is given. A grey `link_off` means not connected or version mismatch.
+- The bar pill is a shield with a small corner badge. Red with a lock means the
+  vault is locked. Yellow with a key means the PIN is needed. Green with a check
+  means the PIN is given. Grey with a link-off glyph means not connected or a
+  version mismatch.
 - A prompt opens the popout on the approval screen. If the popout closes while
   a prompt waits, the plugin sends a deny answer.
 - The Lock action sends `lock` to the broker if it is connected, closes the
@@ -91,8 +97,11 @@ also has `toggle` to open or close the panel.
 - When the popout is open, the plugin shows notices in the notice strip. When
   the popout is closed, the plugin shows the persistent notices with
   `ToastService`. A notice never opens the popout.
-- The popout is about 480 wide. The height follows the content, up to about
-  640, with scrolling inside.
+- The popout is about 520 wide. The height follows the content, up to about
+  720, with scrolling inside. The notice is an overlay above the bottom.
+- The explorer opens one-time codes: while the detail is open the plugin asks
+  the broker for a fresh code and drops it on leave, lock and close like a
+  revealed password.
 
 ## Tests
 
@@ -121,3 +130,11 @@ The flake in this repository packages this plugin as `dux-plugin`. See the
 
 The plugin also needs `rbw` and `wl-copy` in the runtime path. The version in
 [`packaging/manifest.json`](../extension/packaging/manifest.json) is the product version.
+
+## Font
+
+The explorer and the kit use Nerd Font glyphs. The glyph text uses the family
+`Symbols Nerd Font`, with the theme font as the fallback. The Home Manager
+module adds `pkgs.nerd-fonts.symbols-only` to `home.packages` and sets
+`fonts.fontconfig.enable = true`, but only when `services.passman.enable` is
+true.

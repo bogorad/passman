@@ -18,12 +18,12 @@ import (
 	"unicode/utf8"
 )
 
-// Dux socket: broker side of the passman-dux/6 protocol. Dux is UI only. It
+// Dux socket: broker side of the passman-dux/7 protocol. Dux is UI only. It
 // shows approval prompts, returns the vault PIN and shows notices. Dux holds a
 // password only when the user reveals it in the explorer or copies it. A
 // sensitive copy runs in the broker, so a copied value never enters Dux.
 
-const duxVersion = "passman-dux/6"
+const duxVersion = "passman-dux/7"
 const duxMaxLine = 4096
 const duxWriteTimeout = 5 * time.Second
 
@@ -468,7 +468,7 @@ func (d *DuxServer) handleLine(c *duxConn, line []byte) bool {
 		return d.handleRefresh(c, line)
 	case "lock":
 		return d.handleLock(line)
-	case "explorer-open", "explorer-close", "item-details", "password", "field", "copy":
+	case "explorer-open", "explorer-close", "item-details", "password", "field", "copy", "totp", "sync":
 		req, ok := parseDuxExplorerRequest(line)
 		if !ok {
 			return false
@@ -786,6 +786,10 @@ type ExplorerItem struct {
 	Folder *string  `json:"folder"`
 	URIs   []string `json:"uris"`
 	Type   string   `json:"type"`
+	// HasPassword and HasTotp come from the match index. A Note always has
+	// both false.
+	HasPassword bool `json:"hasPassword"`
+	HasTotp     bool `json:"hasTotp"`
 	// HintMatch is set when the active-tab URL hint was present. Its value says
 	// whether the hint matched this item. A nil pointer omits the field.
 	HintMatch *bool `json:"hintMatch,omitempty"`
@@ -809,7 +813,11 @@ type DuxExplorer interface {
 	Password(ctx context.Context, itemID string) (password []byte, code string)
 	Details(ctx context.Context, itemID string) (details ItemDetails, code string)
 	Field(ctx context.Context, itemID string, index int) (value []byte, code string)
+	// TOTP returns the current one-time code, its period and the seconds left.
+	TOTP(ctx context.Context, itemID string) (code []byte, period, remaining int, errCode string)
 	Copy(ctx context.Context, itemID, what string, index, clearAfter int) (code string)
+	// Sync runs rbw sync, then drops and rebuilds the match index.
+	Sync(ctx context.Context) (code string)
 	Close()
 }
 
@@ -840,6 +848,12 @@ type duxExplorerErrMsg struct {
 	Type    string `json:"type"`
 	ID      string `json:"id"`
 	Code    string `json:"code"`
+}
+
+type duxSyncedMsg struct {
+	Version string `json:"version"`
+	Type    string `json:"type"`
+	ID      string `json:"id"`
 }
 
 // duxExplorerReq is one decoded explorer request.
@@ -885,11 +899,11 @@ func parseDuxExplorerRequest(line []byte) (req duxExplorerReq, ok bool) {
 		return duxExplorerReq{}, false
 	}
 	switch req.kind {
-	case "explorer-open":
+	case "explorer-open", "sync":
 		if len(f) != 3 {
 			return duxExplorerReq{}, false
 		}
-	case "password", "item-details", "field":
+	case "password", "item-details", "field", "totp":
 		want := 4
 		if req.kind == "field" {
 			want = 5
@@ -907,7 +921,7 @@ func parseDuxExplorerRequest(line []byte) (req duxExplorerReq, ok bool) {
 			return duxExplorerReq{}, false
 		}
 		switch req.what {
-		case "password", "notes":
+		case "password", "notes", "totp":
 			if len(f) != 5 {
 				return duxExplorerReq{}, false
 			}
@@ -950,6 +964,14 @@ func (d *DuxServer) startExplorer(c *duxConn, req duxExplorerReq) {
 		}()
 		return
 	}
+	if kind == "sync" {
+		c.wg.Add(1)
+		go func() {
+			defer c.wg.Done()
+			d.runSync(c, e, id)
+		}()
+		return
+	}
 	if c.inflight.Add(1) > duxMaxPasswordIO {
 		c.inflight.Add(-1)
 		d.writeExplorerErr(c, id, "busy")
@@ -966,6 +988,8 @@ func (d *DuxServer) startExplorer(c *duxConn, req duxExplorerReq) {
 			d.runDetails(c, e, id, req.itemID)
 		case "field":
 			d.runField(c, e, id, req.itemID, req.index)
+		case "totp":
+			d.runTOTP(c, e, id, req.itemID)
 		case "copy":
 			d.runCopy(c, e, req)
 		}
@@ -1150,6 +1174,46 @@ func (d *DuxServer) runPassword(c *duxConn, e DuxExplorer, id, itemID string) {
 	_ = c.writeLine(line)
 	c.wmu.Unlock()
 	clear(line)
+}
+
+// runTOTP reads the current one-time code and its period. The code is never
+// logged. The reply holds the code, the period and the seconds left.
+func (d *DuxServer) runTOTP(c *duxConn, e DuxExplorer, id, itemID string) {
+	code, period, remaining, errCode := e.TOTP(c.ctx, itemID)
+	defer clear(code)
+	if c.ctx.Err() != nil {
+		return
+	}
+	if errCode != "" {
+		d.writeExplorerErr(c, id, errCode)
+		return
+	}
+	line := make([]byte, 0, len(code)*2+256)
+	line = append(line, `{"version":"`+duxVersion+`","type":"totp","id":"`+id+`","itemId":"`+itemID+`","code":`...)
+	line = appendJSONBytes(line, code)
+	line = strconv.AppendInt(append(line, `,"period":`...), int64(period), 10)
+	line = strconv.AppendInt(append(line, `,"remaining":`...), int64(remaining), 10)
+	line = append(line, '}', '\n')
+	c.wmu.Lock()
+	_ = c.writeLine(line)
+	c.wmu.Unlock()
+	clear(line)
+}
+
+// runSync runs rbw sync, rebuilds the match index and replies synced. Dux then
+// sends explorer-open again.
+func (d *DuxServer) runSync(c *duxConn, e DuxExplorer, id string) {
+	code := e.Sync(c.ctx)
+	if c.ctx.Err() != nil {
+		return
+	}
+	if code != "" {
+		d.writeExplorerErr(c, id, code)
+		return
+	}
+	c.wmu.Lock()
+	_ = c.write(duxSyncedMsg{duxVersion, "synced", id})
+	c.wmu.Unlock()
 }
 
 // appendJSONBytes appends s as a JSON string without making a string copy.

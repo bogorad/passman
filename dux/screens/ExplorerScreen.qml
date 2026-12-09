@@ -1,7 +1,8 @@
 // Derived from coldi1337/dms-bitwarden-cli@fae8cc8 Panel.qml explorer view (MIT). See dux/THIRD-PARTY-NOTICES.md.
-// The vault list: a search field, the site filter chip, an "N of M" count, a
-// DListView of ItemRow and the loading/empty overlays. The focus stays in the
-// search field; Up/Down/PageUp/PageDown move the highlight.
+// The vault list: a search field, the site banner, a fixed-height list of
+// ItemRow, the empty overlay, the Folders and Types filter tiles and their
+// in-place drawers. The search field takes the keys and forwards them to a
+// hidden dispatcher; Down moves the focus and the cursor to the list.
 pragma ComponentBehavior: Bound
 
 import QtQuick
@@ -9,6 +10,7 @@ import qs.Common
 import qs.DCommon.Widgets
 import "../PassmanProtocol.js" as Logic
 import "../components" as Components
+import "../components/kit"
 
 Item {
     id: root
@@ -25,16 +27,68 @@ Item {
     signal siteRemoved()
     signal passwordCopied(string itemId)
     signal userCopied(string text)
+    signal totpCopied(string itemId)
     signal closeRequested()
+    signal lockRequested()
+    signal syncRequested()
 
     property string filterText: ""
     property int hiIndex: 0
+    property bool cursorActive: false
+    property string openGroup: "" // "" | folders | types
+    property string filterFolder: ""
+    property string filterType: ""
+    property int optionIndex: 0
 
-    readonly property var filtered: Logic.filterItems(root.items, root.filterText, root.siteEnabled)
+    readonly property var filtered: Logic.filterVault(root.items, root.filterText, root.siteEnabled, root.filterFolder, root.filterType)
     readonly property string siteLabel: Logic.hintText(root.hint)
+    readonly property var currentOptions: root.openGroup === "folders" ? root.folderOptions() : root.openGroup === "types" ? root.typeOptions() : []
+    readonly property int filterRowHeight: Style.space(30)
+    readonly property int visibleRows: Math.min(5, root.currentOptions.length)
+    readonly property string folderValue: root.filterFolder === "" ? "All" : root.filterFolder
+    readonly property string typeValue: root.filterType === "" ? "All" : Logic.typeLabel(root.filterType)
 
     function focusInitial() {
         filterField.forceActiveFocus();
+    }
+
+    function folderOptions() {
+        var out = [{ id: "", label: "All folders", icon: "\uF024B", active: root.filterFolder === "" }];
+        var names = Logic.folderList(root.items);
+        for (var i = 0; i < names.length; i++)
+            out.push({ id: names[i], label: names[i], icon: "\uF024B", active: root.filterFolder === names[i] });
+        return out;
+    }
+
+    function typeOptions() {
+        return [
+            { id: "", label: "All types", icon: "\uF003B", active: root.filterType === "" },
+            { id: "login", label: "Login", icon: "\uF030B", active: root.filterType === "login" },
+            { id: "note", label: "Secure Note", icon: "\uF0219", active: root.filterType === "note" }
+        ];
+    }
+
+    function toggleGroup(group) {
+        if (root.openGroup === group) {
+            root.openGroup = "";
+        } else {
+            root.openGroup = group;
+            root.optionIndex = 0;
+        }
+    }
+
+    function closeGroup() {
+        root.openGroup = "";
+    }
+
+    function applyOption(id) {
+        if (root.openGroup === "folders")
+            root.filterFolder = id;
+        else if (root.openGroup === "types")
+            root.filterType = id;
+        root.openGroup = "";
+        root.hiIndex = 0;
+        root.cursorActive = false;
     }
 
     function removeSite() {
@@ -61,20 +115,58 @@ Item {
         root.itemOpened(root.filtered[index].id);
     }
 
-    function focusAt(index) {
-        if (index < 0 || index >= root.filtered.length)
+    // Enter on the highlighted row: a login copies its password, a note opens.
+    function smartEnter() {
+        const item = root.filtered[root.hiIndex];
+        if (!item)
             return;
-        root.hiIndex = index;
-        root.showHighlight();
+        if (item.type === "note")
+            root.itemOpened(item.id);
+        else
+            root.passwordCopied(item.id);
     }
 
-    onFilteredChanged: {
-        root.hiIndex = Math.max(0, Logic.clampIndex(root.hiIndex, root.filtered.length));
+    function cycleType(delta) {
+        const types = ["", "login", "note"];
+        var i = types.indexOf(root.filterType);
+        i = (i + (delta > 0 ? 1 : -1) + types.length) % types.length;
+        root.filterType = types[i];
+        root.hiIndex = 0;
     }
 
-    // One dispatcher for the explorer. The search field forwards its keys
-    // here, and the screen root uses the same function when a row has focus.
-    function handleKey(event) {
+    function currentItem() {
+        return root.filtered[root.hiIndex] ?? null;
+    }
+
+    function copyPassword() {
+        const item = root.currentItem();
+        if (item && item.type === "login")
+            root.passwordCopied(item.id);
+    }
+
+    function copyUser() {
+        const item = root.currentItem();
+        if (item && typeof item.user === "string" && item.user !== "")
+            root.userCopied(item.user);
+    }
+
+    function copyTotp() {
+        const item = root.currentItem();
+        if (item && item.hasTotp === true)
+            root.totpCopied(item.id);
+    }
+
+    function openCurrent() {
+        const item = root.currentItem();
+        if (item)
+            root.itemOpened(item.id);
+    }
+
+    // Single dispatcher for the list keys. `listActive` is true when the
+    // key catcher has the focus, so plain letters are shortcuts; otherwise the
+    // search box is typing and only Alt+letter runs a shortcut.
+    function handleListKey(event, listActive) {
+        const alt = (event.modifiers & Qt.AltModifier) !== 0;
         if (event.key === Qt.Key_Up) {
             root.move(-1);
         } else if (event.key === Qt.Key_Down) {
@@ -84,111 +176,310 @@ Item {
         } else if (event.key === Qt.Key_PageDown) {
             root.move(7);
         } else if (event.key === Qt.Key_Home) {
-            root.focusAt(0);
+            root.hiIndex = 0; root.showHighlight();
         } else if (event.key === Qt.Key_End) {
-            root.focusAt(root.filtered.length - 1);
+            root.hiIndex = Math.max(0, root.filtered.length - 1); root.showHighlight();
+        } else if (event.key === Qt.Key_Left) {
+            root.cycleType(-1);
+        } else if (event.key === Qt.Key_Right) {
+            root.cycleType(1);
         } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-            root.openAt(root.hiIndex);
-        } else if (event.matches(StandardKey.Copy)) {
-            const item = root.filtered[root.hiIndex];
-            if (item && item.type === "login")
-                root.passwordCopied(item.id);
-        } else if (event.key === Qt.Key_U && (event.modifiers & Qt.ControlModifier)) {
-            const item = root.filtered[root.hiIndex];
-            if (item && typeof item.user === "string")
-                root.userCopied(item.user);
-        } else if (event.key === Qt.Key_Backspace && filterField.text === "" && root.siteEnabled) {
-            root.removeSite();
+            if (root.openGroup !== "")
+                root.applyOption(root.currentOptions[root.optionIndex].id);
+            else
+                root.smartEnter();
         } else if (event.key === Qt.Key_Escape) {
-            if (filterField.text !== "") {
-                filterField.text = "";
+            if (root.openGroup !== "") {
+                root.closeGroup();
+            } else if (root.filterText !== "") {
+                root.filterText = "";
+                root.hiIndex = 0;
             } else {
                 root.closeRequested();
             }
+        } else if ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_C) {
+            root.copyPassword();
+        } else if ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_U) {
+            root.copyUser();
+        } else if (event.key === Qt.Key_Backspace && root.filterText === "" && root.siteEnabled) {
+            root.removeSite();
+        } else if (listActive || alt) {
+            const t = event.text ? String(event.text).toLowerCase() : "";
+            if (t === "y" || t === "p") root.copyPassword();
+            else if (t === "u" || t === "c") root.copyUser();
+            else if (t === "m") root.copyTotp();
+            else if (t === "e") root.openCurrent();
+            else if (t === "l") root.lockRequested();
+            else if (t === "r") root.syncRequested();
+            else if (t === "f") root.toggleGroup("folders");
+            else if (t === "t") root.toggleGroup("types");
+            else if (t === "/") filterField.forceActiveFocus();
+            else return false;
         } else {
             return false;
         }
         return true;
     }
 
-    Keys.onPressed: event => {
-        if (root.handleKey(event))
-            event.accepted = true;
+    // Keys the drawer takes while it is open.
+    function handleDrawerKey(event) {
+        if (event.key === Qt.Key_Up) {
+            root.optionIndex = Math.max(0, root.optionIndex - 1);
+        } else if (event.key === Qt.Key_Down) {
+            root.optionIndex = Math.min(root.currentOptions.length - 1, root.optionIndex + 1);
+        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+            if (root.currentOptions.length > 0)
+                root.applyOption(root.currentOptions[root.optionIndex].id);
+        } else if (event.key === Qt.Key_Escape) {
+            root.closeGroup();
+        } else {
+            return false;
+        }
+        return true;
     }
 
-    implicitHeight: column.implicitHeight + Theme.spacingS * 2
+    function handleKey(event, listActive) {
+        if (root.openGroup !== "" && !listActive)
+            return root.handleDrawerKey(event);
+        if (root.openGroup !== "" && listActive)
+            return root.handleDrawerKey(event);
+        return root.handleListKey(event, listActive);
+    }
+
+    onFilteredChanged: {
+        root.hiIndex = Math.max(0, Logic.clampIndex(root.hiIndex, root.filtered.length));
+    }
+
+    implicitHeight: column.implicitHeight + Style.space(12)
 
     Column {
         id: column
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
-        anchors.margins: Theme.spacingS
+        anchors.margins: Style.space(10)
+        spacing: Style.space(8)
 
-        DSearchField {
-            id: filterField
-            objectName: "passmanFilter"
+        // Search (42px) with a clear button when there is text.
+        Rectangle {
+            id: searchBox
             width: parent.width
-            placeholderText: "Filter by name or user"
-            text: root.filterText
-            ignoreUpDownKeys: true
-            keyForwardTargets: [keyCatcher]
-            onTextEdited: {
-                root.filterText = filterField.text;
-                root.hiIndex = 0;
+            height: Style.space(42)
+            radius: Style.cornerRadius
+            color: filterField.activeFocus || filterField.text !== ""
+                ? Theme.withAlpha(Theme.primary, 0.16) : Theme.surfaceContainerHigh
+            border.width: 1
+            border.color: filterField.activeFocus ? Theme.primary : Theme.withAlpha(Theme.surfaceText, 0.25)
+
+            DSearchField {
+                id: filterField
+                objectName: "passmanFilter"
+                anchors.left: parent.left
+                anchors.right: clearButton.visible ? clearButton.left : parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: Style.space(10)
+                anchors.rightMargin: Style.space(6)
+                height: parent.height
+                placeholderText: "Search vault..."
+                text: root.filterText
+                ignoreUpDownKeys: true
+                keyForwardTargets: [searchForwarder]
+                onTextEdited: {
+                    root.filterText = filterField.text;
+                    root.hiIndex = 0;
+                    root.cursorActive = false;
+                }
             }
-            onAccepted: root.openAt(root.hiIndex)
-            Keys.onPressed: event => {
-                if (event.key === Qt.Key_Backspace && filterField.text === "" && root.siteEnabled) {
-                    root.removeSite();
-                    event.accepted = true;
+
+            PanelActionButton {
+                id: clearButton
+                objectName: "passmanSearchClear"
+                anchors.right: parent.right
+                anchors.rightMargin: Style.space(6)
+                anchors.verticalCenter: parent.verticalCenter
+                visible: filterField.text !== ""
+                iconText: "\uF0156"
+                fontSize: Style.space(14)
+                size: Style.space(24)
+                onClicked: root.filterText = ""
+            }
+
+            // Search-mode dispatcher: arrows and Ctrl/Alt chords only.
+            Item {
+                id: searchForwarder
+                width: 0
+                height: 0
+                Keys.onPressed: event => {
+                    const alt = (event.modifiers & Qt.AltModifier) !== 0;
+                    const ctrl = (event.modifiers & Qt.ControlModifier) !== 0;
+                    const isArrow = event.key === Qt.Key_Up || event.key === Qt.Key_Down
+                        || event.key === Qt.Key_PageUp || event.key === Qt.Key_PageDown
+                        || event.key === Qt.Key_Home || event.key === Qt.Key_End
+                        || event.key === Qt.Key_Left || event.key === Qt.Key_Right;
+                    if (event.key === Qt.Key_Down) {
+                        if (root.openGroup !== "") {
+                            event.accepted = root.handleDrawerKey(event);
+                        } else if (!root.cursorActive) {
+                            root.cursorActive = true;
+                            keyCatcher.forceActiveFocus();
+                            root.showHighlight();
+                            event.accepted = true;
+                        } else
+                            event.accepted = root.handleListKey(event, false);
+                        return;
+                    }
+                    if (isArrow || alt || ctrl || event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace) {
+                        if (event.key === Qt.Key_Escape && root.openGroup !== "") {
+                            event.accepted = root.handleDrawerKey(event);
+                            return;
+                        }
+                        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Escape) {
+                            event.accepted = root.handleListKey(event, false) || event.accepted;
+                            return;
+                        }
+                        event.accepted = root.handleListKey(event, false);
+                    }
                 }
             }
         }
 
-        // A hidden catcher so the search field can forward Up/Down and chords.
-        Item {
-            id: keyCatcher
-            width: 0
-            height: 0
-            Keys.onPressed: event => {
-                if (root.handleKey(event))
-                    event.accepted = true;
-            }
-        }
-
-        Row {
-            id: chipRow
+        // Site banner (28px).
+        Rectangle {
+            id: siteBanner
+            objectName: "passmanSiteChip"
             visible: root.siteEnabled && root.siteLabel !== ""
-            spacing: Theme.spacingXS
-
-            DDetailChip {
-                objectName: "passmanSiteChip"
-                label: "Site"
-                value: root.siteLabel
-            }
-
-            DIconButton {
-                objectName: "passmanSiteRemove"
-                anchors.verticalCenter: parent.verticalCenter
-                iconName: "close"
-                size: "s"
-                onClicked: root.removeSite()
-            }
-        }
-
-        StyledText {
-            objectName: "passmanCount"
             width: parent.width
-            textFormat: Text.PlainText
-            color: root.error !== "" ? Theme.error : Theme.surfaceVariantText
-            font.pixelSize: Theme.fontSizeSmall
-            text: root.error !== "" ? root.error
-                : root.loading ? "Loading…"
-                : root.filtered.length + " of " + root.items.length
+            height: Style.space(28)
+            radius: Style.cornerRadius
+            color: Theme.withAlpha(Theme.primary, 0.20)
+            border.width: 1
+            border.color: Theme.primary
+
+            Row {
+                anchors.fill: parent
+                anchors.leftMargin: Style.space(8)
+                anchors.rightMargin: Style.space(6)
+                spacing: Style.space(6)
+
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "\uF0320"
+                    color: Theme.primary
+                    font.family: "Symbols Nerd Font"
+                    font.pixelSize: Style.font.caption
+                }
+
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: parent.width - Style.space(30)
+                    elide: Text.ElideRight
+                    textFormat: Text.PlainText
+                    text: "Matches site: " + root.siteLabel
+                    color: Theme.primary
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.caption
+                    font.bold: true
+                }
+
+                PanelActionButton {
+                    id: siteDismiss
+                    anchors.verticalCenter: parent.verticalCenter
+                    iconText: "\uF0156"
+                    fontSize: Style.font.caption
+                    size: Style.space(18)
+                    onClicked: root.removeSite()
+                }
+            }
         }
 
-        // Copy/reveal feedback from the service (Ctrl+C, Ctrl+U, Enter).
+        PanelSeparator {
+            width: parent.width
+            visible: siteBanner.visible
+        }
+
+        // The list, fixed at 320px.
+        Item {
+            id: listBox
+            width: parent.width
+            height: Style.space(320)
+
+            ListView {
+                id: list
+                objectName: "passmanList"
+                anchors.fill: parent
+                anchors.rightMargin: Style.space(10)
+                visible: root.filtered.length > 0 && !root.loading
+                clip: true
+                model: root.filtered
+                currentIndex: root.hiIndex
+                spacing: Style.space(4)
+                boundsBehavior: Flickable.StopAtBounds
+
+                delegate: Components.ItemRow {
+                    required property var modelData
+                    required property int index
+                    item: modelData
+                    selected: root.cursorActive && index === root.hiIndex
+                    rowIndex: index
+                    onActivated: {
+                        root.cursorActive = true;
+                        root.openAt(index);
+                    }
+                }
+            }
+
+            // Empty overlay: loading, empty vault, or no match.
+            Column {
+                anchors.centerIn: parent
+                spacing: Style.space(6)
+                visible: root.loading || (root.filtered.length === 0 && root.error === "")
+
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    textFormat: Text.PlainText
+                    text: root.loading ? "\uF0450"
+                        : root.items.length === 0 ? "\uF0780" : "\uF0361"
+                    color: Theme.surfaceVariantText
+                    font.family: "Symbols Nerd Font"
+                    font.pixelSize: Style.space(36)
+                    horizontalAlignment: Text.AlignHCenter
+                    transformOrigin: Item.Center
+
+                    RotationAnimation on rotation {
+                        running: root.loading
+                        loops: Animation.Infinite
+                        from: 0
+                        to: 360
+                        duration: 900
+                    }
+                }
+
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    textFormat: Text.PlainText
+                    color: Theme.surfaceVariantText
+                    font.family: Style.font.family
+                    font.pixelSize: Style.space(14)
+                    text: root.loading ? "Loading items…"
+                        : root.items.length === 0 ? "Vault is empty"
+                        : "No items match '" + root.filterText + "'"
+                }
+            }
+
+            StyledText {
+                objectName: "passmanCount"
+                visible: root.error !== "" && !root.loading
+                anchors.centerIn: parent
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                textFormat: Text.PlainText
+                color: Theme.error
+                font.pixelSize: Theme.fontSizeSmall
+                text: root.error
+            }
+        }
+
+        // Copy/reveal feedback.
         StyledText {
             objectName: "passmanStatus"
             width: parent.width
@@ -199,59 +490,179 @@ Item {
             text: root.statusText
         }
 
-        Item {
-            id: listBox
+        // Filter drawers (Folders / Types), height animation 130ms.
+        Column {
+            id: filterDrawer
             width: parent.width
-            height: Math.min(list.contentHeight, 420)
+            visible: root.openGroup !== ""
             clip: true
+            height: root.openGroup === "" ? 0 : Style.space(30) + root.visibleRows * root.filterRowHeight
 
-            DListView {
-                id: list
-                objectName: "passmanList"
-                anchors.fill: parent
-                visible: root.filtered.length > 0 && !root.loading
-                model: root.filtered
-                currentIndex: root.hiIndex
-                spacing: Theme.spacingXS
+            Behavior on height { NumberAnimation { duration: 130; easing.type: Easing.OutQuad } }
 
-                delegate: Components.ItemRow {
-                    required property var modelData
-                    required property int index
+            Row {
+                width: parent.width
+                height: Style.space(30)
+                spacing: Style.space(8)
 
-                    item: modelData
-                    selected: index === root.hiIndex
-                    rowIndex: index
-                    onActivated: root.openAt(index)
-                }
-            }
-
-            Column {
-                anchors.centerIn: parent
-                spacing: Theme.spacingS
-                visible: root.loading
-
-                DLoadingIndicator {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    size: 36
-                    running: root.loading
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: root.openGroup === "folders" ? "\uF024B" : "\uF003B"
+                    color: Theme.primary
+                    font.family: "Symbols Nerd Font"
+                    font.pixelSize: Style.font.caption
                 }
 
-                StyledText {
-                    anchors.horizontalCenter: parent.horizontalCenter
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
                     textFormat: Text.PlainText
+                    text: root.openGroup === "folders" ? "FOLDERS" : "TYPES"
+                    color: Theme.primary
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.caption
+                    font.bold: true
+                }
+
+                Item { width: parent.width - Style.space(190); height: 1 }
+
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: root.currentOptions.length > root.visibleRows
+                    textFormat: Text.PlainText
+                    text: root.currentOptions.length + " total"
                     color: Theme.surfaceVariantText
-                    text: "Loading…"
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.caption
                 }
             }
 
-            StyledText {
-                objectName: "passmanEmpty"
-                anchors.centerIn: parent
-                visible: !root.loading && root.filtered.length === 0 && root.error === ""
-                textFormat: Text.PlainText
-                color: Theme.surfaceVariantText
-                text: root.items.length === 0 ? "No items" : "No items match"
+            Flickable {
+                id: optionFlick
+                width: parent.width
+                height: root.visibleRows * root.filterRowHeight
+                contentWidth: width
+                contentHeight: optionColumn.height
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+
+                function revealCursor() {
+                    const y = root.optionIndex * root.filterRowHeight;
+                    if (y < contentY)
+                        contentY = y;
+                    else if (y + root.filterRowHeight > contentY + height)
+                        contentY = y + root.filterRowHeight - height;
+                }
+
+                onHeightChanged: revealCursor()
+
+                Column {
+                    id: optionColumn
+                    width: optionFlick.width - Style.space(10)
+
+                    Repeater {
+                        model: root.currentOptions
+
+                        delegate: Rectangle {
+                            id: optionRow
+                            required property var modelData
+                            required property int index
+                            width: optionColumn.width
+                            height: root.filterRowHeight
+                            radius: Style.cornerRadius
+                            color: modelData.active ? Theme.withAlpha(Theme.primary, 0.20)
+                                : index === root.optionIndex ? Theme.withAlpha(Theme.primary, 0.12)
+                                : "transparent"
+                            border.width: (modelData.active || index === root.optionIndex) ? 1 : 0
+                            border.color: Theme.primary
+
+                            MouseArea {
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                onEntered: root.optionIndex = index
+                                onClicked: root.applyOption(modelData.id)
+                            }
+
+                            Row {
+                                anchors.fill: parent
+                                anchors.leftMargin: Style.space(10)
+                                anchors.rightMargin: Style.space(10)
+                                spacing: Style.space(8)
+
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: modelData.icon
+                                    color: modelData.active ? Theme.primary : Theme.surfaceVariantText
+                                    font.family: "Symbols Nerd Font"
+                                    font.pixelSize: Style.font.body
+                                }
+
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: parent.width - Style.space(50)
+                                    elide: Text.ElideRight
+                                    textFormat: Text.PlainText
+                                    text: modelData.label
+                                    color: modelData.active ? Theme.primary : Theme.surfaceText
+                                    font.family: Style.font.family
+                                    font.pixelSize: Style.font.bodySmall
+                                    font.bold: modelData.active
+                                }
+
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    visible: modelData.active
+                                    text: "\uF012C"
+                                    color: Theme.primary
+                                    font.family: "Symbols Nerd Font"
+                                    font.pixelSize: Style.font.bodySmall
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
+
+        // Filter bar: two equal 58px tiles.
+        Row {
+            width: parent.width
+            spacing: Style.space(8)
+
+            Components.FilterTile {
+                objectName: "passmanFolderFilter"
+                width: (parent.width - Style.space(8)) / 2
+                glyph: "\uF024B"
+                name: "Folders"
+                value: root.folderValue
+                open: root.openGroup === "folders"
+                onClicked: root.toggleGroup("folders")
+            }
+
+            Components.FilterTile {
+                objectName: "passmanTypeFilter"
+                width: (parent.width - Style.space(8)) / 2
+                glyph: "\uF003B"
+                name: "Types"
+                value: root.typeValue
+                open: root.openGroup === "types"
+                onClicked: root.toggleGroup("types")
+            }
+        }
+    }
+
+    // The list key catcher: holds the focus once Down leaves the search box.
+    Item {
+        id: keyCatcher
+        width: 0
+        height: 0
+        Keys.onPressed: event => {
+            if (root.handleKey(event, true))
+                event.accepted = true;
+        }
+    }
+
+    Keys.onPressed: event => {
+        if (root.handleKey(event, keyCatcher.activeFocus))
+            event.accepted = true;
     }
 }
