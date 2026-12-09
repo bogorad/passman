@@ -466,10 +466,15 @@ test('native: email-first step with a mixed heading lists the login and fills on
     await page.evaluate((markup) => { document.body.innerHTML = markup; }, amazonStep());
     const popup = await openPopup(session, page);
     await expect(names(popup).getByRole('option', { name: primary, exact: true })).toBeVisible();
-    await pickCloses(popup, primary);
+    // An identifier-only step fills the username with no Dux prompt, and the
+    // popup stays open to show the result.
+    await names(popup).getByRole('option', { name: primary, exact: true }).click();
+    await expect(popup.locator('#status')).toHaveText('Username filled.');
     await expect(page.locator('#ap_email')).toHaveValue('synthetic-user');
     await expect(page.locator('#ap_password')).toHaveValue('');
     expect(await submitCount(page)).toBe(0);
+    expect(await approvalCounts(session)).toEqual({ pinPrompts: 0, approvals: 0 });
+    expect(popup.isClosed()).toBe(false);
   } finally { await session.close(); }
 });
 
@@ -484,9 +489,24 @@ test('native: Ask Jev identifier role on the email-first step lists the login an
     await ask.click();
     await expect(popup.locator('#jev-note')).toContainText('Jev: field 1 = username');
     await expect(names(popup).getByRole('option', { name: primary, exact: true })).toBeVisible();
-    await pickCloses(popup, primary);
+    await names(popup).getByRole('option', { name: primary, exact: true }).click();
+    await expect(popup.locator('#status')).toHaveText('Username filled.');
     await expect(page.locator('#claim_field')).toHaveValue('synthetic-user');
     await expect(page.locator('#ap_password')).toHaveValue('');
+    expect(await submitCount(page)).toBe(0);
+    expect(await approvalCounts(session)).toEqual({ pinPrompts: 0, approvals: 0 });
+    expect(popup.isClosed()).toBe(false);
+  } finally { await session.close(); }
+});
+
+test('native: one matching login auto-fills a lone identifier with no click and no prompt', async () => {
+  const session = await launch({ unlock: true, approve: true });
+  try {
+    const page = await openFixture(session, 'S05', 'lone-identifier');
+    // The worker fills the empty identifier once the detector settles: no
+    // popup, no click and no Dux prompt.
+    await expect(page.locator('#doc')).toHaveValue('synthetic-user', { timeout: 15_000 });
+    expect(await approvalCounts(session)).toEqual({ pinPrompts: 0, approvals: 0 });
     expect(await submitCount(page)).toBe(0);
   } finally { await session.close(); }
 });

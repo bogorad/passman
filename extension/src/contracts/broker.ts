@@ -73,6 +73,9 @@ export type BrokerRequest = {
   | { readonly type: 'native-mapping-put'; readonly mapping: MappingObject }
   | { readonly type: 'native-mapping-delete'; readonly mappingId: string }
   | { readonly type: 'native-release'; readonly context: BrowserContext; readonly operation: OperationIdentity; readonly grantId: string; readonly frameUrl: string }
+  /** Release only the username of a matching item for an identifier-only step.
+   * Public value: no Dux prompt, no grant, no PIN, never a password or code. */
+  | { readonly type: 'native-release-identifier'; readonly context: BrowserContext; readonly itemId: string; readonly frameUrl: string }
   | { readonly type: 'native-cancel'; readonly grantId: string }
   /** The final fill result. The host copies the one-time code only when the password was written. */
   | { readonly type: 'native-filled'; readonly grantId: string; readonly status: FillReportStatus; readonly completedHandles: readonly string[] }
@@ -89,6 +92,7 @@ export type BrokerResponse = {
   | { readonly type: 'native-mappings'; readonly items: readonly MappingObject[]; readonly next: string | null }
   | { readonly type: 'native-mapping-saved' | 'native-mapping-deleted' }
   | { readonly type: 'native-released'; readonly grant: FillGrant; readonly values: Readonly<Record<string, string>> }
+  | { readonly type: 'native-identifier'; readonly value: string }
   | { readonly type: 'native-status'; readonly lock: LockStateMessage; readonly pin?: 'needed' | 'given' }
   | { readonly type: 'native-cancelled' }
   | { readonly type: 'native-filled' }
@@ -220,6 +224,9 @@ export function parseBrokerRequest(value: unknown): BrokerRequest {
     case 'native-release':
       record(value, ['version', 'requestId', 'type', 'context', 'operation', 'grantId', 'frameUrl']);
       { const context = parseBrowserContext(header.context); return { ...base, type: header.type, context, operation: operation(header.operation), grantId: text(header.grantId), frameUrl: frameUrl(context, header.frameUrl) }; }
+    case 'native-release-identifier':
+      record(value, ['version', 'requestId', 'type', 'context', 'itemId', 'frameUrl']);
+      { const context = parseBrowserContext(header.context); return { ...base, type: header.type, context, itemId: itemText(header.itemId), frameUrl: frameUrl(context, header.frameUrl) }; }
     case 'native-cancel':
       record(value, ['version', 'requestId', 'type', 'grantId']);
       return { ...base, type: header.type, grantId: text(header.grantId) };
@@ -233,7 +240,7 @@ export function parseBrokerRequest(value: unknown): BrokerRequest {
 }
 
 export function parseBrokerResponse(value: unknown): BrokerResponse {
-  const header = record(value, ['version', 'requestId', 'type', 'grantId', 'grant', 'values', 'lock', 'code', 'items', 'count', 'jev', 'next', 'pin']);
+  const header = record(value, ['version', 'requestId', 'type', 'grantId', 'grant', 'values', 'lock', 'code', 'items', 'count', 'jev', 'next', 'pin', 'value']);
   if (header.version !== CONTRACT_VERSION) throw new TypeError('invalid native version');
   const base = { version: CONTRACT_VERSION, requestId: text(header.requestId) };
   switch (header.type) {
@@ -274,6 +281,9 @@ export function parseBrokerResponse(value: unknown): BrokerResponse {
       for (const [handle, value] of entries) values[text(handle)] = text(value, 16_000);
       return { ...base, type: header.type, grant: parseFillGrant(header.grant), values };
     }
+    case 'native-identifier':
+      record(value, ['version', 'requestId', 'type', 'value']);
+      return { ...base, type: header.type, value: text(header.value, 4096) };
     case 'native-status': {
       record(value, ['version', 'requestId', 'type', 'lock', 'pin']);
       const lock = record(header.lock, ['version', 'type', 'locked', 'expiresAt']);

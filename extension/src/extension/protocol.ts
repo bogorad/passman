@@ -154,7 +154,7 @@ export function parsePopupOtpMatches(raw: unknown): unknown {
 }
 export function parsePopupActivate(raw: unknown): { context: unknown; groupHandle: string; itemId: string } {
   const v = record(raw, ['version', 'type', 'context', 'groupHandle', 'itemId']);
-  if (v.version !== EXTENSION_VERSION || v.type !== 'activate') throw new TypeError('invalid-message');
+  if (v.version !== EXTENSION_VERSION || (v.type !== 'activate' && v.type !== 'activate-identifier')) throw new TypeError('invalid-message');
   return { context: v.context, groupHandle: text(v.groupHandle), itemId: itemText(v.itemId) };
 }
 

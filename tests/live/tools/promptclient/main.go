@@ -31,7 +31,7 @@ import (
 )
 
 // version is the native protocol version of the repository broker.
-const version = "passsman/8"
+const version = "passsman/9"
 
 // maxMessageBytes bounds one frame, as in the broker protocol.
 const maxMessageBytes = 64_000

@@ -63,12 +63,24 @@ export function exposureFailure(element: Element, isOwnedUI?: (element: Element)
   let top = Math.max(0, rect.top), bottom = Math.min(realm.innerHeight, rect.bottom);
   if (rect.width <= 1 || rect.height <= 1 || !element.getClientRects().length) return "hidden-control";
   const seen = new Set<Element>();
+  const labels = isControl ? Array.from(element.labels ?? []) : [];
+  const labelShown = (label: Element): boolean => {
+    if (!label.isConnected) return false;
+    if (label.hasAttribute("hidden") || label.hasAttribute("inert") || label.getAttribute("aria-hidden") === "true") return false;
+    const labelStyle = realm.getComputedStyle(label);
+    return labelStyle.display !== "none" && labelStyle.visibility === "visible"
+      && Number(labelStyle.opacity) !== 0 && labelStyle.contentVisibility !== "hidden";
+  };
   let opacity = 1;
   for (let current: Element | null = element; current; current = parent(current)) {
     if (seen.has(current)) return "invalid-ancestry";
     seen.add(current);
     const style = realm.getComputedStyle(current);
-    opacity *= Number(style.opacity);
+    // A floating-label animation puts opacity 0 on a wrapper strictly inside
+    // the control's own visible label. Skip that opacity; any other transparent
+    // ancestor still hides the control (the honeypot stays blocked).
+    const floating = current !== element && labels.some((label) => label !== current && label.contains(current) && labelShown(label));
+    opacity *= floating ? 1 : Number(style.opacity);
     if (current.hasAttribute("hidden") || current.hasAttribute("inert") ||
         style.display === "none" || style.visibility !== "visible" ||
         opacity <= 0.05 || style.contentVisibility === "hidden") return "hidden-control";
@@ -82,7 +94,6 @@ export function exposureFailure(element: Element, isOwnedUI?: (element: Element)
     }
   }
   if (right - left <= 1 || bottom - top <= 1) return "offscreen-or-clipped-control";
-  const labels = isControl ? Array.from(element.labels ?? []) : [];
   const root = element.getRootNode();
   const scope = "elementsFromPoint" in root ? root as Document | ShadowRoot : doc;
   const points = [[0.5, 0.5], [0.2, 0.2], [0.8, 0.2], [0.2, 0.8], [0.8, 0.8]] as const;

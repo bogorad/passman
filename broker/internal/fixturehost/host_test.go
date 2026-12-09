@@ -241,6 +241,21 @@ func TestSyntheticConfirmationDelayIsCancellableAndMarked(t *testing.T) {
 	}
 }
 
+func TestFixtureHostReleasesIdentifierWithoutApproval(t *testing.T) {
+	send := framedHost(t, AlwaysYes, environment(t))
+	if send(broker.Request{Type: "native-associate"}).Type != "native-status" {
+		t.Fatal("associate")
+	}
+	c := target()
+	out := send(broker.Request{Type: "native-release-identifier", Context: &c, FrameURL: c.FrameOrigin + "/login", ItemID: "fixture-account"})
+	if out.Type != "native-identifier" || out.Value != "synthetic-user" {
+		t.Fatalf("%+v", out)
+	}
+	if out.Grant != nil || out.Values != nil {
+		t.Fatalf("identifier release carried a secret: %+v", out)
+	}
+}
+
 func TestFixtureHostAnswersAskJevAndKeepsMappings(t *testing.T) {
 	send := framedHost(t, Configured, environment(t))
 	if send(broker.Request{Type: "native-associate"}).Type != "native-status" {

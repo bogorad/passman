@@ -86,7 +86,10 @@ export function fixturePage(id: ScenarioId, variant: string): FixturePage {
     case 'F02': body = login(control('x17', '', 'name="a13" autocomplete="username"') + control('z42', '', 'name="b16" type="password" autocomplete="current-password"')); break;
     case 'F03': body = login(control('user', 'Username') + control('password', 'Password', 'type="password"')); break;
     case 'F04': body = `<label for="user">Username</label><label for="password">Password</label><label for="unrelated">Search</label>` + login('<input id="user" data-fixture-field="user"><input id="password" data-fixture-field="password" type="password">') + '<input id="unrelated" type="search">'; break;
-    case 'F05': body = login('<label>Username<input id="user" data-fixture-field="user"></label><label>Password<input id="password" data-fixture-field="password" type="password"></label>'); break;
+    case 'F05': body = variant === 'floating-label'
+      ? login('<label class="float"><span class="row" style="opacity:0"><input id="user" data-fixture-field="user" autocomplete="username"></span><span>Username</span></label>'
+        + '<label class="float"><span class="row" style="opacity:0"><input id="password" data-fixture-field="password" type="password" autocomplete="current-password"></span><span>Password</span></label>')
+      : login('<label>Username<input id="user" data-fixture-field="user"></label><label>Password<input id="password" data-fixture-field="password" type="password"></label>'); break;
     case 'F06':
       body = variant === 'aria-label'
         ? login('<input id="user" aria-label="Username"><input id="password" type="password" aria-label="Password">')
@@ -101,7 +104,9 @@ export function fixturePage(id: ScenarioId, variant: string): FixturePage {
         ? `<form><h2>Verification</h2>${control('f1', 'Authenticator code', 'type="password"', 'otp')}</form>`
         : `<form><h2>Verification</h2>${control('f1', 'One-time code', 'type="password" autocomplete="one-time-code"', 'otp')}</form>`;
       break;
-    case 'F11': body = variant === 'required-search' ? `<form><h2>Search</h2>${control('query', 'Search products', 'type="search" required')}</form>` : variant === 'required-contact' ? `<form><h2>Contact us</h2>${control('email', 'Contact email', 'type="email" required')}</form>` : `<form><h2>Payment</h2>${control('cvc', 'Card security code', 'type="password" required autocomplete="cc-csc"')}</form>`; break;
+    case 'F11': body = variant === 'lone-search'
+      ? `<form><h2>Search</h2><label for="q">Search products</label><input id="q" data-fixture-field="q" name="q" type="search"><button type="submit">Search</button></form>`
+      : variant === 'required-search' ? `<form><h2>Search</h2>${control('query', 'Search products', 'type="search" required')}</form>` : variant === 'required-contact' ? `<form><h2>Contact us</h2>${control('email', 'Contact email', 'type="email" required')}</form>` : `<form><h2>Payment</h2>${control('cvc', 'Card security code', 'type="password" required autocomplete="cc-csc"')}</form>`; break;
     case 'F12': body = login(control('user', 'Username', 'autocomplete="off"') + control('password', 'Password', 'type="password" autocomplete="off"'), 'autocomplete="off"'); break;
     case 'F13': body = login(control('user', 'Username', 'autocomplete="username"') + control('password', 'Password', `type="password" autocomplete="${variant === 'unknown-token' ? 'imaginary current-password' : variant === 'wrong-token-order' ? 'current-password section-login' : 'current-password new-password'}"`)); break;
     case 'F14': body = variant === 'sectioned' ? login(control('user', '', 'autocomplete="section-login username"') + control('password', '', 'type="password" autocomplete="section-login current-password"')) : login(control('user', 'Username', `autocomplete="${variant === 'webauthn-last' ? 'username webauthn' : 'webauthn username'}"`)); break;
@@ -145,7 +150,9 @@ export function fixturePage(id: ScenarioId, variant: string): FixturePage {
     case 'G01': body = `<div role="dialog" aria-label="Sign in"><h2>Sign in</h2>${user()}${password()}<button>Sign in</button></div><input type="search" aria-label="Outside search">`; break;
     case 'G02': body = login() + `<form id="second"><h2>Other account sign in</h2>${control('user2', 'Username', 'autocomplete="username"')}${control('password2', 'Password', 'type="password" autocomplete="current-password"')}<button>Sign in</button></form>`; steps.push(`Select ${variant === 'select-first' ? 'login' : variant === 'select-second' ? 'second' : 'neither'} group through extension-owned UI.`); break;
     case 'G03': body = login() + `<form id="signup"><h2>Create account</h2>${control('signup-email', 'Email', 'autocomplete="email"')}${newPassword()}<button>Create account</button></form>`; break;
-    case 'G04': body = `<form id="news"><h2>Newsletter</h2>${control('newsletter', 'Email', 'type="email" autocomplete="email"')}<button>Subscribe</button></form>${login()}`; break;
+    case 'G04': body = variant === 'lone-newsletter'
+      ? `<form id="news"><h2>Newsletter</h2><label for="email">Email</label><input id="email" data-fixture-field="email" name="email" type="email"><button type="submit">Subscribe</button></form>`
+      : `<form id="news"><h2>Newsletter</h2>${control('newsletter', 'Email', 'type="email" autocomplete="email"')}<button>Subscribe</button></form>${login()}`; break;
     case 'G05': body = control('user', 'Username', 'autocomplete="username" form="login"') + login(password()); break;
     case 'G06': body = login() + '<button id="external-submit" form="login">External sign in</button>'; steps.push('Fill the selected form; assert submit count stays zero.'); break;
     case 'G07': body = `<form id="giant"><section id="first-panel"><h2>Account one sign in</h2>${user()}${password()}</section><section id="second-panel"><h2>Account two sign in</h2>${control('user2', 'Username', 'autocomplete="username"')}${control('password2', 'Password', 'type="password" autocomplete="current-password"')}</section></form>`; break;
@@ -158,7 +165,13 @@ export function fixturePage(id: ScenarioId, variant: string): FixturePage {
     case 'S02': body = `<form><h2>Create account</h2>${newPassword()}${confirm()}</form>`; break;
     case 'S03': case 'P01': case 'P02': body = change(); break;
     case 'S04': body = `<form><h2>Reset password</h2>${newPassword()}${confirm()}</form>`; break;
-    case 'S05': case 'S06': case 'S07': body = login(user()); mutations.next = variant === 'full-navigation-step' ? 'location.assign("?id=G09&variant=reauthentication");' : `document.getElementById("login").innerHTML=${JSON.stringify(`<h2>Enter password</h2><p>${id === 'S07' ? 'different-person' : 'fixture-person'}@example.invalid</p>${password()}`)};`; steps.push('Select account and fill identifier; run next; require fresh password-step authorization.'); break;
+    case 'S05': case 'S06': case 'S07':
+      if (id === 'S05' && variant === 'lone-identifier') {
+        body = '<h1>Verifica tu identidad</h1><input id="doc" data-fixture-field="user" name="userLoginId" placeholder="Introduce tu Nº de documento" maxlength="50"><button id="submit" type="submit">Validar</button>';
+        steps.push('Lone identifier step with no form and no label; expect identifier-first with a username role.');
+        break;
+      }
+      body = login(user()); mutations.next = variant === 'full-navigation-step' ? 'location.assign("?id=G09&variant=reauthentication");' : `document.getElementById("login").innerHTML=${JSON.stringify(`<h2>Enter password</h2><p>${id === 'S07' ? 'different-person' : 'fixture-person'}@example.invalid</p>${password()}`)};`; steps.push('Select account and fill identifier; run next; require fresh password-step authorization.'); break;
     case 'S08': mutations.fail = 'const p=document.createElement("p");p.setAttribute("role","alert");p.textContent="Incorrect password";document.getElementById("login").append(p);'; steps.push('Perform a selected fill; run fail; attempt a user-triggered retry; inspect host update history.'); break;
     case 'S09': {
       const single: Record<string, string> = {
@@ -211,6 +224,7 @@ export function fixturePage(id: ScenarioId, variant: string): FixturePage {
       else if (variant === 'payment-security-code') body = `<form><h2>Payment</h2>${control('cvc', 'Security code', 'type="password"')}</form>`;
       else if (variant === 'product-code-search') body = `<form><h2>Catalog</h2>${control('q', 'Product code', 'type="search"')}</form>`;
       else if (variant === 'promo-code') body = `<form><h2>Checkout</h2>${control('promo', 'Promo code')}</form>`;
+      else if (variant === 'lone-coupon') body = `<form><h2>Checkout</h2><label for="coupon">Coupon code</label><input id="coupon" data-fixture-field="coupon" name="coupon"><button type="submit">Apply</button></form>`;
       else if (variant === 'split-phone') body = `<form><h2>Phone</h2>${['p1', 'p2', 'p3'].map((id, n) => control(id, '', `maxlength="${[3, 3, 4][n]}"`)).join('')}</form>`;
       else if (variant === 'split-date') body = `<form><h2>Date</h2>${['d1', 'd2', 'd3'].map((id, n) => control(id, '', `maxlength="${[2, 2, 4][n]}"`)).join('')}</form>`;
       else if (variant === 'pin-boxes') body = `<form><h2>Enter PIN</h2>${[0, 1, 2, 3].map((n) => control(`pin${n}`, 'PIN', 'inputmode="numeric" maxlength="1"')).join('')}</form>`;

@@ -18,7 +18,9 @@ import (
 // Version 6 reports every detection group with blockers, context, scores and visibility.
 // Version 7 adds native-state, pin in native-status, hasTotp in native-matches
 // and the no-totp code for one-time code fills. Version 8 removes native-diag.
-const Version = "passsman/8"
+// Version 9 adds native-release-identifier and native-identifier: the
+// username-only public-value path with no approval.
+const Version = "passsman/9"
 const MaxMessageBytes = 64_000
 
 type DocumentIdentity struct {
@@ -134,6 +136,9 @@ type Response struct {
 	Count int `json:"-"`
 	// Pin is sent with native-status: needed or given.
 	Pin string `json:"pin,omitempty"`
+	// Value is sent only with native-identifier: the username of a matching
+	// item for an identifier-only fill. It is a public value, never a secret.
+	Value string `json:"value,omitempty"`
 	// Mappings and Next are sent only for native-mappings. Next is null at the end.
 	Mappings []MappingDefinition `json:"-"`
 	Next     string              `json:"-"`
@@ -230,7 +235,7 @@ func validateRequest(r Request, fixtureIDs bool) error {
 	if r.Flow != nil {
 		return errInvalid
 	}
-	if r.ItemID != "" && r.Type != "native-approve" {
+	if r.ItemID != "" && r.Type != "native-approve" && r.Type != "native-release-identifier" {
 		return errInvalid
 	}
 	if (r.Status != "" || r.CompletedHandles != nil) && r.Type != "native-filled" {
@@ -241,7 +246,7 @@ func validateRequest(r Request, fixtureIDs bool) error {
 	}
 	// The four lookup and fill requests carry the frame URL. No other request may.
 	switch r.Type {
-	case "native-match", "native-count", "native-approve", "native-release":
+	case "native-match", "native-count", "native-approve", "native-release", "native-release-identifier":
 		if r.Context == nil {
 			return errInvalid
 		}
@@ -271,6 +276,10 @@ func validateRequest(r Request, fixtureIDs bool) error {
 				return errInvalid
 			}
 		} else if r.Plan != nil || r.Operation == nil || !validText(r.GrantID, 512) || !validText(r.Operation.OperationID, 512) || !validText(r.Operation.PlanDigest, 128) {
+			return errInvalid
+		}
+	case "native-release-identifier":
+		if r.Context == nil || !validDocument(r.Context.DocumentIdentity) || r.Context.TabID < 0 || r.Context.FrameID < 0 || r.Plan != nil || r.Operation != nil || r.GrantID != "" || !validItemID(r.ItemID, fixtureIDs) {
 			return errInvalid
 		}
 	case "native-ask-jev":
@@ -491,6 +500,10 @@ func decodeRequest(data []byte, fixtureIDs bool) (Request, error) {
 		allowed["context"] = true
 		allowed["operation"] = true
 		allowed["grantId"] = true
+		allowed["frameUrl"] = true
+	case "native-release-identifier":
+		allowed["context"] = true
+		allowed["itemId"] = true
 		allowed["frameUrl"] = true
 	case "native-ask-jev":
 		allowed["context"] = true

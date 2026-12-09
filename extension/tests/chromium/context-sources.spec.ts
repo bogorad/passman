@@ -185,8 +185,14 @@ test('F17 negatives: heading inside another form never counts', async () => {
     const groups = await load(page, html);
     expect(groups).toHaveLength(2);
     const target = groups.find((g: any) => g.fields.some((f: any) => f.id === 'email'));
-    expect(target.flow).toBe('non-authentication');
+    // The cross-form heading never supplies the login flag. The group is still
+    // identifier-first: it is a lone identifier field (email evidence) with a
+    // submit control and no negative context, so the lone-identifier rule
+    // classifies it without any login word.
+    expect(target.flow).toBe('identifier-first');
     expect(target.contextFlags).not.toContain('login');
-    expect(target.identifier.assignments).toEqual([]);
+    // The lone identifier is the only assigned field; the cross-form heading
+    // supplies no login flag and no second field.
+    expect(target.identifier.assignments).toEqual([expect.objectContaining({ role: 'email-identifier', source: 'username' })]);
   } finally { await page.close(); }
 });

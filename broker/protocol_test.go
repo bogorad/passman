@@ -29,12 +29,12 @@ func TestStrictNativeMessages(t *testing.T) {
 		t.Fatalf("valid request rejected: %v", err)
 	}
 	bad := [][]byte{
-		[]byte(`{"version":"passsman/8","type":"native-unlock","requestId":"1","pin":"123456"}`),
-		[]byte(`{"version":"passsman/8","type":"native-unlock","requestId":"1","requestId":"2"}`),
-		[]byte(`{"version":"passsman/8","type":"native-lock","requestId":"1","grantId":""}`),
-		[]byte(`{"version":"passsman/8","type":"native-lock","requestId":null}`),
-		[]byte(`{"version":"passsman/8","type":"native-lock"}`),
-		[]byte(`{"version":"passsman/8","type":"native-associate","requestId":"1","room":"internet"}`),
+		[]byte(`{"version":"passsman/9","type":"native-unlock","requestId":"1","pin":"123456"}`),
+		[]byte(`{"version":"passsman/9","type":"native-unlock","requestId":"1","requestId":"2"}`),
+		[]byte(`{"version":"passsman/9","type":"native-lock","requestId":"1","grantId":""}`),
+		[]byte(`{"version":"passsman/9","type":"native-lock","requestId":null}`),
+		[]byte(`{"version":"passsman/9","type":"native-lock"}`),
+		[]byte(`{"version":"passsman/9","type":"native-associate","requestId":"1","room":"internet"}`),
 		append(append([]byte{}, valid...), []byte(` {}`)...),
 		bytes.Replace(valid, []byte(`"submit":false`), []byte(`"submit":true`), 1),
 		bytes.Replace(valid, []byte(`"submit":false`), []byte(`"submit":null`), 1),

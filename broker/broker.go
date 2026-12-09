@@ -150,6 +150,10 @@ type Session struct {
 	// continuations maps a tab ID to its one-time code continuation. At most
 	// one continuation for each (session, tab ID). Guarded by broker.mu.
 	continuations map[int64]*continuation
+	// identifierReleases holds the times of the username releases of this
+	// session in the last minute, for the per-session rate limit. Guarded by
+	// broker.mu.
+	identifierReleases []time.Time
 }
 
 // continuation is one saved one-time code approval for a login fill with two
@@ -341,6 +345,13 @@ func (s *Session) Handle(ctx context.Context, r Request) Response {
 		result.Type = "native-released"
 		result.Grant = grant
 		result.Values = values
+	case "native-release-identifier":
+		value, code := s.releaseIdentifier(ctx, *r.Context, r.FrameURL, r.ItemID)
+		if code != "" {
+			return reject(code)
+		}
+		result.Type = "native-identifier"
+		result.Value = value
 	case "native-filled":
 		if code := s.filled(r.GrantID, r.Status, r.CompletedHandles); code != "" {
 			return reject(code)
@@ -895,6 +906,80 @@ func (s *Session) match(ctx context.Context, c BrowserContext, frameURL string) 
 		return nil, "unavailable"
 	}
 	return out, ""
+}
+
+// identifierReleasePerMinute bounds the username-only releases of one session.
+const identifierReleasePerMinute = 30
+
+// allowIdentifierRelease records one username release and reports whether the
+// session is within its rate limit. It is guarded by broker.mu.
+func (s *Session) allowIdentifierRelease() bool {
+	b := s.broker
+	now := b.config.Now()
+	cutoff := now.Add(-time.Minute)
+	kept := s.identifierReleases[:0]
+	for _, at := range s.identifierReleases {
+		if at.After(cutoff) {
+			kept = append(kept, at)
+		}
+	}
+	if len(kept) >= identifierReleasePerMinute {
+		s.identifierReleases = kept
+		return false
+	}
+	s.identifierReleases = append(kept, now)
+	return true
+}
+
+// releaseIdentifier answers native-release-identifier: it returns only the
+// username of an item that matches the frame URL. It needs no Dux prompt, no
+// grant and no PIN. It never reads or returns a password or a one-time code.
+func (s *Session) releaseIdentifier(ctx context.Context, c BrowserContext, frameURL, itemID string) (string, string) {
+	b := s.broker
+	if !b.backend.Ready(ctx) {
+		return "", "vault-locked"
+	}
+	items, code := b.matchedItems(ctx, c.FrameOrigin, frameURL)
+	if code != "" {
+		if code == "locked" {
+			return "", "vault-locked"
+		}
+		return "", code
+	}
+	var selected *Item
+	for _, item := range items {
+		if item.ID == itemID {
+			x := item
+			selected = &x
+			break
+		}
+	}
+	if selected == nil {
+		return "", "item-not-found"
+	}
+	if selected.NoUsername {
+		return "", "no-username"
+	}
+	b.mu.Lock()
+	if s.closed {
+		b.mu.Unlock()
+		return "", "not-associated"
+	}
+	allowed := s.allowIdentifierRelease()
+	b.mu.Unlock()
+	if !allowed {
+		return "", "rate-limited"
+	}
+	values, err := b.backend.Extract(ctx, itemID, []string{"username"})
+	if err != nil {
+		return "", extractCode(err)
+	}
+	value := values["username"]
+	clear(values)
+	if value == "" {
+		return "", "no-username"
+	}
+	return value, ""
 }
 
 func (s *Session) approve(ctx context.Context, c BrowserContext, p FillPlan, itemID, frameURL string, jevRoles bool) (string, *FillGrant, string) {

@@ -205,6 +205,11 @@ See the [vault states and PIN ADR](adr/vault-states-and-pin.md).
 - Class and style changes do not cancel a fill. The live exposure checks
   before each focus and write reject a target that such a change hides, clips,
   or covers.
+- The identifier-only path releases the username with no approval. A page on a
+  matching URL in the same tab can get the username. A phishing page on a
+  matching URL is the same risk as before. This path releases no password and
+  no one-time code. Auto-fill writes only the empty identifier field, once for
+  each document, and never in a private window.
 - Reviewed mappings store site-scoped field metadata. They do not grant
   access to an origin or bypass role and exposure checks.
 

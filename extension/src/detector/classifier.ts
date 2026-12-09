@@ -21,6 +21,10 @@ export interface FieldFeatures {
 }
 export interface GroupFeatures {
   readonly text: readonly string[];
+  /** The group holds a submit control (a submit button, a submit input or a role=button). */
+  readonly hasSubmit?: boolean;
+  /** The broker found saved logins that match the frame URL. A fact from native-count/native-match, never read here. */
+  readonly savedLoginMatches?: boolean;
 }
 export interface RoleResult {
   readonly roleScores: Readonly<Partial<Record<FieldRole, number>>>;
@@ -71,6 +75,17 @@ export function compoundIdentifierRole(value: string): 'username' | 'email-ident
   return null;
 }
 
+/** A compound id or name that words a sign-in identifier: `userLoginId`,
+ * `loginName`, `username`. The joined value must end with a login word and an
+ * optional `name`/`id`. It marks the field as an identifier-first candidate even
+ * with no login word in the page text. */
+const loginNameIdentifierPattern = /(?:login|logon|signin|uname|user)(?:name|id)?$/u;
+const loginNameWord = /(?:login|logon|signin|uname|user)/u;
+export function loginNameIdentifier(value: string): boolean {
+  const joined = normalizeText(value).replace(/[^\p{L}\p{N}]+/gu, '');
+  return joined !== '' && !compoundReject.test(joined) && loginNameWord.test(joined) && loginNameIdentifierPattern.test(joined);
+}
+
 /** Compound id/name rule for OTPs: the joined value ends with a known OTP word. */
 const compoundOtp = /(otp|totp|otc|mfacode|2facode|twofactor|twofactorcode|verificationcode|onetimecode|authcode|otpcode)$/u;
 export function compoundOtpIdentifier(value: string): boolean {
@@ -102,7 +117,7 @@ export function otpShape(features: FieldFeatures): boolean {
 function context(features: GroupFeatures): { login: boolean; register: boolean; reset: boolean; change: boolean; challenge: boolean; negative: boolean; mixed: boolean } {
   const entries = features.text.map(normalizeText);
   const text = entries.join(' ');
-  const loginPattern = word('sign\\s*in|log\\s*in|login|authenticate|continue|enter\\s*password|confirm\\s*your\\s*password|вход|войти|авторизация|iniciar\\s*sesi[oó]n|entrar|acceder');
+  const loginPattern = word('sign\\s*in|log\\s*in|login|authenticate|continue|verif(?:y|ica)\\s*(?:your|tu)\\s*ident(?:ity|idad)|identif[ií]cate|enter\\s*password|confirm\\s*your\\s*password|вход|войти|авторизация|iniciar\\s*sesi[oó]n|entrar|accede|acceder|acceso|weiter|anmelden|continuer|connexion');
   const registerPattern = word('sign\\s*up|register|registration|create\\s*(an?\\s*)?account|join\\s*us|регистрация|зарегистрироваться|registrarse|crear\\s*(una\\s*)?cuenta');
   return {
     login: loginPattern.test(text),
@@ -166,7 +181,13 @@ export function classifyField(features: FieldFeatures, group: GroupFeatures = { 
     if (source === 'identifier') {
       // Same weight, one vote per source: skip a role that another rule already voted for.
       for (const role of new Set(values.map(compoundIdentifierRole))) {
-        if (role && !voted.has(role)) add(role, weight, `identifier-compound-${role}`);
+        if (role && !voted.has(role)) { add(role, weight, `identifier-compound-${role}`); voted.add(role); }
+      }
+      // A login-style compound id or name (`userLoginId`, `loginName`) is a
+      // sign-in identifier even without a login word in the page context.
+      if (values.some(loginNameIdentifier)) {
+        if (!voted.has('username')) add('username', weight, 'identifier-login-name');
+        else codes.push('identifier-login-name');
       }
       if (!voted.has('otp') && values.some((value) => compoundOtpIdentifier(value) && !bareOtpToggle(value))) add('otp', weight, 'identifier-compound-otp');
     }
@@ -297,6 +318,19 @@ export function classifyGroup(fields: readonly FieldObservation[], features: Gro
     && (field.semanticRole === 'username' || field.semanticRole === 'email-identifier')
     && field.inputType !== 'search' && !field.featureIds.includes('search-control')
     && !field.featureIds.includes('contradictory-semantics'));
+  const loginNameIdentifierField = active.some((field) => field.featureIds.includes('identifier-login-name')
+    && (field.semanticRole === 'username' || field.semanticRole === 'email-identifier'));
+  // A lone identifier step: exactly one visible, editable text/email/tel field,
+  // a submit control, no negative context, and no secret or code field. It is a
+  // sign-in step when the field carries identifier evidence, or when the broker
+  // says that saved logins match this page.
+  const textLikeIdentifier = active.filter((field) => field.elementKind === 'input' && ['text', 'email', 'tel'].includes(field.inputType ?? ''));
+  const loneField = textLikeIdentifier.length === 1 ? textLikeIdentifier[0]! : null;
+  const groupText = features.text.map(normalizeText).join(' ');
+  const loneNegative = word('search|newsletter|subscribe|coupon|promo|captcha|otp|one\\s*time|verification\\s*code|register|sign\\s*up|create\\s*(an?\\s*)?account').test(groupText);
+  const loneEvidence = loneField !== null && (loneField.semanticRole === 'username' || loneField.semanticRole === 'email-identifier');
+  const loneIdentifier = loneField !== null && features.hasSubmit === true && !ctx.negative && !ctx.register && !ctx.reset && !ctx.change && !loneNegative
+    && current === 0 && fresh === 0 && confirmation === 0 && otp === 0 && (loneEvidence || features.savedLoginMatches === true);
   const blockers: string[] = [];
   const hypotheses: { flow: AuthFlow; score: number }[] = [];
   const candidate = (flow: AuthFlow, score: number): void => { hypotheses.push({ flow, score }); };
@@ -323,6 +357,8 @@ export function classifyGroup(fields: readonly FieldObservation[], features: Gro
   // step, and a rule-assigned identifier needs no login word at all.
   else if (identifiers && !ctx.negative && (targetedIdentifier || (ctx.login && (!ctx.register || ctx.mixed)))) candidate('identifier-first', targetedIdentifier ? 95 : 90);
   else if (identifiers && active.some((field) => field.autocomplete.detail === 'username') && !ctx.negative && !ctx.register) candidate('identifier-first', 65);
+  else if (identifiers && !ctx.negative && !ctx.register && loginNameIdentifierField) candidate('identifier-first', 85);
+  else if (loneIdentifier) candidate('identifier-first', loneEvidence ? 70 : 60);
   else candidate('non-authentication', 80);
   if (ctx.negative && (current || fresh || otp)) { candidate('non-authentication', 90); blockers.push('contradictory-flow'); }
   if (current && fresh && ctx.register) { candidate('registration', 110); blockers.push('contradictory-flow'); }

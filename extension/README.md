@@ -25,7 +25,7 @@ host and the broker user service. See [`../broker/README.md`](../broker/README.m
 ## Protocols
 
 - The extension talks to the broker relay with the native protocol
-  `passsman/8`. The [TypeScript contract](src/contracts/broker.ts) defines it.
+  `passsman/9`. The [TypeScript contract](src/contracts/broker.ts) defines it.
   The [broker README](../broker/README.md#native-protocol) lists the message
   types and error codes.
 - The content script, the worker and the popup exchange internal messages

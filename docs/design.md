@@ -342,6 +342,33 @@ do not change the flow. A real registration form (identifier, new password
 and confirmation under a create-account heading) stays `registration`, and a
 search box alone is never made fillable by context words.
 
+Login-name identifiers: a compound `id` or `name` that ends with a login word
+and an optional `name` or `id` (`login`, `logon`, `signin`, `uname`, `user`)
+counts as a sign-in identifier even when the page text has no login word. The
+code is `identifier-login-name`. Examples are `userLoginId`, `loginName` and
+`username`. The compound negative words still veto it.
+
+Identity-check words: the login context also accepts whole phrases that a
+two-step sign-in uses without the word "login". Spanish: "verifica tu
+identidad", "identifícate", "accede", "acceso". English: "verify your
+identity", "continue". German: "weiter", "anmelden". French: "continuer",
+"connexion". Add each phrase with its own positive and negative fixture under
+the vocabulary policy.
+
+Lone identifier: one group with exactly one visible, editable text, email or
+tel field and a submit control is `identifier-first` when the field has
+identifier evidence, or when the broker reports saved logins for the frame URL.
+It stays `non-authentication` when the group text holds a negative word:
+search, newsletter, subscribe, coupon, promo, captcha, OTP, verification code,
+register or create account. The worker passes the saved-login match fact to the
+detector. The detector never calls the broker.
+
+Floating labels: a wrapper inside the control's own visible label can hold
+`opacity: 0` until focus or a filled class. The collector and the filler ignore
+that opacity only for an ancestor strictly inside a shown `element.labels` entry
+that is itself visible and not transparent. Any other transparent ancestor
+still hides the control. The honeypot test stays blocked.
+
 Focus or explicit selection chooses one local group. Multiple plausible groups
 need user selection. Bound assignment within that group. Saved passwords target
 only current-password fields. Recognition of a deferred role enables no fill.
@@ -424,6 +451,28 @@ the next write. Return `filled`, `abstained`, `cancelled`, or `partial`, with
 completed handles. A partial result claims no rollback. Consume the grant and
 clear references on each terminal path. DOM writes do not prove login success.
 
+## Public values and identifier-only fill
+
+An identifier-only step has an identifier field and no visible password. A
+pick in the toolbar list does not ask Dux for approval. The worker sends
+`native-release-identifier` with the context, the frame URL without its
+fragment and the item ID. The broker checks the session, the frame URL match
+rule and the username. It replies `native-identifier` with the username only.
+It reads the username with one `rbw get --raw`. It decodes only `data.username`
+and clears the buffer. It never releases a password or a one-time code on this
+path. It needs no grant, no Dux prompt and no PIN. It limits the releases to 30
+for each session in one minute and answers `rate-limited` beyond that. The
+popup shows "Username filled." The password page then works as before, and its
+pick asks Dux for approval. A full form with a username and a password keeps
+one Dux approval for the fill of both fields.
+
+Auto-fill: when exactly one saved login matches the frame URL and it has a
+username, the worker fills the empty identifier field once for each document,
+with no click. It waits for the detector to settle (a 600 ms debounce). It
+never runs in a private window. It never writes a non-empty field. It never
+fills a password. A host refusal or a non-empty field ends the attempt for that
+document.
+
 ## Site rules and mappings
 
 The [rules module](../extension/src/rules/index.ts) uses reviewed local data. Bind exact
@@ -452,7 +501,7 @@ Remote executable rules and DOM inference are excluded.
 
 Native messaging uses UTF-8 JSON with a four-byte little-endian length prefix
 on Linux. The [TypeScript contract](../extension/src/contracts/broker.ts) and
-[Go protocol](../broker/protocol.go) use literal version `passsman/8` and a
+[Go protocol](../broker/protocol.go) use literal version `passsman/9` and a
 64,000-byte limit. Validate fields, types, enums, origins, duplicate keys, and
 unknown keys before host operations. Malformed transport ends the connection.
 Reserve stdout for frames.
@@ -468,6 +517,7 @@ lists the message types and error codes.
 | Match (`native-match`) | Validated current browser context and the frame URL without fragment. | `native-matches`: a list of `{id, name, hasTotp}` for items that match the frame URL, or an error such as `vault-locked`. |
 | Approve (`native-approve`) | Context, frame URL without fragment, selected `itemId`, operation, and plan without values. The broker approves only an ID that matches the URL. | `native-approved` with an origin-bound one-use grant, or an error such as `item-not-found`, `dux-unavailable`, or `denied`. |
 | Release (`native-release`) | Exact context, frame URL without fragment, operation ID, plan digest, and grant ID. | Approved handle/value pairs once, or a fixed error code. |
+| Release identifier (`native-release-identifier`) | Context, frame URL without fragment, and `itemId`. The broker checks the session, the match rule, and that the item has a username. | `native-identifier` with `value` (the username only), or `item-not-found`, `no-username`, `vault-locked`, `index-building` or `rate-limited`. No grant, no Dux prompt, no PIN, never a password or a code. |
 | Filled (`native-filled`) | Grant ID, the fill status (`filled`, `partial`, `cancelled`, `abstained`), and the handles that were written. No value. Sent after the page reports the result. | An empty acknowledgement, or a fixed error code. The broker copies the code only when the item has TOTP and the password handle was written. The reply never holds the code. |
 | Ask Jev (`native-ask-jev`) | Context and the payload of one frame: labels, names, types, flags. No value, URL or site name. | `native-jev`: input numbers for username and password (or `null`) and the sign-in probability, or `jev-unavailable` or `jev-no-fields`. |
 | Mappings (`native-mappings-list`, `native-mapping-put`, `native-mapping-delete`) | An optional origin and cursor; one mapping definition; or a mapping ID. | `native-mappings` (a page of definitions and `next`), `native-mapping-saved`, `native-mapping-deleted`, or `mappings-unavailable`, `mappings-full`. |

@@ -58,6 +58,15 @@ and QML with JavaScript for the Dux plugin.
    cannot be read or copied, the broker writes one line to its log and Dux
    shows "One-time code not copied."
 
+Two-step logins: some sites ask for the username first, then the password on
+the next page. On the first page the toolbar list fills only the username. It
+needs no Dux approval and no PIN, and the popup shows "Username filled." The
+broker releases only the username, never a password or a one-time code. When
+exactly one saved login matches and the field is empty, the extension fills
+the username when the page loads. It does not do this in a private window, and
+it never replaces a value. The password page then works as above and asks Dux
+for approval.
+
 ## Fill a one-time code
 
 On a one-time code page, the toolbar list shows "Fill one-time code — <name>"

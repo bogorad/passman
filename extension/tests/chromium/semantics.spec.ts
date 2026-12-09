@@ -273,3 +273,28 @@ for (const variant of ['canvas', 'unsupported-custom']) {
     } finally { await page.close(); }
   });
 }
+
+test('behavior: F05/floating-label keeps both fields visible and login', async () => {
+  const page = await fixture('F05', 'floating-label');
+  try {
+    const result = await settled(page);
+    const group = result.groups.find((candidate) => candidate.fields.some((field) => field.fixtureId === 'user') && candidate.fields.some((field) => field.fixtureId === 'password'));
+    expect(group).toBeTruthy();
+    const user = group!.fields.find((field) => field.fixtureId === 'user')!;
+    const pass = group!.fields.find((field) => field.fixtureId === 'password')!;
+    expect(user.visibleAtCollection).toBe(true);
+    expect(pass.visibleAtCollection).toBe(true);
+    expect(group!.selectedFlow).toBe('login');
+  } finally { await page.close(); }
+});
+
+test('behavior: S05/lone-identifier is identifier-first', async () => {
+  const page = await fixture('S05', 'lone-identifier');
+  try {
+    const result = await settled(page);
+    const group = result.groups.find((candidate) => candidate.fields.some((field) => field.fixtureId === 'doc'));
+    expect(group).toBeTruthy();
+    expect(group!.selectedFlow).toBe('identifier-first');
+    expect(group!.fields.find((field) => field.fixtureId === 'doc')!.semanticRole).toBe('username');
+  } finally { await page.close(); }
+});

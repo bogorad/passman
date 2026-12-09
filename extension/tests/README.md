@@ -25,11 +25,18 @@ Use only synthetic values.
   The suite also checks the vault state push (lock and unlock with no reload),
   the PIN hint, and OTP mode: a continuation fill with no extra Dux prompt, a
   prompt in a different tab, segmented slot fill, the no-code line, and the
-  release-locked text.
+  release-locked text. It also checks identifier-only steps: a pick fills only
+  the username with no Dux prompt and shows "Username filled.", auto-fill of a
+  lone identifier with one matching login runs once with no click, and a full
+  username and password form still asks Dux for one approval.
 - The harness suite ([`harness.spec.ts`](chromium/harness.spec.ts)) loads each
   OTP and delivery fixture in the real DOM. A data-driven check compares the
   roles, flow, group membership and the `delivered` and `authenticator` flags
-  with `initialExpectations` in [`corpus.ts`](corpus.ts).
+  with `initialExpectations` in [`corpus.ts`](corpus.ts). The identifier
+  variants `F05/floating-label`, `F11/lone-search`, `G04/lone-newsletter`,
+  `S05/lone-identifier` and `S12/lone-coupon` cover a floating label, a lone
+  search box, a lone newsletter address, a lone identifier step and a coupon
+  field.
 
 The browser runner uses loopback HTTP with an ephemeral port and a disposable
 profile. It closes the browser and server before cleaning up. Two fixture

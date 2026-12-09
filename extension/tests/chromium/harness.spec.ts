@@ -748,6 +748,8 @@ test('fill: a target hidden by a class change after approval is not filled', asy
 // compares the group roles, flow, membership and delivery flags with the
 // recorded initial expectation.
 const detectorExpectationCases = [
+  'F05/floating-label', 'F11/lone-search', 'G04/lone-newsletter',
+  'S05/lone-identifier', 'S12/lone-coupon',
   'F10/masked-authenticator',
   'S09/autocomplete-only', 'S09/label-2fa', 'S09/id-mfa', 'S09/data-form-type-otp',
   'S09/number-one-time', 'S09/numeric-heading', 'S09/code-inputmode', 'S09/code-no-shape',

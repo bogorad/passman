@@ -112,7 +112,7 @@ func TestRBWCodeFailureAndLocked(t *testing.T) {
 // ---- wire -----------------------------------------------------------------
 
 func filledJSON(extra string) []byte {
-	return []byte(`{"version":"passsman/8","type":"native-filled","requestId":"r","grantId":"g"` + extra + `}`)
+	return []byte(`{"version":"passsman/9","type":"native-filled","requestId":"r","grantId":"g"` + extra + `}`)
 }
 
 func TestNativeFilledWireDecode(t *testing.T) {
@@ -149,7 +149,7 @@ func TestNativeFilledWireDecode(t *testing.T) {
 		}
 	}
 	// The fields belong to native-filled only.
-	if _, err := decodeRequest([]byte(`{"version":"passsman/8","type":"native-cancel","requestId":"r","grantId":"g","status":"filled"}`), true); err == nil {
+	if _, err := decodeRequest([]byte(`{"version":"passsman/9","type":"native-cancel","requestId":"r","grantId":"g","status":"filled"}`), true); err == nil {
 		t.Fatal("status on native-cancel")
 	}
 	// The old version is refused.

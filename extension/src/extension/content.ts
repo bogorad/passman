@@ -1,6 +1,7 @@
 import { DocumentLifecycle, newDocumentNonce, sameContext, chromeShadowRoot } from '../chrome/index.js';
 import { collectDocument, assignFields, selectGroup } from '../detector/index.js';
 import { createFiller, type PreparedFill } from '../fill/index.js';
+import { exposureFailure, mutableControl, readValue, setNativeValue } from '../fill/dom.js';
 import { parseBrowserContext, parseFillGrant, parseFillPlan, type BrowserContext, type FillGrant, type FillOperation, type GroupAssessment } from '../contracts/index.js';
 import { EXTENSION_VERSION, UNAVAILABLE, parseContextResponse, parseStatus, record, text, type Status } from './protocol.js';
 import { parseRuleDefinition, applyRuleToAssessment, resolveRule, type RuleContext, type RuleDefinition } from '../rules/index.js';
@@ -18,6 +19,9 @@ let bridge: chrome.runtime.Port | null = null;
 const prepared = new Map<string, PreparedFill>();
 const nonce = newDocumentNonce();
 let rules: readonly RuleDefinition[] = [];
+/** True when the worker says saved logins match this page. It lets a lone
+ * identifier step count as identifier-first without identifier evidence. */
+let savedLoginMatches = false;
 /** Field roles that Jev chose after a click. They live in this document only, until
  * a fill uses them and the worker saves them (see the plan reply). */
 let jevRules: readonly RuleDefinition[] = [];
@@ -72,7 +76,7 @@ function ruleContext(identity: BrowserContext, snapshot: ReturnType<typeof lifec
 }
 function collect(): void {
   const snapshot = lifecycle.flush();
-  groups = collectDocument(document, snapshot);
+  groups = collectDocument(document, { ...snapshot, savedLoginMatches });
   if (context) {
     const observed = groups;
     const active = activeRules();
@@ -152,7 +156,7 @@ function operationFor(group: GroupAssessment): FillOperation | null {
 chrome.runtime.onMessage.addListener((raw: unknown, sender, respond) => {
   if (sender.id !== chrome.runtime.id || sender.tab) return false;
   void (async () => {
-    const v = record(raw, ['version', 'type', 'context', 'groupHandle', 'operationId', 'plan', 'grant', 'values', 'status', 'reason', 'rules', 'handle', 'definition', 'payloadId', 'username', 'password']);
+    const v = record(raw, ['version', 'type', 'context', 'groupHandle', 'operationId', 'plan', 'grant', 'values', 'status', 'reason', 'rules', 'handle', 'definition', 'payloadId', 'username', 'password', 'matches', 'value', 'overwrite']);
     if (v.version !== EXTENSION_VERSION) throw new Error('invalid-version');
     if (v.type === 'status') {
       updateStatus(parseStatus(v.status));
@@ -164,6 +168,36 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, respond) => {
     }
     if (v.type === 'register-again') { await register(); return { ok: context !== null }; }
     if (!context || !sameContext(context, parseBrowserContext(v.context))) throw new Error('stale-document');
+    if (v.type === 'identifier-matches') {
+      const matches = v.matches === true;
+      if (matches !== savedLoginMatches) { savedLoginMatches = matches; collect(); }
+      return { ok: true };
+    }
+    if (v.type === 'fill-identifier') {
+      // Public value only: write the username into the lone identifier field.
+      const value = text(v.value, 4096);
+      const overwrite = v.overwrite === true;
+      collect();
+      const selected = selectGroup(groups, text(v.groupHandle));
+      if (!selected.group) throw new Error('ambiguous-group');
+      if (selected.group.fields.some((field) => field.editable && field.visibleAtCollection && field.semanticRole === 'current-password')) throw new Error('not-identifier-only');
+      const field = selected.group.fields.find((candidate) => candidate.editable && candidate.visibleAtCollection
+        && (candidate.semanticRole === 'username' || candidate.semanticRole === 'email-identifier'));
+      if (!field) throw new Error('missing-required-role');
+      const element = lifecycle.resolve(field.handle);
+      if (!element) throw new Error('stale-document');
+      const assignment = { handle: field.handle, role: field.semanticRole!, source: 'username' as const };
+      const control = mutableControl(element, assignment);
+      if (!control) throw new Error('ineligible-control');
+      const failure = exposureFailure(element, (candidate) => candidate === marks.host);
+      if (failure) throw new Error(failure);
+      if (!overwrite && readValue(control) !== '') throw new Error('nonempty-field');
+      control.focus({ preventScroll: true });
+      setNativeValue(control, value);
+      const realm = control.ownerDocument.defaultView!;
+      for (const name of ['input', 'change'] as const) control.dispatchEvent(new realm.Event(name, { bubbles: true, composed: true }));
+      return { status: 'filled', completedHandles: [field.handle] };
+    }
     if (v.type === 'preview-rule') {
       const definition = parseRuleDefinition(v.definition);
       const snapshot = lifecycle.flush();

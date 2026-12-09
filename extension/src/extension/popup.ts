@@ -132,6 +132,20 @@ async function pick(context: unknown, groupHandle: string, itemId: string, name:
   endBusy();
 }
 
+/** Fill only the identifier field of an identifier-only step. The host releases
+ * the username with no Dux prompt. The popup stays to show the result. */
+async function pickIdentifier(context: unknown, groupHandle: string, itemId: string): Promise<void> {
+  if (busy) return;
+  busy = true;
+  setStatus('Filling username…', 'info');
+  try {
+    const outcome = parseOutcome(await send({ type: 'activate-identifier', context, groupHandle, itemId }));
+    if (outcome.status === 'filled' || outcome.status === 'partial') setStatus('Username filled.', 'info');
+    else setStatus(explainOutcome(outcome), 'error');
+  } catch { setStatus(explain('native-unavailable'), 'error'); }
+  endBusy();
+}
+
 /** End a busy action and apply a state push that arrived during it. */
 function endBusy(): void {
   busy = false;
@@ -245,10 +259,12 @@ async function load(): Promise<void> {
         }
       } else {
         title.textContent = `${flowNames[group.flow] ?? 'Sign in'}${suffix}`;
+        const identifierOnly = group.flow === 'identifier-first' && group.identifier && !group.password;
         renderMatches(document, body, reply, {
           onPick: (itemId) => {
             const name = 'items' in reply ? reply.items.find((item) => item.id === itemId)?.name ?? '' : '';
-            void pick(frame.context, group.groupHandle, itemId, name, site);
+            if (identifierOnly) void pickIdentifier(frame.context, group.groupHandle, itemId);
+            else void pick(frame.context, group.groupHandle, itemId, name, site);
           },
           onClose: () => window.close(),
         });

@@ -94,12 +94,12 @@ export function findSubmitText(container: ParentNode): string {
   return '';
 }
 
-/** The lowest ancestor of the password that holds a submit control with text. */
-function containerOf(password: HTMLInputElement): { element: Element; submit: string } | null {
-  for (let node: Element | null = password.parentElement; node; node = node.parentElement) {
+/** The lowest ancestor of the field that holds a submit control with text. */
+function containerOf(field: HTMLInputElement): { element: Element; submit: string } | null {
+  for (let node: Element | null = field.parentElement; node; node = node.parentElement) {
     const submit = findSubmitText(node);
     if (submit) return { element: node, submit };
-    if (node === password.ownerDocument.body) break;
+    if (node === field.ownerDocument.body) break;
   }
   return null;
 }
@@ -176,7 +176,11 @@ export function buildJevPayload(document: Document, isOwned: (element: Element) 
   const all = Array.from(document.querySelectorAll('input')).filter((input): input is HTMLInputElement => !isOwned(input) && candidate(input));
   if (all.length === 0) return null;
   const password = all.find((input) => input.type === 'password');
-  const container = password ? containerOf(password) : null;
+  // With no password, an identifier-only step takes its title and submit text
+  // from the identifier field's own container.
+  const identifier = password ? null : all.find((input) => input.type !== 'password' && input.type !== 'search');
+  const anchor = password ?? identifier ?? null;
+  const container = anchor ? containerOf(anchor) : null;
   let scoped = all;
   let title = '';
   let submit = '';

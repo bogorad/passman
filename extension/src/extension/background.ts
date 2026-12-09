@@ -154,7 +154,7 @@ const badges = new BadgeScheduler(
   },
 );
 chrome.tabs.onActivated.addListener(({ tabId }) => badges.schedule(tabId));
-chrome.tabs.onRemoved.addListener((tabId) => { badges.forget(tabId); badgeColors.delete(tabId); lastLoginFill.delete(tabId); });
+chrome.tabs.onRemoved.addListener((tabId) => { badges.forget(tabId); badgeColors.delete(tabId); lastLoginFill.delete(tabId); forgetAutoFill(tabId); });
 /** Apply a broker-initiated vault state push. The lock change re-badges and the
  * popup shows the new state at once. */
 function applyNativeState(next: NativeState): void {
@@ -293,6 +293,88 @@ async function count(context: BrowserContext): Promise<{ reply: CountReply; otp:
   } catch { /* Fall through to the fixed unavailable code. */ }
   return { reply: { code: 'native-unavailable' }, otp: false };
 }
+/** True when a frame's selected group has one identifier field and no password. */
+function identifierOnly(group: GroupSummary): boolean {
+  return group.flow === 'identifier-first' && group.identifier && !group.password;
+}
+
+/** Fill only the identifier field of an identifier-only step. The host releases
+ * only the username of a matching item, with no Dux prompt and no PIN. It never
+ * fills a password or a code. */
+async function activateIdentifier(context: BrowserContext, groupHandle: string, itemId: string): Promise<FillOutcome> {
+  try {
+    const state = await refreshStatus();
+    if (!state.available) return { status: 'abstained', reason: 'native-unavailable' };
+    if (!registry.matches(context)) return { status: 'abstained', reason: 'stale-document' };
+    if (state.locked) return { status: 'abstained', reason: 'vault-locked' };
+    const listed = await matches(context);
+    if ('code' in listed) return { status: 'abstained', reason: listed.code };
+    if (!listed.items.some((item) => item.id === itemId)) return { status: 'abstained', reason: 'item-not-found' };
+    const released = await native.request({ type: 'native-release-identifier', context, itemId, frameUrl: await frameUrl(context) });
+    if (!registry.matches(context)) return { status: 'abstained', reason: 'stale-document' };
+    if (released.type !== 'native-identifier') return { status: 'abstained', reason: released.type === 'native-error' && SAFE_CODE.test(released.code) ? released.code : 'native-unavailable' };
+    const filled = record(await send(context, { type: 'fill-identifier', groupHandle, value: released.value, overwrite: true }), ['status', 'completedHandles', 'reason']);
+    if (filled.status === 'filled') {
+      const handles = Array.isArray(filled.completedHandles) ? filled.completedHandles.map((handle) => text(handle)) : [];
+      return { status: 'filled', completedHandles: handles };
+    }
+    return { status: 'abstained', reason: typeof filled.reason === 'string' && SAFE_CODE.test(filled.reason) ? filled.reason : 'native-unavailable' };
+  } catch (error) {
+    return { status: 'abstained', reason: error instanceof Error && SAFE_CODE.test(error.message) ? error.message : 'native-unavailable' };
+  }
+}
+
+/** Auto-fill waits a short moment for the detector to settle. */
+const AUTO_FILL_DEBOUNCE_MS = 600;
+const autoFillDone = new Set<string>();
+const autoFillTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const autoFillKey = (context: BrowserContext): string => `${context.tabId}:${context.frameId}:${context.registeredNonce}:${context.navigationEpoch}`;
+
+/** Drop the auto-fill state of a closed tab. */
+function forgetAutoFill(tabId: number): void {
+  const prefix = `${tabId}:`;
+  for (const [id, timer] of autoFillTimers) {
+    if (id.startsWith(prefix)) { clearTimeout(timer); autoFillTimers.delete(id); }
+  }
+  for (const id of autoFillDone) if (id.startsWith(prefix)) autoFillDone.delete(id);
+}
+
+/** When exactly one saved login matches and the identifier field is empty, fill
+ * only the username, once per document, with no click. Never in a private
+ * window. Never a password, never a non-empty field. */
+function scheduleAutoFill(context: BrowserContext): void {
+  if (context.privateContext) return;
+  const id = autoFillKey(context);
+  if (autoFillDone.has(id)) return;
+  const existing = autoFillTimers.get(id);
+  if (existing) clearTimeout(existing);
+  autoFillTimers.set(id, setTimeout(() => { void runAutoFill(context, id); }, AUTO_FILL_DEBOUNCE_MS));
+}
+
+async function runAutoFill(context: BrowserContext, id: string): Promise<void> {
+  autoFillTimers.delete(id);
+  if (autoFillDone.has(id) || context.privateContext || !registry.matches(context)) return;
+  if (active.has(key(context)) || asking.has(key(context))) return;
+  try {
+    const state = await refreshStatus();
+    if (!state.available || state.locked) return;
+    const counted = await native.request({ type: 'native-count', context, frameUrl: await frameUrl(context) });
+    if (counted.type !== 'native-count' || counted.count !== 1) return;
+    await send(context, { type: 'identifier-matches', matches: true });
+    const frame = await collectFrame(context);
+    if (!frame) return;
+    const group = popupGroup({ context, groups: frame.groups, inputs: frame.inputs }, LIST_FLOWS);
+    if (!group || !identifierOnly(group)) return;
+    const listed = await matches(context);
+    if ('code' in listed || listed.items.length !== 1) return;
+    // One attempt per document. A non-empty field or a host refusal does not retry.
+    autoFillDone.add(id);
+    const released = await native.request({ type: 'native-release-identifier', context, itemId: listed.items[0]!.id, frameUrl: await frameUrl(context) });
+    if (released.type !== 'native-identifier') return;
+    await send(context, { type: 'fill-identifier', groupHandle: group.groupHandle, value: released.value, overwrite: false });
+  } catch { /* Auto-fill is best effort. */ }
+}
+
 /** Fill once for the item the user picked. The item must be in a fresh host
  * list for this exact context. The page never chooses the item or the context. */
 async function activate(context: BrowserContext, groupHandle: string, itemId: string): Promise<FillOutcome> {
@@ -477,6 +559,10 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, respond) => {
         const picked = parsePopupActivate(raw);
         return activate(await selectedContext(picked.context), picked.groupHandle, picked.itemId);
       }
+      if (v.type === 'activate-identifier') {
+        const picked = parsePopupActivate(raw);
+        return activateIdentifier(await selectedContext(picked.context), picked.groupHandle, picked.itemId);
+      }
       if (v.type === 'lock') {
         await refreshStatus();
         if (!status.available) return status;
@@ -493,6 +579,7 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, respond) => {
       const context = await registry.registerSender(sender, text(v.nonce, 128));
       contexts.set(key(context), context);
       if (context.frameId === 0) badges.schedule(context.tabId);
+      scheduleAutoFill(context);
       void refreshStatus();
       return { context, status, rules: await rulesFor(context) };
     }

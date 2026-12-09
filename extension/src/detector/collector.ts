@@ -13,6 +13,10 @@ export interface CollectorOptions {
   /** Already-scoped, uniquely resolved user/site rule. The collector preserves
    * all live identities and eligibility; the rule supplies only role evidence. */
   readonly mapField?: (field: FieldObservation) => FieldObservation;
+  /** The broker found at least one saved login that matches the frame URL. It
+   * lets a lone identifier step count as identifier-first without identifier
+   * evidence. The detector never calls the broker itself. */
+  readonly savedLoginMatches?: boolean;
 }
 
 type Control = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
@@ -86,13 +90,28 @@ function visible(element: Element): boolean {
   if (!element.isConnected) return false;
   const view = element.ownerDocument.defaultView;
   if (!view) return false;
+  const labels = isControl(element) ? Array.from(element.labels ?? []) : [];
+  const labelShown = (label: Element): boolean => {
+    if (!label.isConnected) return false;
+    if (label.hasAttribute('hidden') || label.hasAttribute('inert') || label.getAttribute('aria-hidden') === 'true') return false;
+    const labelStyle = view.getComputedStyle(label);
+    return labelStyle.display !== 'none' && labelStyle.visibility !== 'hidden'
+      && labelStyle.visibility !== 'collapse' && Number(labelStyle.opacity) !== 0;
+  };
   const visited = new Set<Element>();
   for (let node: Element | null = element; node && visited.size < 48; node = composedParent(node)) {
     if (visited.has(node)) return false;
     visited.add(node);
     if (node.hasAttribute('hidden') || node.hasAttribute('inert') || node.getAttribute('aria-hidden') === 'true') return false;
     const style = view.getComputedStyle(node);
-    if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse' || Number(style.opacity) === 0) return false;
+    if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') return false;
+    if (Number(style.opacity) === 0) {
+      // A floating-label animation puts opacity 0 on a wrapper strictly inside
+      // the control's own visible label. That label is still shown; the field is
+      // usable. Any other transparent ancestor still hides the control.
+      const floating = labels.some((label) => label !== node && label.contains(node) && labelShown(label));
+      if (!floating) return false;
+    }
   }
   if (element.tagName === 'INPUT' && (element as HTMLInputElement).type === 'hidden') return false;
   return Array.from(element.getClientRects()).some((rect) => rect.width > 0 && rect.height > 0);
@@ -208,6 +227,8 @@ function nearbyHeading(container: Element): string | null {
 
 function groupFeatures(container: Element | Document | ShadowRoot): GroupFeatures {
   const text: string[] = [];
+  const submitSelector = 'button,input[type="submit" i],input[type="image" i],[role="button"]';
+  let hasSubmit = false;
   if (container.nodeType === 1) {
     text.push(...naming(container as Element));
     if ((container as Element).tagName === 'BUTTON') text.push(shortText(container as Element));
@@ -217,6 +238,7 @@ function groupFeatures(container: Element | Document | ShadowRoot): GroupFeature
     // No unrelated native form may supply a subgroup's context.
     if (container.nodeType === 1 && (container as Element).tagName !== 'FORM' && element.closest('form') && !(container as Element).closest('form')) continue;
     if (element.tagName === 'INPUT' || element.tagName === 'BUTTON' || element.getAttribute('role') === 'button') {
+      hasSubmit = true;
       const name = submitAccessibleName(element);
       if (name.trim()) text.push(name);
     } else text.push(shortText(element));
@@ -230,6 +252,7 @@ function groupFeatures(container: Element | Document | ShadowRoot): GroupFeature
       if (container.contains(element)) continue;
       if ((element.tagName === 'BUTTON' && (element as HTMLButtonElement).type === 'submit')
         || (element.tagName === 'INPUT' && (element as HTMLInputElement).type === 'submit')) {
+        hasSubmit = true;
         const name = submitAccessibleName(element);
         if (name.trim()) text.push(name);
       }
@@ -240,7 +263,23 @@ function groupFeatures(container: Element | Document | ShadowRoot): GroupFeature
     if (heading) text.push(heading);
   }
   if (container.nodeType === 11) text.push(...naming((container as ShadowRoot).host));
-  return { text };
+  // A lone formless identifier field may be grouped alone. Look a short way up
+  // for its submit control so the lone-identifier rule can see it.
+  if (!hasSubmit && container.nodeType === 1) {
+    const containerForm = (container as Element).closest('form');
+    let ancestor = (container as Element).parentElement;
+    for (let level = 0; level < 3 && ancestor && ancestor.tagName !== 'HTML'; level++, ancestor = ancestor.parentElement) {
+      for (const control of Array.from(ancestor.querySelectorAll(submitSelector)).slice(0, 24)) {
+        if (control.tagName === 'BUTTON' && (control as HTMLButtonElement).type !== 'submit') continue;
+        const controlForm = control.closest('form');
+        if (containerForm && controlForm && controlForm !== containerForm) continue;
+        hasSubmit = true;
+        break;
+      }
+      if (hasSubmit) break;
+    }
+  }
+  return { text, hasSubmit };
 }
 
 /** True when `node` holds a visible form control or button besides `element`. */
@@ -421,7 +460,7 @@ export function collectDocument(document: Document, options: CollectorOptions): 
       return { ...field, semanticRole: target.semanticRole, roleScores: target.roleScores,
         featureIds: [...new Set([...field.featureIds, ...target.featureIds])] };
     }) : observations;
-    const assessment = classifyGroup(mapped, context);
+    const assessment = classifyGroup(mapped, { ...context, savedLoginMatches: options.savedLoginMatches === true });
     result.push(exhausted ? { ...assessment, selectedFlow: 'ambiguous', need: 'unknown', blockers: [...assessment.blockers, 'collection-budget-exceeded'] } : assessment);
   }
   return result;

@@ -80,7 +80,7 @@ are checked, to find a vault change. See [Matching](#matching).
 
 The [Go protocol](protocol.go) and [TypeScript contract](../extension/src/contracts/broker.ts)
 define bounded UTF-8 JSON with a four-byte little-endian length prefix. The
-maximum frame is 64,000 bytes. The version string is `passsman/8`. Version 2 added `frameUrl`. Version 3 added `native-filled`. Version 4 added `native-ask-jev`, the mapping messages, `native-diag`, the `jevRoles` flag of `native-approve`, and `diagnostics` in `native-status`. Version 5 changed the explorer hint answer from an origin to the active tab URL without its fragment. Version 6 reports every detection group (max 8) with flow, candidates, blockers, context flags and field visibility. Version 7 adds `native-state`, `pin` in `native-status`, `hasTotp` in `native-matches` and the `no-totp` code. Version 8 removes `native-diag`, the `diagnostics` flag of `native-status`, the diagnostic events and the `diagnostics` host config key. The broker
+maximum frame is 64,000 bytes. The version string is `passsman/9`. Version 2 added `frameUrl`. Version 3 added `native-filled`. Version 4 added `native-ask-jev`, the mapping messages, `native-diag`, the `jevRoles` flag of `native-approve`, and `diagnostics` in `native-status`. Version 5 changed the explorer hint answer from an origin to the active tab URL without its fragment. Version 6 reports every detection group (max 8) with flow, candidates, blockers, context flags and field visibility. Version 7 adds `native-state`, `pin` in `native-status`, `hasTotp` in `native-matches` and the `no-totp` code. Version 8 removes `native-diag`, the `diagnostics` flag of `native-status`, the diagnostic events and the `diagnostics` host config key. Version 9 adds `native-release-identifier` and `native-identifier`: the username-only public-value path with no approval. The broker
 rejects duplicate keys and unknown fields. It closes the connection on a
 malformed frame. Requests cannot carry a PIN, a command, a socket path, an
 approval flag, or credential values.
@@ -99,6 +99,7 @@ Request types from the extension:
 | `native-mapping-put` | Needs `mapping`. The reply is `native-mapping-saved`. |
 | `native-mapping-delete` | Needs `mappingId`. The reply is `native-mapping-deleted`. It is not an error when the ID is absent. |
 | `native-release` | Needs `context`, `frameUrl`, `operation`, and `grantId`. The reply is `native-released` with `values`. |
+| `native-release-identifier` | Needs `context`, `frameUrl`, and `itemId`. The broker checks the session, that the item matches the frame URL, and that it has a username. The reply is `native-identifier` with `value`: the username only. It needs no grant, no Dux prompt and no PIN. It never releases a password or a one-time code. It reads the username with one `rbw get --raw`. It allows 30 releases for each session in one minute; more get `rate-limited`. It can answer `vault-locked`, `item-not-found`, `no-username` and `index-building`. |
 | `native-cancel` | Needs `grantId`. The reply is `native-cancelled`. |
 | `native-filled` | Needs `grantId`, `status` (`filled`, `partial`, `cancelled` or `abstained`), and `completedHandles`: the plan handles that the page wrote. `filled` and `partial` list at least one handle. `cancelled` and `abstained` list none. The extension sends it after the commit reply and before `native-cancel`. The grant must be consumed, and one report is accepted for each grant (a second one gets `replayed`; a handle that is not in the plan gets `invalid-request`). The reply is `native-filled` with no other field. See [One-time code](#one-time-code-after-a-fill). |
 | `native-lock` | Changes nothing. The reply is a `native-status`. Kept for old extensions. |
@@ -107,8 +108,8 @@ Request types from the extension:
 Example `native-match` exchange:
 
 ```json
-{"version":"passsman/8","type":"native-match","requestId":"1","context":{"...":"..."},"frameUrl":"https://www.example.com/login?next=1"}
-{"version":"passsman/8","type":"native-matches","requestId":"1","items":[{"id":"<item UUID>","name":"Example","hasTotp":false}]}
+{"version":"passsman/9","type":"native-match","requestId":"1","context":{"...":"..."},"frameUrl":"https://www.example.com/login?next=1"}
+{"version":"passsman/9","type":"native-matches","requestId":"1","items":[{"id":"<item UUID>","name":"Example","hasTotp":false}]}
 ```
 
 A reply has at most 64 items. A name is the `.name` of the item in
@@ -150,8 +151,8 @@ The broker also sends one request of its own on the same port. The extension
 answers it. The answer is a filter hint for the explorer. It grants nothing.
 
 ```json
-{"version":"passsman/8","type":"native-active-origin-query","requestId":"h-<hex>"}
-{"version":"passsman/8","type":"native-active-origin","requestId":"h-<hex>","url":"https://example.com/login?next=1","focusedAt":1790000000000}
+{"version":"passsman/9","type":"native-active-origin-query","requestId":"h-<hex>"}
+{"version":"passsman/9","type":"native-active-origin","requestId":"h-<hex>","url":"https://example.com/login?next=1","focusedAt":1790000000000}
 ```
 
 The extension answers with `"url":null,"focusedAt":null` when it has no
@@ -171,7 +172,7 @@ write deadline and drops an older state message. One relay that does not read
 does not block the poll, a PIN expiry or a new Dux connection.
 
 ```json
-{"version":"passsman/8","type":"native-state","lock":{"locked":true},"pin":"needed"}
+{"version":"passsman/9","type":"native-state","lock":{"locked":true},"pin":"needed"}
 ```
 
 Approval binds the plan to the session, origin, document, field handles, and
@@ -476,8 +477,8 @@ has `index` (1 to 32), `tag` (`input`), `type` (`text`, `email`, `password`,
 unknown field.
 
 ```json
-{"version":"passsman/8","type":"native-ask-jev","requestId":"7","context":{"...":"..."},"form":{"title":"Sign in","submit":"Continue","inputs":[{"index":1,"tag":"input","type":"text","name":"ident","id":"","autocomplete":"","placeholder":"","ariaLabel":"","label":"Phone number or email","inContainer":true,"flags":[]}]}}
-{"version":"passsman/8","type":"native-jev","requestId":"7","jev":{"username":1,"password":2,"signIn":0.75}}
+{"version":"passsman/9","type":"native-ask-jev","requestId":"7","context":{"...":"..."},"form":{"title":"Sign in","submit":"Continue","inputs":[{"index":1,"tag":"input","type":"text","name":"ident","id":"","autocomplete":"","placeholder":"","ariaLabel":"","label":"Phone number or email","inContainer":true,"flags":[]}]}}
+{"version":"passsman/9","type":"native-jev","requestId":"7","jev":{"username":1,"password":2,"signIn":0.75}}
 ```
 
 The reply has input numbers only, or `null`. `signIn` is shown to the user and
