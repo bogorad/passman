@@ -34,7 +34,7 @@ let
     rbw = lib.getExe pkgs.rbw;
     rbwCache = "${home}/.cache/rbw/${cfg.rbwCacheFile}";
     attemptsPath = "${stateDir}/attempts.json";
-    # Field mappings (Jev and manual), written atomically by the broker.
+    # Field mappings from Ask Jev, written atomically by the broker.
     mappingsPath = "${stateDir}/mappings.json";
     # Jev (TypeSafe) API key for "Ask Jev". Read by the broker only.
     inherit (cfg) jevKeyFile;
@@ -56,15 +56,16 @@ in
       description = "Chrome extension ID of the loaded unpacked Passman extension.";
     };
 
+    # No defaults: the host sets these. They name a person and a vault.
     account = lib.mkOption {
       type = lib.types.str;
-      default = "chuck";
+      example = "alice";
       description = "User account that runs the broker (also the PIN verifier account).";
     };
 
     rbwCacheFile = lib.mkOption {
       type = lib.types.str;
-      default = "https%3A%2F%2Fvault.example.com:alice@example.com.json";
+      example = "https%3A%2F%2Fvault.example.com:alice@example.com.json";
       description = "File name of the rbw vault cache in ~/.cache/rbw.";
     };
 
