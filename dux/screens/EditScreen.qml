@@ -19,8 +19,14 @@ FocusScope {
     property string editError: ""
     property string generatedHandle: ""
     property string generatedValue: ""
+    // The broker-built change labels for the pending save and whether they are
+    // still in flight. The summary the user confirms is exactly what the
+    // broker will approve.
+    property var summaryLabels: []
+    property bool summaryWaiting: false
     property bool saving: false
 
+    signal summaryRequested(var changes)
     signal saveRequested(var changes)
     signal cancelRequested()
     signal generateRequested(int length)
@@ -360,9 +366,8 @@ FocusScope {
             out.push("username");
         if (changes.password !== undefined)
             out.push("password");
-        if (changes.uris !== undefined) {
-            out.push("websites");
-        }
+        if (changes.uris !== undefined)
+            out.push("URIs");
         if (changes.folderId !== undefined)
             out.push("folder");
         if (changes.notes !== undefined)
@@ -374,12 +379,24 @@ FocusScope {
         return out;
     }
 
-    // Save: go to the summary first.
+    // Save: ask the broker for the change labels, then show the summary. The
+    // labels come from the broker so the confirmed list matches the approval.
     function save() {
         if (root.form === null)
             return;
         root.summaryChanges = root.buildChanges();
         root.phase = "summary";
+        root.summaryRequested(root.summaryChanges);
+    }
+
+    // The label list the summary shows: the broker labels once they arrive,
+    // else a local fallback while offline.
+    function summaryList() {
+        if (root.summaryWaiting)
+            return [];
+        if (root.summaryLabels !== null && root.summaryLabels !== undefined && root.summaryLabels.length > 0)
+            return root.summaryLabels;
+        return root.describe(root.summaryChanges);
     }
 
     // The live form state, so the service can restore it after the approval
@@ -501,13 +518,13 @@ FocusScope {
         PanelSectionHeader { text: "NAME"; visible: root.phase === "form" }
         LineBox {
             visible: root.phase === "form"
-            DTextField { id: nameField; objectName: "passmanEditName"; anchors.fill: parent; anchors.margins: Style.space(8); text: root.initText("name", root.form ? (root.form.name ?? "") : ""); onTextEdited: root.touch() }
+            DTextField { id: nameField; objectName: "passmanEditName"; anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; anchors.leftMargin: Style.space(8); anchors.rightMargin: Style.space(8); height: implicitHeight; text: root.initText("name", root.form ? (root.form.name ?? "") : ""); onTextEdited: root.touch() }
         }
 
         PanelSectionHeader { text: "USERNAME"; visible: root.phase === "form" && root.isLogin }
         LineBox {
             visible: root.phase === "form" && root.isLogin
-            DTextField { id: userField; objectName: "passmanEditUser"; anchors.fill: parent; anchors.margins: Style.space(8); text: root.initText("username", root.form && root.form.username !== null ? root.form.username : ""); onTextEdited: root.touch() }
+            DTextField { id: userField; objectName: "passmanEditUser"; anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; anchors.leftMargin: Style.space(8); anchors.rightMargin: Style.space(8); height: implicitHeight; text: root.initText("username", root.form && root.form.username !== null ? root.form.username : ""); onTextEdited: root.touch() }
         }
 
         PanelSectionHeader { text: "PASSWORD"; visible: root.phase === "form" && root.isLogin }
@@ -515,7 +532,8 @@ FocusScope {
             visible: root.phase === "form" && root.isLogin
             Row {
                 anchors.fill: parent
-                anchors.margins: Style.space(8)
+                anchors.leftMargin: Style.space(8)
+                anchors.rightMargin: Style.space(8)
                 spacing: Style.space(6)
                 DTextField {
                     id: passField
@@ -524,7 +542,12 @@ FocusScope {
                     anchors.verticalCenter: parent.verticalCenter
                     placeholderText: root.form && root.form.hasPassword ? "Unchanged" : "Password"
                     echoMode: (root.showPassword || root.showGenerated) ? TextInput.Normal : TextInput.Password
-                    text: root.passwordHandled && root.showGenerated ? root.generatedValue : ""
+                    // After Generate the value is a handle with no revealed text
+                    // yet: show a masked placeholder so the row reads as changed
+                    // instead of the "Unchanged" placeholder.
+                    text: !root.passwordHandled ? ""
+                        : (root.showGenerated ? root.generatedValue
+                           : (root.generatedValue !== "" ? root.generatedValue : "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022"))
                 }
                 Button {
                     id: showButton
@@ -568,10 +591,14 @@ FocusScope {
                     spacing: Style.space(4)
                     LineBox {
                         width: parent.width - matchButton.width - removeUriButton.width - Style.space(8)
-                        height: Style.space(34)
+                        height: Style.space(42)
                         DTextField {
-                            anchors.fill: parent
-                            anchors.margins: Style.space(8)
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.leftMargin: Style.space(8)
+                            anchors.rightMargin: Style.space(8)
+                            height: implicitHeight
                             enabled: root.urisModel[uriRow.index] ? root.urisModel[uriRow.index].readOnly !== true : true
                             text: root.urisModel[uriRow.index] ? root.urisModel[uriRow.index].uri : ""
                             onTextEdited: root.setUri(uriRow.index, text)
@@ -681,10 +708,14 @@ FocusScope {
                     spacing: Style.space(4)
                     LineBox {
                         width: parent.width * 0.28
-                        height: Style.space(34)
+                        height: Style.space(42)
                         DTextField {
-                            anchors.fill: parent
-                            anchors.margins: Style.space(8)
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.leftMargin: Style.space(8)
+                            anchors.rightMargin: Style.space(8)
+                            height: implicitHeight
                             enabled: root.fieldsModel[fieldRow.index] ? root.fieldsModel[fieldRow.index].readOnly !== true : true
                             text: root.fieldsModel[fieldRow.index] ? root.fieldsModel[fieldRow.index].name : ""
                             onTextEdited: root.setField(fieldRow.index, "name", text)
@@ -699,11 +730,15 @@ FocusScope {
                     }
                     LineBox {
                         width: parent.width - fieldRemoveButton.width - Style.space(8) - parent.width * 0.28 - Style.space(4) * 3 - Style.space(70)
-                        height: Style.space(34)
+                        height: Style.space(42)
                         DTextField {
                             objectName: "passmanEditFieldValue" + fieldRow.index
-                            anchors.fill: parent
-                            anchors.margins: Style.space(8)
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.leftMargin: Style.space(8)
+                            anchors.rightMargin: Style.space(8)
+                            height: implicitHeight
                             enabled: root.fieldsModel[fieldRow.index] ? root.fieldsModel[fieldRow.index].readOnly !== true : true
                             placeholderText: root.fieldsModel[fieldRow.index] && root.fieldsModel[fieldRow.index].type === "hidden" && root.fieldsModel[fieldRow.index].keep ? "Unchanged" : ""
                             echoMode: root.fieldsModel[fieldRow.index] && root.fieldsModel[fieldRow.index].type === "hidden" ? TextInput.Password : TextInput.Normal
@@ -749,8 +784,16 @@ FocusScope {
             spacing: Style.space(6)
             PanelSeparator {}
             PanelSectionHeader { text: "CHANGES" }
+            StyledText {
+                visible: root.summaryWaiting
+                width: parent.width
+                textFormat: Text.PlainText
+                color: Theme.surfaceText
+                font.pixelSize: Style.font.bodySmall
+                text: "Building summary…"
+            }
             Repeater {
-                model: root.phase === "summary" ? root.describe(root.summaryChanges) : []
+                model: root.phase === "summary" ? root.summaryList() : []
                 delegate: StyledText {
                     required property var modelData
                     width: parent.width
@@ -763,7 +806,7 @@ FocusScope {
             Row {
                 spacing: Style.space(8)
                 Button { objectName: "passmanEditBackToForm"; text: "Back"; fontSize: Style.font.caption; onClicked: { root.phase = "form"; } }
-                DButton { objectName: "passmanEditConfirm"; text: "Confirm"; variant: "filled"; enabled: !root.saving; onClicked: root.confirm() }
+                DButton { objectName: "passmanEditConfirm"; text: "Confirm"; variant: "filled"; enabled: !root.saving && !root.summaryWaiting; onClicked: root.confirm() }
             }
         }
 
@@ -794,7 +837,7 @@ FocusScope {
     // thin border, the accent on focus.
     component LineBox: Rectangle {
         width: parent ? parent.width : 0
-        height: Style.space(34)
+        height: Style.space(42)
         radius: Style.cornerRadius
         color: Theme.surfaceContainerHigh
         border.width: 1

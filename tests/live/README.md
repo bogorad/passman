@@ -62,7 +62,7 @@ prints.
 | Script | Use |
 | --- | --- |
 | `shot.sh NAME [GEOM]` | Screenshot to `T/shots/NAME.png`. Bar: `"1200,0 720x60"`. |
-| `key.sh ARGS` | Send keys with `wtype`, for example `key.sh 000000`. |
+| `key.sh ARGS` | Send keys with `wtype`, for example `key.sh 000000`. See [Typing keys](#typing-keys). |
 | `click.sh [move] X Y [button]` | Pointer click through `vptr`. |
 | `ipc.sh ARGS` | Quickshell IPC, for example `ipc.sh call widget toggle passman`. |
 | `dux-log.sh [N] [REGEX]` | Tail of `T/logs/dux.log`. |
@@ -75,6 +75,34 @@ prints.
 `smoke.sh` checks the lock colors, the `rbw unlock` click, the explorer, a fill
 approval with the PIN `000000`, the one-time code on the clipboard, and a clean
 stop.
+
+## Typing keys
+
+`key.sh` sends keys with `wtype` through the headless Sway session.
+
+```
+key.sh 000000                     # type text
+key.sh -k Return                  # a named key
+key.sh -k Escape
+key.sh -M ctrl -k l -m ctrl       # Ctrl+L (lock the vault)
+key.sh -M ctrl -k a -m ctrl       # Ctrl+A (select all)
+```
+
+Two `wtype` quirks need the wrapper:
+
+- A fresh `wtype` call often loses its first key while the compositor
+  registers the new virtual keyboard. `key.sh` therefore types with
+  `wtype -s 50 -P Shift_L -p Shift_L ...`: a 50 ms warm-up sleep (`-s` is in
+  milliseconds and runs before the following options) plus a harmless Shift
+  tap before the real keys.
+- A bare `-k ctrl` presses and releases Ctrl before the next key, so the key
+  arrives without the modifier. Write chords as `-M ctrl -k KEY -m ctrl` so
+  Ctrl is held across the key.
+
+To prove the wrapper on a live session, type the same text into a focused
+field ten times, read it back (for example with `Ctrl+A`, `Ctrl+C` and
+`wl-paste`), and check that every attempt is complete and that the Ctrl chords
+work.
 
 ## Safety rules
 

@@ -301,7 +301,10 @@ PluginComponent {
                     editError: root.daemon?.editError ?? ""
                     generatedHandle: root.daemon?.editGeneratedHandle ?? ""
                     generatedValue: root.daemon?.editGeneratedValue ?? ""
+                    summaryLabels: root.daemon?.editSummaryLabels ?? []
+                    summaryWaiting: root.daemon?.editSummaryWaiting ?? false
                     saving: (root.daemon?.editSaveId ?? "") !== ""
+                    onSummaryRequested: changes => root.daemon?.requestEditSummary(changes)
                     onSaveRequested: changes => root.daemon?.confirmEdit(changes)
                     onStateSaved: snapshot => root.daemon?.saveEditState(snapshot)
                     onCancelRequested: root.daemon?.cancelEdit()

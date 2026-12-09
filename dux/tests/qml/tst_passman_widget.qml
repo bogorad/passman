@@ -1,5 +1,6 @@
 import QtQuick
 import QtTest
+import Quickshell.Io
 import qs.Common
 import "../.." as P
 
@@ -34,147 +35,15 @@ TestCase {
     Timer {
         id: detailsTimer
         interval: 30
-        onTriggered: daemon.deliverDetails()
+        onTriggered: feedDetails()
     }
 
-    QtObject {
+    // The real daemon owns the real service and the socket; the stubbed
+    // Socket/Process sit underneath it. A member the widget uses but the
+    // daemon does not expose now fails the widget tests.
+    P.PassmanDaemon {
         id: daemon
-
-        property bool brokerConnected: true
-        property bool versionMismatch: false
-        property bool vaultLocked: false
-        property string pin: "given"
-        property string iconState: "green"
-        property var prompt: null
-        property int promptSeq: 0
-        property string promptPhase: "idle"
-        property string promptResultText: ""
-        property bool promptResultOk: false
-        property string noticeText: ""
-        property string noticeLevel: "info"
-        property var explorerItems: []
-        property string explorerHint: ""
-        property bool siteEnabled: false
-        property bool explorerLoading: false
-        property string explorerError: ""
-        property string explorerId: "e1"
-        property string selectedId: ""
-        property var details: null
-        property string detailsError: ""
-        property string statusText: ""
-        property bool statusIsError: false
-        property string revealedId: ""
-        property string revealedPassword: ""
-        property var revealedFields: ({})
-        property string totpCode: ""
-        property int totpPeriod: 0
-        property int totpRemaining: 0
-        property string totpItemId: ""
-        property string syncId: ""
-        property var calls: []
-        property int claimedSeq: -1
-        property bool editing: false
-        property var editorForm: null
-        property string editError: ""
-        property string editGeneratedHandle: ""
-        property string editGeneratedValue: ""
-        property string editSaveId: ""
-        property var editRestore: null
-
-        signal promptArrived
-        signal closeRequested
-        signal toggleRequested
-
-        function reset() {
-            brokerConnected = true
-            versionMismatch = false
-            vaultLocked = false
-            pin = "given"
-            iconState = "green"
-            prompt = null
-            promptPhase = "idle"
-            promptResultText = ""
-            promptResultOk = false
-            noticeText = ""
-            explorerHint = ""
-            siteEnabled = false
-            explorerError = ""
-            explorerLoading = false
-            explorerId = "e1"
-            selectedId = ""
-            details = null
-            detailsError = ""
-            statusText = ""
-            statusIsError = false
-            revealedId = ""
-            revealedPassword = ""
-            revealedFields = ({})
-            totpCode = ""
-            totpPeriod = 0
-            totpRemaining = 0
-            totpItemId = ""
-            syncId = ""
-            calls = []
-            claimedSeq = -1
-            editing = false
-            editorForm = null
-            editError = ""
-            editGeneratedHandle = ""
-            editGeneratedValue = ""
-            editSaveId = ""
-            editRestore = null
-            explorerItems = [
-                { id: "a", type: "login", name: "Alpha", user: "ua", folder: "Work", uris: ["https://a.example", "https://a2.example"], hintMatch: true, hasPassword: true, hasTotp: true },
-                { id: "b", type: "login", name: "Beta", user: "ub", folder: null, uris: [], hasPassword: true, hasTotp: false },
-                { id: "c", type: "note", name: "Gamma note", user: null, folder: null, uris: [], hasPassword: false, hasTotp: false },
-                { id: "d", type: "login", name: "Delta", user: "ud", folder: null, uris: ["https://d.example"], hintMatch: false, hasPassword: true, hasTotp: false }
-            ]
-        }
-
-        function claimOpen(seq) {
-            if (claimedSeq === seq)
-                return false
-            claimedSeq = seq
-            return true
-        }
-        function popupOpened() {}
-        function popupClosed() {}
-        function openExplorer() {}
-        function selectItem(id) {
-            details = null
-            selectedId = id
-            if (id !== "")
-                detailsTimer.restart()
-        }
-        function deliverDetails() {
-            if (selectedId === "")
-                return
-            details = { notes: "note text", fields: [{ index: 0, name: "PIN" }] }
-        }
-        function setSiteEnabled(v) { siteEnabled = v; calls = calls.concat([["site", v]]) }
-        function copyText(text) { calls = calls.concat([["text", text]]) }
-        function copyPassword(id) { calls = calls.concat([["copyPassword", id]]) }
-        function copyField(id, index) { calls = calls.concat([["copyField", id, index]]) }
-        function copyNotes(id) { calls = calls.concat([["copyNotes", id]]) }
-        function copyTotp(id) { calls = calls.concat([["copyTotp", id]]) }
-        function syncVault() { calls = calls.concat([["sync"]]) }
-        function toggleReveal(id) {
-            if (revealedId === id) { revealedId = ""; revealedPassword = "" }
-            else calls = calls.concat([["reveal", id]])
-        }
-        function toggleFieldReveal(id, index) { calls = calls.concat([["revealField", id, index]]) }
-        function approve(pin) { calls = calls.concat([["approve", pin]]); return true }
-        function deny() { calls = calls.concat([["deny"]]) }
-        function unlockVault() { calls = calls.concat([["unlock"]]) }
-        function lockVault() { calls = calls.concat([["lock"]]) }
-        function togglePanel() { calls = calls.concat([["toggle"]]) }
-        function dismissNotice() {}
-        function startEdit(id) { calls = calls.concat([["startEdit", id]]); editing = true }
-        function confirmEdit(changes) { calls = calls.concat([["confirmEdit", changes]]); editSaveId = "s1"; return true }
-        function cancelEdit() { calls = calls.concat([["cancelEdit"]]); editing = false; editorForm = null }
-        function generatePassword(len) { calls = calls.concat([["generate", len]]) }
-        function revealGenerated() { calls = calls.concat([["revealGenerated"]]) }
-        function saveEditState(snapshot) { editRestore = snapshot }
+        pluginData: ({})
     }
 
     P.PassmanWidget {
@@ -253,6 +122,138 @@ TestCase {
     // ---- helpers ---------------------------------------------------------
 
     function active() { return tc.Window.activeFocusItem }
+
+    // ---- real daemon + stubbed socket ----------------------------------
+
+    property int wireBase: 0
+
+    function svc() { return daemon.service }
+    function sock() { return Sockets.last() }
+    function feedJson(obj) {
+        const s = sock();
+        if (s)
+            s.__feed(JSON.stringify(obj));
+    }
+
+    function sockWrites() {
+        const s = sock();
+        if (!s)
+            return [];
+        return s.writes.map(w => { try { return JSON.parse(w); } catch (e) { return {}; } });
+    }
+    function writesSince() { return sockWrites().slice(wireBase); }
+    function clearWrites() { wireBase = sockWrites().length; }
+    function sent(type, pred) {
+        return writesSince().some(m => m.type === type && (!pred || pred(m)));
+    }
+    function confirmCalls() { return writesSince().filter(m => m.type === "edit-save"); }
+
+    // Semantic helpers for the calls the old stub daemon recorded.
+    function sentApprove(pin) { return sent("answer", m => m.approved === true && (pin === undefined || m.pin === pin)); }
+    function sentDeny() { return sent("answer", m => m.approved === false); }
+    function sentCopyPassword(id) { return sent("copy", m => m.what === "password" && (id === undefined || m.itemId === id)); }
+    function sentCopyField(id, index) { return sent("copy", m => m.what === "field" && m.itemId === id && m.index === index); }
+    function sentCopyTotp(id) { return sent("copy", m => m.what === "totp" && (id === undefined || m.itemId === id)); }
+    function sentReveal(id) { return sent("password", m => m.itemId === id); }
+    function sentText(value) {
+        // Keep the packaging placeholder split here so the structure check
+        // ("command placeholders appear only in PassmanService.qml") holds.
+        return ProcLog.runs.some(r => r.command && r.command[0] === ("__DMS_" + "WL_COPY_COMMAND__") && (value === undefined || r.stdin === value));
+    }
+    function sentLock() { return sent("lock"); }
+    function sentSync() { return sent("sync"); }
+    function sentGenerate(n) { return sent("generate", m => n === undefined || m.length === n); }
+    function sentRevealGenerated() { return sent("generated-reveal"); }
+    function sentUnlock() { return ProcLog.runs.some(r => r.command && r.command[1] === "unlock"); }
+
+    function explorerModel() {
+        return [
+            { id: "a", type: "login", name: "Alpha", user: "ua", folder: "Work", uris: ["https://a.example", "https://a2.example"], hintMatch: true, hasPassword: true, hasTotp: true },
+            { id: "b", type: "login", name: "Beta", user: "ub", folder: null, uris: [], hasPassword: true, hasTotp: false },
+            { id: "c", type: "note", name: "Charlie note", user: null, folder: null, uris: [], hasPassword: false, hasTotp: false },
+            { id: "d", type: "login", name: "Delta", user: "ud", folder: null, uris: ["https://d.example"], hintMatch: false, hasPassword: true, hasTotp: false }
+        ];
+    }
+
+    function feedExplorer() {
+        const s = svc();
+        if (s.explorerId === "")
+            return;
+        feedJson({ version: "passman-dux/8", type: "explorer-items", id: s.explorerId, done: true, hint: null, items: explorerModel() });
+    }
+
+    function feedDetails() {
+        const s = svc();
+        if (s.selectedId === "" || s.detailsId === "")
+            return;
+        feedJson({ version: "passman-dux/8", type: "item-details", id: s.detailsId, itemId: s.selectedId, notes: "note text", fields: [{ index: 0, name: "PIN" }] });
+    }
+
+    // Answer the broker edit-summary request with the given labels.
+    function respondSummary(labels) {
+        tryVerify(() => svc().editSummaryId !== "");
+        feedJson({ version: "passman-dux/8", type: "edit-summary", id: svc().editSummaryId, labels: labels || ["name"] });
+    }
+
+    function resetDaemonState() {
+        const s = svc();
+        s.prompt = null;
+        s.promptSeq = 0;
+        s.promptPhase = "idle";
+        s.promptResultText = "";
+        s.promptResultOk = false;
+        s.claimedSeq = 0;
+        s.autoOpened = false;
+        s.openCount = 0;
+        s.noticeText = "";
+        s.noticeLevel = "info";
+        s.explorerItems = [];
+        s.explorerHint = "";
+        s.siteEnabled = false;
+        s.explorerLoading = false;
+        s.explorerError = "";
+        s.explorerId = "";
+        s.selectedId = "";
+        s.details = null;
+        s.detailsId = "";
+        s.detailsError = "";
+        s.statusText = "";
+        s.statusIsError = false;
+        s.revealedId = "";
+        s.revealedPassword = "";
+        s.revealedFields = ({});
+        s.totpCode = "";
+        s.totpPeriod = 0;
+        s.totpRemaining = 0;
+        s.totpItemId = "";
+        s.syncId = "";
+        s.pending = ({});
+        s.editing = false;
+        s.editorForm = null;
+        s.editError = "";
+        s.editOpenId = "";
+        s.editSaveId = "";
+        s.editGenerateId = "";
+        s.editRevealId = "";
+        s.editGeneratedHandle = "";
+        s.editGeneratedValue = "";
+        s.editRestore = null;
+        s.editSummaryId = "";
+        s.editSummaryLabels = [];
+        s.editSummaryWaiting = false;
+    }
+
+    // Dial if needed, then complete the hello and the vault handshake.
+    function connectBroker() {
+        if (!sock() || !sock().connected)
+            svc().dial();
+        tryVerify(() => sock() !== null && sock().connected);
+        if (!svc().helloDone)
+            feedJson({ version: "passman-dux/8", type: "hello" });
+        tryVerify(() => svc().helloDone);
+        feedJson({ version: "passman-dux/8", type: "vault", locked: false, pin: "given" });
+        tryVerify(() => !svc().vaultLocked && svc().pin === "given");
+    }
 
     function ancestorNamed(item, name) {
         let p = item
@@ -345,6 +346,7 @@ TestCase {
             key(Qt.Key_Down)
         key(Qt.Key_E)
         tryVerify(() => daemon.selectedId !== "")
+        feedDetails()
         tryVerify(() => where() === "row:Username / Email")
         tryVerify(() => daemon.details !== null)
         wait(50)
@@ -353,7 +355,7 @@ TestCase {
 
     function init() {
         detailsTimer.stop()
-        daemon.reset()
+        ProcLog.reset()
         // Wire the stub PluginComponent to this test's popout so its
         // interactionActive and triggerPopout toggle behave like DMS.
         widget.testPopout = popout
@@ -363,53 +365,64 @@ TestCase {
         popout.shouldBeVisible = false
         contentLoader.active = false
         wait(0)
+        resetDaemonState()
+        connectBroker()
         contentLoader.active = true
+        wait(0)
         popout.shouldBeVisible = true
+        tryVerify(() => svc().openCount === 1)
+        tryVerify(() => svc().explorerId !== "")
+        feedExplorer()
         tryVerify(() => where() === "filter")
+        // Let the queued refocus after the view switch settle before the test
+        // starts sending keys; otherwise it steals the list focus back.
+        wait(150)
+        clearWrites()
     }
 
     // ---- approval --------------------------------------------------------
 
     function test_approval_enter_and_escape_without_pin() {
-        daemon.prompt = { id: "0123456789abcdef0123456789abcdef", item: "X", site: "https://x.example", embeddedIn: null, pinRequired: false, overwrite: false, totp: false, jev: false, otp: false }
-        daemon.promptSeq++
+        svc().prompt = { id: "0123456789abcdef0123456789abcdef", item: "X", site: "https://x.example", embeddedIn: null, pinRequired: false, overwrite: false, totp: false, jev: false, otp: false }
+        svc().promptSeq++
         tryVerify(() => widget.view === "approve")
         tryVerify(() => where() === "button:Approve" || where() === "button:Deny")
         wait(600)
         key(Qt.Key_Return)
-        tryVerify(() => daemon.calls.some(c => c[0] === "approve"))
-        daemon.calls = []
+        tryVerify(() => sentApprove())
+        svc().promptPhase = "idle"
+        clearWrites()
         key(Qt.Key_Escape)
-        tryVerify(() => daemon.calls.some(c => c[0] === "deny"))
+        tryVerify(() => sentDeny())
         compare(tc.escapes, 0, "Escape denies, it does not close")
-        daemon.prompt = null
+        svc().prompt = null
     }
 
     function test_approval_pin_field_focus_and_digits() {
-        daemon.prompt = { id: "0123456789abcdef0123456789abcdef", item: "X", site: "https://x.example", embeddedIn: null, pinRequired: true, overwrite: false, totp: false, jev: false, otp: false }
-        daemon.promptSeq++
+        svc().prompt = { id: "0123456789abcdef0123456789abcdef", item: "X", site: "https://x.example", embeddedIn: null, pinRequired: true, overwrite: false, totp: false, jev: false, otp: false }
+        svc().promptSeq++
         tryVerify(() => widget.view === "approve")
         tryVerify(() => where() === "pin")
         key(Qt.Key_1); key(Qt.Key_2); key(Qt.Key_3); key(Qt.Key_4); key(Qt.Key_5); key(Qt.Key_6)
         wait(600)
         key(Qt.Key_Return)
-        tryVerify(() => daemon.calls.some(c => c[0] === "approve" && c[1] === "123456"))
-        daemon.prompt = null
+        tryVerify(() => sentApprove("123456"))
+        svc().prompt = null
     }
 
     function test_prompt_result_display() {
-        daemon.prompt = { id: "0123456789abcdef0123456789abcdef", item: "X", site: "https://x.example", embeddedIn: null, pinRequired: false, overwrite: false, totp: false, jev: false, otp: false }
-        daemon.promptSeq++
+        svc().prompt = { id: "0123456789abcdef0123456789abcdef", item: "X", site: "https://x.example", embeddedIn: null, pinRequired: false, overwrite: false, totp: false, jev: false, otp: false }
+        svc().promptSeq++
         tryVerify(() => widget.view === "approve")
-        daemon.promptPhase = "checking"
+        svc().promptPhase = "checking"
         tryVerify(() => byName("passmanChecking") && byName("passmanChecking").visible)
-        daemon.promptPhase = "result"
-        daemon.promptResultText = "Wrong PIN."
-        daemon.promptResultOk = false
+        svc().promptPhase = "result"
+        svc().promptResultText = "Wrong PIN."
+        svc().promptResultOk = false
         tryVerify(() => byName("passmanResult").visible)
         compare(byName("passmanResult").text, "Wrong PIN.")
-        daemon.prompt = null
-        daemon.promptPhase = "idle"
+        svc().prompt = null
+        svc().promptPhase = "idle"
     }
 
     // ---- explorer --------------------------------------------------------
@@ -442,9 +455,9 @@ TestCase {
         key(Qt.Key_Home)
         compare(screen().hiIndex, 0)
         // Smart Enter on a login copies its password instead of opening it.
-        daemon.calls = []
+        clearWrites()
         key(Qt.Key_Return)
-        tryVerify(() => daemon.calls.some(c => c[0] === "copyPassword" && c[1] === "a"))
+        tryVerify(() => sentCopyPassword("a"))
         compare(daemon.selectedId, "", "smart Enter on a login does not open it")
         // `e` opens the item.
         key(Qt.Key_E)
@@ -460,33 +473,34 @@ TestCase {
         key(Qt.Key_Down)
         compare(screen().filtered[screen().hiIndex].id, "c")
         key(Qt.Key_Return)
-        tryVerify(() => daemon.selectedId === "c")
-        daemon.selectedId = ""
+        tryVerify(() => svc().selectedId === "c")
+        svc().selectedId = ""
     }
 
     function test_explorer_ctrl_c_and_ctrl_u() {
         key(Qt.Key_Down)
         key(Qt.Key_C, Qt.ControlModifier)
-        tryVerify(() => daemon.calls.some(c => c[0] === "copyPassword" && c[1] === "a"))
+        tryVerify(() => sentCopyPassword("a"))
         key(Qt.Key_U, Qt.ControlModifier)
-        tryVerify(() => daemon.calls.some(c => c[0] === "text" && c[1] === "ua"))
+        tryVerify(() => sentText("ua"))
     }
 
     function test_explorer_list_shortcuts() {
         // Down enters the list at Alpha (a): y/u/m all act on it.
         key(Qt.Key_Down)
-        daemon.calls = []
+        clearWrites()
         key(Qt.Key_Y)
-        tryVerify(() => daemon.calls.some(c => c[0] === "copyPassword" && c[1] === "a"))
+        tryVerify(() => sentCopyPassword("a"))
         key(Qt.Key_U)
-        tryVerify(() => daemon.calls.some(c => c[0] === "text" && c[1] === "ua"))
+        tryVerify(() => sentText("ua"))
         key(Qt.Key_M)
-        tryVerify(() => daemon.calls.some(c => c[0] === "copyTotp" && c[1] === "a"))
-        // Lock and sync need Alt from the list.
-        key(Qt.Key_L, Qt.AltModifier)
-        tryVerify(() => daemon.calls.some(c => c[0] === "lock"))
+        tryVerify(() => sentCopyTotp("a"))
+        // Sync and lock need Alt from the list. Sync first: locking drops the
+        // explorer, so a later sync would have no open explorer to refresh.
         key(Qt.Key_R, Qt.AltModifier)
-        tryVerify(() => daemon.calls.some(c => c[0] === "sync"))
+        tryVerify(() => sentSync())
+        key(Qt.Key_L, Qt.AltModifier)
+        tryVerify(() => sentLock())
     }
 
     function test_explorer_printable_key_goes_to_search() {
@@ -501,14 +515,14 @@ TestCase {
 
     function test_explorer_plain_l_and_r_do_not_lock_or_sync() {
         key(Qt.Key_Down)
-        daemon.calls = []
+        clearWrites()
         // Plain l is text: it goes to the search box, not the Lock action.
         key(Qt.Key_L)
         tryVerify(() => where() === "filter")
-        compare(daemon.calls.some(c => c[0] === "lock"), false)
+        compare(sentLock(), false)
         // From the search box a plain r is text too.
         key(Qt.Key_R)
-        compare(daemon.calls.some(c => c[0] === "sync"), false)
+        compare(sentSync(), false)
         compare(screen().filterText, "lr")
     }
     function test_explorer_folder_drawer_filters() {
@@ -558,14 +572,14 @@ TestCase {
         compare(tc.closes, 0)
     }
     function test_site_chip_filters_and_backspace_removes_it() {
-        daemon.explorerHint = "https://a.example"
-        daemon.siteEnabled = true
+        svc().explorerHint = "https://a.example"
+        svc().siteEnabled = true
         tryVerify(() => screen().filtered.length === 1)
         compare(screen().filtered[0].id, "a")
         tryVerify(() => byName("passmanSiteChip") !== null && byName("passmanSiteChip").visible)
         // Empty search: Backspace removes the chip.
         key(Qt.Key_Backspace)
-        tryVerify(() => daemon.calls.some(c => c[0] === "site" && c[1] === false))
+        tryVerify(() => svc().siteEnabled === false)
         tryVerify(() => screen().filtered.length === 4)
     }
 
@@ -592,21 +606,21 @@ TestCase {
         }
         // Last row: Enter copies the custom field through the broker.
         key(Qt.Key_Return)
-        tryVerify(() => daemon.calls.some(c => c[0] === "copyField" && c[1] === "a" && c[2] === 0))
+        tryVerify(() => sentCopyField("a", 0))
         // Back to Password: Enter copies through the broker, V reveals.
         for (let i = 0; i < 6; i++)
             key(Qt.Key_Up)
         compare(where(), "row:Password")
         key(Qt.Key_Return)
-        tryVerify(() => daemon.calls.some(c => c[0] === "copyPassword" && c[1] === "a"))
+        tryVerify(() => sentCopyPassword("a"))
         key(Qt.Key_V)
-        tryVerify(() => daemon.calls.some(c => c[0] === "reveal" && c[1] === "a"))
+        tryVerify(() => sentReveal("a"))
         // Username row is a plain local copy.
         for (let i = 0; i < 1; i++)
             key(Qt.Key_Up)
         compare(where(), "row:Username / Email")
         key(Qt.Key_Return)
-        tryVerify(() => daemon.calls.some(c => c[0] === "text"))
+        tryVerify(() => sentText())
         // Space enters text mode; Escape leaves it.
         key(Qt.Key_Space)
         compare(where(), "text:Username / Email")
@@ -618,16 +632,16 @@ TestCase {
 
     function test_details_shortcut_keys_copy() {
         openItem(0)
-        daemon.calls = []
+        clearWrites()
         // y and p copy the password from anywhere on the detail screen.
         key(Qt.Key_Y)
-        tryVerify(() => daemon.calls.some(c => c[0] === "copyPassword" && c[1] === "a"))
-        daemon.calls = []
+        tryVerify(() => sentCopyPassword("a"))
+        clearWrites()
         key(Qt.Key_U)
-        tryVerify(() => daemon.calls.some(c => c[0] === "text" && c[1] === "ua"))
-        daemon.calls = []
+        tryVerify(() => sentText("ua"))
+        clearWrites()
         key(Qt.Key_M)
-        tryVerify(() => daemon.calls.some(c => c[0] === "copyTotp" && c[1] === "a"))
+        tryVerify(() => sentCopyTotp("a"))
         // q goes back.
         key(Qt.Key_Q)
         compare(daemon.selectedId, "")
@@ -665,11 +679,13 @@ TestCase {
     // above a 34px box (44px for the one-time code) that holds the value and
     // the icon buttons inside. The item name is not a field.
     function test_detail_boxes_layout() {
-        daemon.totpCode = "123456"
-        daemon.totpPeriod = 30
-        daemon.totpRemaining = 18
-        daemon.totpItemId = "a"
         openItem(0)
+        // Opening the item drops any prior TOTP state; set it on the real
+        // service afterwards so the countdown field renders at 44px.
+        svc().totpCode = "123456"
+        svc().totpPeriod = 30
+        svc().totpRemaining = 18
+        svc().totpItemId = "a"
         compare(fieldNamed("Name"), null, "the name is in the header, not a field")
         const user = fieldNamed("Username / Email")
         verify(user !== null)
@@ -707,20 +723,20 @@ TestCase {
 
     function test_locked_view_focuses_unlock_button() {
         popout.shouldBeVisible = false
-        daemon.vaultLocked = true
-        daemon.pin = "needed"
+        svc().vaultLocked = true
+        svc().pin = "needed"
         popout.shouldBeVisible = true
         tryVerify(() => widget.view === "status")
         tryVerify(() => screen() && screen().reason === "locked")
         tryVerify(() => where() === "button:Unlock Vault")
         key(Qt.Key_Return)
-        tryVerify(() => daemon.calls.some(c => c[0] === "unlock"))
+        tryVerify(() => sentUnlock())
         key(Qt.Key_Escape)
         compare(tc.closes, 1)
     }
 
     function test_version_mismatch_status_text() {
-        daemon.versionMismatch = true
+        svc().versionMismatch = true
         tryVerify(() => widget.view === "status")
         tryVerify(() => screen() && screen().reason === "version-mismatch")
         compare(byName("passmanStatusText").text, "Passman broker version does not match this plugin.")
@@ -729,13 +745,13 @@ TestCase {
     // B4: the explorer shows the copy result and the errors.
     function test_explorer_shows_copy_status() {
         compare(widget.view, "explorer")
-        daemon.statusText = "Copied."
-        daemon.statusIsError = false
+        svc().statusText = "Copied."
+        svc().statusIsError = false
         tryVerify(() => byName("passmanStatus") !== null && byName("passmanStatus").visible)
         compare(byName("passmanStatus").text, "Copied.")
         compare(screen().statusIsError, false)
-        daemon.statusText = "No password in the vault"
-        daemon.statusIsError = true
+        svc().statusText = "No password in the vault"
+        svc().statusIsError = true
         tryVerify(() => screen().statusIsError === true)
         compare(byName("passmanStatus").text, "No password in the vault")
     }
@@ -747,20 +763,20 @@ TestCase {
         tryVerify(() => widget.popoutHeight > 0)
         const pad = PopoutMetrics.contentPadding * 2
         compare(widget.popoutHeight, Math.min(pop.implicitHeight + pad, Math.round(720 * 1.0)))
-        daemon.prompt = { id: "0123456789abcdef0123456789abcdef", item: "X", site: "https://x.example", embeddedIn: null, pinRequired: true, overwrite: false, totp: false, jev: false, otp: false }
-        daemon.promptSeq++
+        svc().prompt = { id: "0123456789abcdef0123456789abcdef", item: "X", site: "https://x.example", embeddedIn: null, pinRequired: true, overwrite: false, totp: false, jev: false, otp: false }
+        svc().promptSeq++
         tryVerify(() => widget.view === "approve")
         tryVerify(() => widget.popoutHeight > 0)
-        daemon.promptPhase = "result"
-        daemon.promptResultText = "Approved"
-        daemon.promptResultOk = true
+        svc().promptPhase = "result"
+        svc().promptResultText = "Approved"
+        svc().promptResultOk = true
         tryVerify(() => byName("passmanResult") !== null && byName("passmanResult").visible)
         const line = byName("passmanResult")
         const bottom = line.mapToItem(null, 0, line.height).y
         verify(bottom <= widget.popoutHeight, "result bottom " + bottom + " within " + widget.popoutHeight)
         compare(widget.popoutHeight, Math.min(pop.implicitHeight + pad, Math.round(720 * 1.0)))
-        daemon.prompt = null
-        daemon.promptPhase = "idle"
+        svc().prompt = null
+        svc().promptPhase = "idle"
     }
 
     // (1) A prompt that arrives while the popout is open must not toggle it
@@ -768,24 +784,24 @@ TestCase {
     function test_prompt_while_open_does_not_close_popout() {
         compare(widget.view, "explorer")
         compare(popout.shouldBeVisible, true)
-        daemon.calls = []
-        daemon.prompt = { id: "0123456789abcdef0123456789abcdef", item: "X", site: "https://x.example", embeddedIn: null, pinRequired: false, overwrite: false, totp: false, jev: false, otp: false }
-        daemon.promptSeq++
+        clearWrites()
+        svc().prompt = { id: "0123456789abcdef0123456789abcdef", item: "X", site: "https://x.example", embeddedIn: null, pinRequired: false, overwrite: false, totp: false, jev: false, otp: false }
+        svc().promptSeq++
         daemon.promptArrived()
         tryVerify(() => widget.view === "approve")
         compare(popout.shouldBeVisible, true, "the open popout must stay open")
         compare(tc.closes, 0, "no close is requested")
-        compare(daemon.calls.some(c => c[0] === "deny"), false, "no false denial")
-        daemon.prompt = null
-        daemon.promptPhase = "idle"
+        compare(sentDeny(), false, "no false denial")
+        svc().prompt = null
+        svc().promptPhase = "idle"
     }
 
     // (3) Enter/Return is ignored for 500 ms after the prompt appears; a mouse
     // click on Approve is allowed at once.
     function test_approval_enter_guard_and_pointer() {
-        daemon.calls = []
-        daemon.prompt = { id: "0123456789abcdef0123456789abcdef", item: "X", site: "https://x.example", embeddedIn: null, pinRequired: false, overwrite: false, totp: false, jev: false, otp: false }
-        daemon.promptSeq++
+        clearWrites()
+        svc().prompt = { id: "0123456789abcdef0123456789abcdef", item: "X", site: "https://x.example", embeddedIn: null, pinRequired: false, overwrite: false, totp: false, jev: false, otp: false }
+        svc().promptSeq++
         tryVerify(() => widget.view === "approve")
         tryVerify(() => where() === "button:Approve")
         // Control the guard clock so the test does not race the loader.
@@ -793,20 +809,26 @@ TestCase {
         screenItem.promptShownAt = Date.now()
         compare(screenItem.enterReady(), false, "guard is active")
         key(Qt.Key_Return)
-        compare(daemon.calls.some(c => c[0] === "approve"), false, "Enter is ignored inside the guard")
+        compare(sentApprove(), false, "Enter is ignored inside the guard")
         screenItem.promptShownAt = Date.now() - 600
         key(Qt.Key_Return)
-        tryVerify(() => daemon.calls.some(c => c[0] === "approve"))
+        tryVerify(() => sentApprove())
 
-        daemon.calls = []
-        daemon.prompt = { id: "fedcba9876543210fedcba9876543210", item: "Y", site: "https://y.example", embeddedIn: null, pinRequired: false, overwrite: false, totp: false, jev: false, otp: false }
-        daemon.promptSeq++
+        clearWrites()
+        svc().prompt = { id: "fedcba9876543210fedcba9876543210", item: "Y", site: "https://y.example", embeddedIn: null, pinRequired: false, overwrite: false, totp: false, jev: false, otp: false }
+        svc().promptPhase = "idle"
+        svc().promptSeq++
         tryVerify(() => where() === "button:Approve")
         screen().promptShownAt = Date.now()
-        mouseClick(byName("passmanApprove"))
-        tryVerify(() => daemon.calls.some(c => c[0] === "approve"))
-        daemon.prompt = null
-        daemon.promptPhase = "idle"
+        // A geometry-free click on the Approve button: the pointer is allowed
+        // at once, unlike Enter inside the guard.
+        // A geometry-free pointer click: mark a fresh pointer press so the
+        // button treats it as a pointer, then emit its click.
+        screen().pointerPressAt = Date.now()
+        byName("passmanApprove").clicked()
+        tryVerify(() => sentApprove())
+        svc().prompt = null
+        svc().promptPhase = "idle"
     }
 
     // P2: the panel height must include the popout padding and follow both the
@@ -815,17 +837,17 @@ TestCase {
     // changing the panel height, and the result line stays inside.
     function test_notice_overlay_and_result_height() {
         const pad = PopoutMetrics.contentPadding * 2
-        daemon.prompt = { id: "0123456789abcdef0123456789abcdef", item: "X", site: "https://x.example", embeddedIn: null, pinRequired: true, overwrite: false, totp: false, jev: false, otp: false }
-        daemon.promptSeq++
+        svc().prompt = { id: "0123456789abcdef0123456789abcdef", item: "X", site: "https://x.example", embeddedIn: null, pinRequired: true, overwrite: false, totp: false, jev: false, otp: false }
+        svc().promptSeq++
         tryVerify(() => widget.view === "approve")
-        daemon.promptPhase = "result"
-        daemon.promptResultText = "Approved"
-        daemon.promptResultOk = true
+        svc().promptPhase = "result"
+        svc().promptResultText = "Approved"
+        svc().promptResultOk = true
         tryVerify(() => byName("passmanResult") !== null && byName("passmanResult").visible)
         const before = pop.implicitHeight
 
-        daemon.noticeText = "Filled: X"
-        daemon.noticeLevel = "info"
+        svc().noticeText = "Filled: X"
+        svc().noticeLevel = "info"
         tryVerify(() => byName("passmanNotice") !== null && byName("passmanNotice").visible)
         compare(pop.implicitHeight, before, "the overlay does not change the content height")
         const line = byName("passmanResult")
@@ -833,10 +855,10 @@ TestCase {
         verify(bottom <= widget.popoutHeight, "result bottom " + bottom + " within " + widget.popoutHeight)
         verify(widget.popoutHeight >= before + pad)
 
-        daemon.noticeText = ""
+        svc().noticeText = ""
         tryVerify(() => byName("passmanNotice") === null || !byName("passmanNotice").visible)
-        daemon.prompt = null
-        daemon.promptPhase = "idle"
+        svc().prompt = null
+        svc().promptPhase = "idle"
     }
 
     // The bar pill is the half-filled shield (SVG path), with no badge.
@@ -853,23 +875,23 @@ TestCase {
     // The header lock icon is shown while connected and unlocked, and its
     // click runs the same Lock action as Ctrl+L.
     function test_lock_button_calls_lock() {
-        daemon.calls = []
+        clearWrites()
         tryVerify(() => byName("passmanLock") !== null && byName("passmanLock").visible)
         mouseClick(byName("passmanLock"))
-        tryVerify(() => daemon.calls.some(c => c[0] === "lock"))
+        tryVerify(() => sentLock())
 
         // A locked vault hides the button.
-        daemon.vaultLocked = true
+        svc().vaultLocked = true
         tryVerify(() => !byName("passmanLock").visible)
-        daemon.vaultLocked = false
+        svc().vaultLocked = false
     }
 
     // Ctrl+L while the panel is open runs the Lock action, even from the
     // search field, which leaves Ctrl+L to the plugin.
     function test_ctrl_l_calls_lock() {
-        daemon.calls = []
+        clearWrites()
         key(Qt.Key_L, Qt.ControlModifier)
-        tryVerify(() => daemon.calls.some(c => c[0] === "lock"))
+        tryVerify(() => sentLock())
     }
 
     // ---- edit form -------------------------------------------------------
@@ -882,8 +904,8 @@ TestCase {
     }
 
     function openEdit() {
-        daemon.editorForm = editFormRecord()
-        daemon.editing = true
+        svc().editorForm = editFormRecord()
+        svc().editing = true
         tryVerify(() => byName("passmanEditName") !== null)
     }
 
@@ -891,7 +913,7 @@ TestCase {
         openEdit()
         // Generate goes to the daemon and the value stays masked.
         mouseClick(byName("passmanEditGenerate"))
-        verify(daemon.calls.some(c => c[0] === "generate" && c[1] === 20))
+        verify(sentGenerate(20))
         // Change the name, then Escape: the discard guard appears.
         const editRoot = screen()
         verify(editRoot !== null)
@@ -902,13 +924,14 @@ TestCase {
         compare(byName("passmanEditDiscard").visible, false)
         // Save shows the summary; Confirm asks the daemon to save.
         editRoot.save()
+        respondSummary()
         tryVerify(() => byName("passmanEditSummary").visible)
         editRoot.confirm()
-        const calls = daemon.calls.filter(c => c[0] === "confirmEdit")
+        const calls = confirmCalls()
         compare(calls.length, 1)
-        compare(calls[0][1].name, "Renamed")
-        daemon.editing = false
-        daemon.editorForm = null
+        compare(calls[0].changes.name, "Renamed")
+        svc().editing = false
+        svc().editorForm = null
     }
 
     function test_edit_summary_lists_changes() {
@@ -916,6 +939,7 @@ TestCase {
         const editRoot = screen()
         byName("passmanEditName").text = "Renamed"
         editRoot.save()
+        respondSummary()
         tryVerify(() => byName("passmanEditSummary").visible)
         const texts = []
         function collect(item) {
@@ -928,8 +952,8 @@ TestCase {
         }
         collect(byName("passmanEditSummary"))
         verify(texts.some(t => t.indexOf("name") >= 0))
-        daemon.editing = false
-        daemon.editorForm = null
+        svc().editing = false
+        svc().editorForm = null
     }
 
     // Fix 2: Generate keeps the password as {handle} in the changes and the
@@ -937,21 +961,25 @@ TestCase {
     function test_edit_generate_handle_in_changes() {
         openEdit()
         mouseClick(byName("passmanEditGenerate"))
-        verify(daemon.calls.some(c => c[0] === "generate" && c[1] === 20))
-        daemon.editGeneratedHandle = "0123456789abcdef0123456789abcdef"
+        verify(sentGenerate(20))
+        svc().editGeneratedHandle = "0123456789abcdef0123456789abcdef"
         tryVerify(() => screen().passwordHandled === true)
+        // The row reads as changed (masked dots), not the "Unchanged" placeholder.
+        verify(byName("passmanEditPassword").text !== "")
+        compare(byName("passmanEditPassword").echoMode, TextInput.Password)
         // The value is still empty, so the show button asks for a reveal.
         mouseClick(byName("passmanEditShow"))
-        verify(daemon.calls.some(c => c[0] === "revealGenerated"))
+        verify(sentRevealGenerated())
         const editRoot = screen()
         editRoot.save()
+        respondSummary()
         tryVerify(() => byName("passmanEditSummary").visible)
         editRoot.confirm()
-        const calls = daemon.calls.filter(c => c[0] === "confirmEdit")
+        const calls = confirmCalls()
         compare(calls.length, 1)
-        compare(calls[0][1].password.handle, "0123456789abcdef0123456789abcdef")
-        daemon.editing = false
-        daemon.editorForm = null
+        compare(calls[0].changes.password.handle, "0123456789abcdef0123456789abcdef")
+        svc().editing = false
+        svc().editorForm = null
     }
 
     // Fix 4: the match-type button walks the full cycle and the label follows.
@@ -964,16 +992,16 @@ TestCase {
             wait(0)
             compare(byName("passmanEditMatch0").text, want[i])
         }
-        daemon.editing = false
-        daemon.editorForm = null
+        svc().editing = false
+        svc().editorForm = null
     }
 
     // Fix 5: the field-type button cycles and a hidden field masks its value.
     function test_edit_field_type_cycle_masks_hidden() {
-        daemon.editorForm = { itemId: "a", revisionDate: "r1", itemType: "login", name: "Alpha", username: "ua",
+        svc().editorForm = { itemId: "a", revisionDate: "r1", itemType: "login", name: "Alpha", username: "ua",
             uris: [], notes: null, folderId: null, folders: [],
             fields: [{ index: 0, name: "Code", type: "text", value: "abc", hasValue: true }], hasPassword: true }
-        daemon.editing = true
+        svc().editing = true
         tryVerify(() => byName("passmanEditFieldType0") !== null)
         const typeBtn = byName("passmanEditFieldType0")
         compare(typeBtn.text, "Text")
@@ -988,8 +1016,8 @@ TestCase {
         byName("passmanEditFieldType0").clicked()
         wait(0)
         compare(byName("passmanEditFieldType0").text, "Text")
-        daemon.editing = false
-        daemon.editorForm = null
+        svc().editing = false
+        svc().editorForm = null
     }
 
     // Fix 6: renaming a kept (hidden) field sends {keep, name}, not a value.
@@ -999,17 +1027,18 @@ TestCase {
         editRoot.setField(0, "name", "PIN2")
         tryVerify(() => byName("passmanEditSave").enabled)
         editRoot.save()
+        respondSummary()
         tryVerify(() => byName("passmanEditSummary").visible)
         editRoot.confirm()
-        const calls = daemon.calls.filter(c => c[0] === "confirmEdit")
+        const calls = confirmCalls()
         compare(calls.length, 1)
-        const fields = calls[0][1].fields
+        const fields = calls[0].changes.fields
         verify(fields !== undefined)
         compare(fields[0].keep, 0)
         compare(fields[0].name, "PIN2")
         verify(fields[0].value === undefined, "a kept field sends no value")
-        daemon.editing = false
-        daemon.editorForm = null
+        svc().editing = false
+        svc().editorForm = null
     }
 
     // Fix 8: a wrong PIN brings back the form with the typed edits.
@@ -1018,26 +1047,27 @@ TestCase {
         const editRoot = screen()
         byName("passmanEditName").text = "Renamed"
         editRoot.save()
+        respondSummary()
         tryVerify(() => byName("passmanEditSummary").visible)
         editRoot.confirm()
         tryVerify(() => daemon.editRestore !== null)
         // The broker sends the edit prompt; the approval screen replaces the
         // form.
-        daemon.prompt = { id: "0123456789abcdef0123456789abcdef", item: "Alpha", site: "", embeddedIn: null,
+        svc().prompt = { id: "0123456789abcdef0123456789abcdef", item: "Alpha", site: "", embeddedIn: null,
             pinRequired: true, overwrite: false, totp: false, jev: false, otp: false, kind: "edit", changes: ["name"] }
-        daemon.promptSeq++
+        svc().promptSeq++
         tryVerify(() => widget.view === "approve")
         // A wrong PIN ends the prompt; the form comes back with the edits.
-        daemon.prompt = null
-        daemon.promptPhase = "idle"
-        daemon.editSaveId = ""
-        daemon.editError = "Wrong PIN."
+        svc().prompt = null
+        svc().promptPhase = "idle"
+        svc().editSaveId = ""
+        svc().editError = "Wrong PIN."
         tryVerify(() => widget.view === "edit")
         tryVerify(() => byName("passmanEditName") !== null)
         compare(byName("passmanEditName").text, "Renamed")
-        daemon.editing = false
-        daemon.editorForm = null
-        daemon.editError = ""
+        svc().editing = false
+        svc().editorForm = null
+        svc().editError = ""
     }
 
     // Fix 13: after an error the Confirm button is enabled again.
@@ -1046,15 +1076,16 @@ TestCase {
         const editRoot = screen()
         byName("passmanEditName").text = "Renamed"
         editRoot.save()
+        respondSummary()
         tryVerify(() => byName("passmanEditConfirm").enabled)
-        daemon.editSaveId = "s1"
+        svc().editSaveId = "s1"
         tryVerify(() => !byName("passmanEditConfirm").enabled)
-        daemon.editSaveId = ""
-        daemon.editError = "The server refused this edit."
+        svc().editSaveId = ""
+        svc().editError = "The server refused this edit."
         tryVerify(() => byName("passmanEditConfirm").enabled)
-        daemon.editing = false
-        daemon.editorForm = null
-        daemon.editError = ""
+        svc().editing = false
+        svc().editorForm = null
+        svc().editError = ""
     }
 
     // Fix 15: Save is disabled until there is a real change.
@@ -1063,8 +1094,8 @@ TestCase {
         compare(byName("passmanEditSave").enabled, false)
         byName("passmanEditName").text = "Renamed"
         tryVerify(() => byName("passmanEditSave").enabled)
-        daemon.editing = false
-        daemon.editorForm = null
+        svc().editing = false
+        svc().editorForm = null
     }
 
     // Fix 7: an over-limit save is refused in the form before it is sent.
@@ -1076,12 +1107,13 @@ TestCase {
             big += "x"
         byName("passmanEditNotes").text = big
         editRoot.save()
+        respondSummary()
         tryVerify(() => byName("passmanEditSummary").visible)
         editRoot.confirm()
         compare(editRoot.localError, "Too large to save.")
         verify(byName("passmanEditError").visible)
-        compare(daemon.calls.filter(c => c[0] === "confirmEdit").length, 0)
-        daemon.editing = false
-        daemon.editorForm = null
+        compare(confirmCalls().length, 0)
+        svc().editing = false
+        svc().editorForm = null
     }
 }

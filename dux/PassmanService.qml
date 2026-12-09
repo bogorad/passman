@@ -104,6 +104,12 @@ Item {
     property string editRevealId: ""
     property string editGeneratedHandle: ""
     property string editGeneratedValue: ""
+    // The broker-built summary labels for the pending save, so the summary the
+    // user confirms says exactly what the broker will approve. Waiting is true
+    // until the broker answers edit-summary.
+    property string editSummaryId: ""
+    property var editSummaryLabels: []
+    property bool editSummaryWaiting: false
     // The live edit form state, kept so the approval screen (a conflict, a
     // wrong PIN, a deny) does not lose the typed edits.
     property var editRestore: null
@@ -280,6 +286,9 @@ Item {
         case "generated-value":
             svc.onGeneratedValue(msg);
             break;
+        case "edit-summary":
+            svc.onEditSummary(msg);
+            break;
         case "edit-saved":
             svc.onEditSaved(msg);
             break;
@@ -407,9 +416,10 @@ Item {
                 ToastService.showError(text);
             return;
         }
-        // Every result ends the prompt: approved closes after 1.5 s; the other
-        // results stay until the popout closes (the close timer ends them).
-        if (msg.result === "approved")
+        // A fill prompt closes after 1.5 s. An edit prompt stays so the user
+        // sees "Saved." or the error; edit-saved or edit-error ends it.
+        const isEdit = svc.prompt !== null && svc.prompt.kind === "edit";
+        if (msg.result === "approved" && !isEdit)
             approvalCloseTimer.restart();
     }
 
@@ -1001,6 +1011,9 @@ Item {
         svc.editError = "";
         svc.editGeneratedHandle = "";
         svc.editGeneratedValue = "";
+        svc.editSummaryId = "";
+        svc.editSummaryLabels = [];
+        svc.editSummaryWaiting = false;
         svc.editOpenId = Logic.newId();
         if (!svc.send(Logic.buildEditOpen(svc.editOpenId, itemId))) {
             svc.editOpenId = "";
@@ -1036,6 +1049,9 @@ Item {
         svc.editRevealId = "";
         svc.editGeneratedHandle = "";
         svc.editGeneratedValue = "";
+        svc.editSummaryId = "";
+        svc.editSummaryLabels = [];
+        svc.editSummaryWaiting = false;
     }
 
     // The widget hands the live form state here on Confirm so it survives the
@@ -1079,6 +1095,31 @@ Item {
         svc.editGeneratedValue = msg.value;
     }
 
+    // Ask the broker for the change labels of a pending save. The summary the
+    // user confirms is exactly what the broker will approve.
+    function requestEditSummary(changes) {
+        if (!svc.editing || svc.editorForm === null || svc.editSummaryId !== "")
+            return false;
+        svc.editSummaryId = Logic.newId();
+        svc.editSummaryLabels = [];
+        svc.editSummaryWaiting = true;
+        if (!svc.send(Logic.buildEditSummary(svc.editSummaryId, svc.editorForm.itemId, changes))) {
+            svc.editSummaryId = "";
+            svc.editSummaryWaiting = false;
+            svc.editError = Logic.errorText("unavailable");
+            return false;
+        }
+        return true;
+    }
+
+    function onEditSummary(msg) {
+        if (msg.id !== svc.editSummaryId)
+            return;
+        svc.editSummaryId = "";
+        svc.editSummaryWaiting = false;
+        svc.editSummaryLabels = msg.labels;
+    }
+
     // Send the edit for approval. The broker then sends an edit prompt (the
     // normal approval screen) and, after it, edit-saved or edit-error.
     function confirmEdit(changes) {
@@ -1110,9 +1151,12 @@ Item {
         }
         if (found)
             svc.explorerItems = items;
+        // An approved edit stays visible: end the prompt, close the form and
+        // return to the item detail with "Saved." so the user sees the result.
+        svc.endPrompt();
+        svc.autoOpened = false;
         svc.dropEdit();
-        svc.selectedId = "";
-        svc.openExplorer();
+        svc.selectItem(row.id);
         svc.setStatus("Saved.", false, 0);
     }
 
@@ -1125,8 +1169,17 @@ Item {
             return;
         }
         if (msg.id === svc.editSaveId) {
-            // Keep the form so the user can reload or fix the edit.
+            // Keep the form so the user can reload or fix the edit, and end the
+            // approval prompt so the form comes back with the edits.
+            const result = svc.promptResultText;
             svc.editSaveId = "";
+            svc.endPrompt();
+            svc.editError = (msg.code === "denied" || msg.code === "cancelled") && result !== "" ? result : text;
+            return;
+        }
+        if (msg.id === svc.editSummaryId) {
+            svc.editSummaryId = "";
+            svc.editSummaryWaiting = false;
             svc.editError = text;
             return;
         }

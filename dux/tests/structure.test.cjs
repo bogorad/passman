@@ -67,7 +67,10 @@ check("screens and components never reference Socket or Process", () => {
 });
 
 check("only PassmanService owns the Socket and the Process", () => {
-  const owners = allQml.filter(p => /\bSocket\s*\{/.test(read(p)) || /\bProcess\s*\{/.test(read(p)));
+  // The widget test loads the real PassmanDaemon.qml and stubs Socket/Process
+  // underneath it, so only the shipped QML (not tests) may declare them.
+  const shipped = allQml.filter(p => !rel(p).startsWith("tests" + path.sep));
+  const owners = shipped.filter(p => /\bSocket\s*\{/.test(read(p)) || /\bProcess\s*\{/.test(read(p)));
   assert.deepStrictEqual(owners.map(rel), [path.join("PassmanService.qml")]);
   const service = read(path.join(dux, "PassmanService.qml"));
   assert.ok(/\bSocket\s*\{/.test(service));
@@ -126,6 +129,31 @@ check("plugin.json is the composite with the expected wiring and the product ver
   assert.strictEqual(j.components.daemon, "./PassmanDaemon.qml");
   assert.strictEqual(j.components.widget, "./PassmanWidget.qml");
   assert.strictEqual(j.settings, "./PassmanSettings.qml");
+});
+
+check("PassmanDaemon exposes every daemon member the widget and screens use", () => {
+  const daemon = read(path.join(dux, "PassmanDaemon.qml"));
+  const exposed = new Set();
+  const propRe = /\b(?:readonly\s+)?property\s+[A-Za-z_][\w.]*\s+(\w+)\s*[:=]/g;
+  const fnRe = /\bfunction\s+(\w+)\s*\(/g;
+  let m;
+  while ((m = propRe.exec(daemon)) !== null) exposed.add(m[1]);
+  while ((m = fnRe.exec(daemon)) !== null) exposed.add(m[1]);
+  const users = [path.join(dux, "PassmanWidget.qml")].concat(inDir("screens"));
+  const used = new Map();
+  const refRe = /\bdaemon\??\.([A-Za-z_]\w*)/g;
+  for (const p of users) {
+    const src = read(p);
+    while ((m = refRe.exec(src)) !== null) {
+      if (!used.has(m[1])) used.set(m[1], rel(p));
+    }
+  }
+  assert.ok(used.size >= 40, "the widget and screens use many daemon members");
+  const missing = [];
+  for (const [name, file] of used) {
+    if (!exposed.has(name)) missing.push(name + " (used in " + file + ")");
+  }
+  assert.deepStrictEqual(missing, [], "PassmanDaemon.qml must expose every daemon member: " + missing.join(", "));
 });
 
 console.log(count + " checks passed");

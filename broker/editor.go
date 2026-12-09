@@ -691,6 +691,27 @@ func (b *Broker) editPromptFor(name string, changes []string) DuxPrompt {
 	return DuxPrompt{Item: name, PINRequired: required, Kind: "edit", Changes: changes}
 }
 
+// EditSummary returns the approval labels for a pending save without writing.
+func (a *editAdapter) EditSummary(itemID string, changes EditChanges) ([]string, string) {
+	a.mu.Lock()
+	sess := a.sess
+	a.mu.Unlock()
+	if sess == nil || sess.itemID != itemID {
+		return nil, "invalid-request"
+	}
+	if code := validateChanges(changes, sess.typ); code != "" {
+		return nil, code
+	}
+	ch, code := prepareChanges(sess, changes)
+	if code == "nothing-changed" {
+		return []string{"nothing"}, ""
+	}
+	if code != "" {
+		return nil, code
+	}
+	return changeLabels(sess, ch), ""
+}
+
 func (a *editAdapter) EditSave(ctx context.Context, itemID, revisionDate string, changes EditChanges) (ExplorerItem, string) {
 	a.mu.Lock()
 	sess := a.sess

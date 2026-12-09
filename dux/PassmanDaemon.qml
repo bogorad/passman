@@ -34,6 +34,7 @@ PluginComponent {
     readonly property var details: svc.details
     readonly property string detailsError: svc.detailsError
     readonly property string statusText: svc.statusText
+    readonly property bool statusIsError: svc.statusIsError
     readonly property string revealedId: svc.revealedId
     readonly property string revealedPassword: svc.revealedPassword
     readonly property var revealedFields: svc.revealedFields
@@ -41,6 +42,16 @@ PluginComponent {
     readonly property int totpPeriod: svc.totpPeriod
     readonly property int totpRemaining: svc.totpRemaining
     readonly property string totpItemId: svc.totpItemId
+
+    readonly property bool editing: svc.editing
+    readonly property var editorForm: svc.editorForm
+    readonly property string editError: svc.editError
+    readonly property string editSaveId: svc.editSaveId
+    readonly property var editRestore: svc.editRestore
+    readonly property string editGeneratedHandle: svc.editGeneratedHandle
+    readonly property string editGeneratedValue: svc.editGeneratedValue
+    readonly property var editSummaryLabels: svc.editSummaryLabels
+    readonly property bool editSummaryWaiting: svc.editSummaryWaiting
 
     signal promptArrived()
     signal closeRequested()
@@ -73,6 +84,13 @@ PluginComponent {
     function lockVault() { svc.lockVault(); }
     function togglePanel() { svc.togglePanel(); }
     function dismissNotice() { svc.dismissNotice(); }
+    function startEdit(itemId) { svc.startEdit(itemId); }
+    function cancelEdit() { svc.cancelEdit(); }
+    function confirmEdit(changes) { return svc.confirmEdit(changes); }
+    function generatePassword(length) { svc.generatePassword(length); }
+    function revealGenerated() { svc.revealGenerated(); }
+    function saveEditState(snapshot) { svc.saveEditState(snapshot); }
+    function requestEditSummary(changes) { return svc.requestEditSummary(changes); }
 
     PassmanService {
         id: svc

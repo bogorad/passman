@@ -9,8 +9,9 @@ import (
 )
 
 // Dux socket: vault editing messages (passman-dux/8). Dux sends edit-open,
-// generate, generated-reveal, edit-save and edit-cancel. The broker answers
-// edit-form, generated, generated-value, edit-saved or edit-error. A typed
+// generate, generated-reveal, edit-summary, edit-save and edit-cancel. The
+// broker answers edit-form, generated, generated-value, edit-summary,
+// edit-saved or edit-error. A typed
 // password travels once, in edit-save. The broker keeps the item JSON for the
 // session only and never logs a value.
 
@@ -104,6 +105,9 @@ type DuxEditor interface {
 	EditOpen(ctx context.Context, itemID string) (DuxEditForm, string)
 	Generate(ctx context.Context, length int) (handle, code string)
 	GeneratedReveal(handle string) (value []byte, code string)
+	// EditSummary returns the same human change labels the approval prompt
+	// shows, so a summary the user confirms matches what the broker approves.
+	EditSummary(itemID string, changes EditChanges) ([]string, string)
 	EditSave(ctx context.Context, itemID, revisionDate string, changes EditChanges) (ExplorerItem, string)
 	// Cancel drops the session copy and generated handles.
 	Cancel()
@@ -190,6 +194,23 @@ func parseDuxEditRequest(line []byte) (req duxEditReq, ok bool) {
 		}
 	case "generated-reveal":
 		if len(f) != 4 || required(f, "handle") != nil || json.Unmarshal(f["handle"], &req.handle) != nil || !validDuxID(req.handle) {
+			return duxEditReq{}, false
+		}
+	case "edit-summary":
+		if len(f) != 5 || required(f, "itemId", "changes") != nil ||
+			json.Unmarshal(f["itemId"], &req.itemID) != nil || !rbwID.MatchString(req.itemID) {
+			return duxEditReq{}, false
+		}
+		for k := range f {
+			switch k {
+			case "version", "type", "id", "itemId", "changes":
+			default:
+				return duxEditReq{}, false
+			}
+		}
+		var okSummary bool
+		req.changes, okSummary = parseEditChanges(f["changes"])
+		if !okSummary {
 			return duxEditReq{}, false
 		}
 	case "edit-save":
@@ -406,6 +427,8 @@ func (d *DuxServer) startEdit(c *duxConn, req duxEditReq) {
 			d.runGenerate(c, ed, req)
 		case "generated-reveal":
 			d.runGeneratedReveal(c, ed, req)
+		case "edit-summary":
+			d.runEditSummary(c, ed, req)
 		case "edit-save":
 			d.runEditSave(c, ed, req)
 		}
@@ -442,6 +465,13 @@ type generatedValueMsg struct {
 	Type    string `json:"type"`
 	ID      string `json:"id"`
 	Value   string `json:"value"`
+}
+
+type editSummaryMsg struct {
+	Version string   `json:"version"`
+	Type    string   `json:"type"`
+	ID      string   `json:"id"`
+	Labels  []string `json:"labels"`
 }
 
 type editSavedMsg struct {
@@ -528,6 +558,23 @@ func (d *DuxServer) runGeneratedReveal(c *duxConn, ed DuxEditor, req duxEditReq)
 	_ = c.writeLine(line)
 	c.wmu.Unlock()
 	clear(line)
+}
+
+func (d *DuxServer) runEditSummary(c *duxConn, ed DuxEditor, req duxEditReq) {
+	labels, code := ed.EditSummary(req.itemID, req.changes)
+	if c.ctx.Err() != nil {
+		return
+	}
+	if code != "" {
+		d.writeEditErr(c, req.id, code)
+		return
+	}
+	if labels == nil {
+		labels = []string{}
+	}
+	c.wmu.Lock()
+	_ = c.write(editSummaryMsg{duxVersion, "edit-summary", req.id, labels})
+	c.wmu.Unlock()
 }
 
 func (d *DuxServer) runEditSave(c *duxConn, ed DuxEditor, req duxEditReq) {

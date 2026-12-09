@@ -629,6 +629,15 @@ func (f *fakeEditor) GeneratedReveal(handle string) ([]byte, string) {
 	defer f.mu.Unlock()
 	return append([]byte(nil), f.value...), f.revealCode
 }
+func (f *fakeEditor) EditSummary(id string, ch EditChanges) ([]string, string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lastChange = ch
+	if f.saveCode != "" {
+		return nil, f.saveCode
+	}
+	return []string{"summary"}, ""
+}
 func (f *fakeEditor) EditSave(_ context.Context, id, rev string, ch EditChanges) (ExplorerItem, string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -729,5 +738,47 @@ func TestBrokerLockDropsEditSession(t *testing.T) {
 	r.b.Lock()
 	if _, code := r.a.EditSave(context.Background(), r.id, r.rev, EditChanges{SetName: true, Name: "x"}); code != "invalid-request" {
 		t.Fatalf("session survived lock: %q", code)
+	}
+}
+
+func TestEditSummaryLabelsMatchBroker(t *testing.T) {
+	r := newEditRig(t)
+	r.open(t)
+	ch := EditChanges{
+		Password: &EditPassword{Handle: strp(exID3)},
+		SetURIs:  true,
+		URIs: []EditURI{
+			{Index: intp(0), URI: fixtureOrigin + "/login"},
+			{Index: intp(1), URI: fixtureOrigin + "/two", Match: intp(0)},
+		},
+	}
+	labels, code := r.a.EditSummary(r.id, ch)
+	if code != "" {
+		t.Fatalf("EditSummary code %q", code)
+	}
+	want := []string{"password", "URI 2 match type"}
+	if len(labels) != len(want) || labels[0] != want[0] || labels[1] != want[1] {
+		t.Fatalf("labels %v want %v", labels, want)
+	}
+	// A no-op summary says "nothing" and never writes.
+	noop, code := r.a.EditSummary(r.id, EditChanges{SetName: true, Name: "Synthetic account"})
+	if code != "" || len(noop) != 1 || noop[0] != "nothing" {
+		t.Fatalf("no-op summary %v code %q", noop, code)
+	}
+}
+
+func TestDuxEditSummaryOverSocket(t *testing.T) {
+	h := newDuxHarness(t)
+	fe := &fakeEditor{}
+	h.d.SetEditor(fe)
+	c := h.connect()
+	c.send(fmt.Sprintf(`{"version":%q,"type":"edit-summary","id":%q,"itemId":%q,"changes":{"name":"Renamed"}}`, duxVersion, exID1, syntheticItemID))
+	m := c.read()
+	if m["type"] != "edit-summary" {
+		t.Fatalf("edit-summary %v", m)
+	}
+	labels, _ := m["labels"].([]any)
+	if len(labels) != 1 || labels[0] != "summary" {
+		t.Fatalf("labels %v", m["labels"])
 	}
 }

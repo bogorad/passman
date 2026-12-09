@@ -500,6 +500,16 @@ write) and keeps the value under a random handle for the session. The reply is
 {"version":"passman-dux/8","type":"generated-value","id":"<hex>","value":"..."}
 ```
 
+`edit-summary` asks only for the human change labels of a pending save, so the
+summary Dux shows before Confirm is exactly what the approval prompt will say.
+It carries `itemId` and the same `changes` object; the reply is
+`edit-summary` with the label list (`nothing` when no part is a real change).
+
+```json
+{"version":"passman-dux/8","type":"edit-summary","id":"<hex>","itemId":"<UUID>","changes":{"password":{"handle":"<hex>"},"uris":[{"index":1,"uri":"https://paypal.com/","match":3}]}}
+{"version":"passman-dux/8","type":"edit-summary","id":"<hex>","labels":["password","URI 2 match type"]}
+```
+
 `edit-save` carries `itemId`, the base `revisionDate` and `changes`. `changes`
 holds only the changed keys: `name`, `username`, `password`
 (`{"value":...}` or `{"handle":"<hex>"}`), `uris` (the full new list),

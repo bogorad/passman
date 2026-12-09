@@ -415,6 +415,17 @@ check("build edit messages", () => {
   const ch = { name: "x", password: { value: "p" }, uris: [{ uri: "https://a", match: 3 }] };
   assert.deepStrictEqual(plain(L.buildEditSave(id, "u", "r1", ch)),
     { version: "passman-dux/8", type: "edit-save", id, itemId: "u", revisionDate: "r1", changes: ch });
+  assert.deepStrictEqual(plain(L.buildEditSummary(id, "u", ch)),
+    { version: "passman-dux/8", type: "edit-summary", id, itemId: "u", changes: ch });
+});
+
+check("parse edit-summary", () => {
+  assert.deepStrictEqual(plain(L.parseBrokerLine(line({ type: "edit-summary", id, labels: ["password", "URI 2 match type"] }))),
+    { type: "edit-summary", id, labels: ["password", "URI 2 match type"] });
+  assert.deepStrictEqual(plain(L.parseBrokerLine(line({ type: "edit-summary", id, labels: [] }))), { type: "edit-summary", id, labels: [] });
+  assert.strictEqual(L.parseBrokerLine(line({ type: "edit-summary", id })), null);
+  assert.strictEqual(L.parseBrokerLine(line({ type: "edit-summary", id, labels: [1] })), null);
+  assert.strictEqual(L.parseBrokerLine(line({ type: "edit-summary", id, labels: [], extra: 1 })), null);
 });
 
 check("parse edit-form", () => {

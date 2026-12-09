@@ -779,6 +779,19 @@ function parseBrokerLine(line) {
         if (!isId(m.id) || typeof m.value !== "string")
             return null;
         return { type: "generated-value", id: m.id, value: m.value };
+    case "edit-summary": {
+        if (!fieldsAllowed(m, ["version", "type", "id", "labels"], ["version", "type", "id", "labels"]))
+            return null;
+        if (!isId(m.id) || !Array.isArray(m.labels))
+            return null;
+        var labels = [];
+        for (var li = 0; li < m.labels.length; li++) {
+            if (typeof m.labels[li] !== "string" || m.labels[li].length > 128)
+                return null;
+            labels.push(m.labels[li]);
+        }
+        return { type: "edit-summary", id: m.id, labels: labels };
+    }
     case "edit-saved": {
         if (!fieldsAllowed(m, ["version", "type", "id", "itemId", "item"], ["version", "type", "id", "itemId", "item"]))
             return null;
@@ -903,6 +916,10 @@ function buildGenerate(id, length) {
 
 function buildGeneratedReveal(id, handle) {
     return { version: VERSION, type: "generated-reveal", id: id, handle: handle };
+}
+
+function buildEditSummary(id, itemId, changes) {
+    return { version: VERSION, type: "edit-summary", id: id, itemId: itemId, changes: changes };
 }
 
 function buildEditSave(id, itemId, revisionDate, changes) {

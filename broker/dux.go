@@ -505,7 +505,7 @@ func (d *DuxServer) handleLine(c *duxConn, line []byte) bool {
 		}
 		d.startExplorer(c, req)
 		return true
-	case "edit-open", "generate", "generated-reveal", "edit-save", "edit-cancel":
+	case "edit-open", "generate", "generated-reveal", "edit-summary", "edit-save", "edit-cancel":
 		req, ok := parseDuxEditRequest(line)
 		if !ok {
 			return false
