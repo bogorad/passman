@@ -1,2 +1,3 @@
 module qs.Common
 singleton Theme 1.0 Theme.qml
+singleton PopoutMetrics 1.0 PopoutMetrics.qml

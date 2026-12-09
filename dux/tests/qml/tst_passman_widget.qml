@@ -1,5 +1,6 @@
 import QtQuick
 import QtTest
+import qs.Common
 import "../.." as P
 
 // Keyboard and view checks for the real PassmanWidget and its screens with a
@@ -531,7 +532,8 @@ TestCase {
     function test_popout_grows_after_approval() {
         compare(widget.view, "explorer")
         tryVerify(() => widget.popoutHeight > 0)
-        compare(widget.popoutHeight, Math.min(pop.implicitHeight, Math.round(640 * 1.0)))
+        const pad = PopoutMetrics.contentPadding * 2
+        compare(widget.popoutHeight, Math.min(pop.implicitHeight + pad, Math.round(640 * 1.0)))
         daemon.prompt = { id: "0123456789abcdef0123456789abcdef", item: "X", site: "https://x.example", embeddedIn: null, pinRequired: true, overwrite: false, totp: false, jev: false, otp: false }
         daemon.promptSeq++
         tryVerify(() => widget.view === "approve")
@@ -543,7 +545,7 @@ TestCase {
         const line = byName("passmanResult")
         const bottom = line.mapToItem(null, 0, line.height).y
         verify(bottom <= widget.popoutHeight, "result bottom " + bottom + " within " + widget.popoutHeight)
-        compare(widget.popoutHeight, Math.min(pop.implicitHeight, Math.round(640 * 1.0)))
+        compare(widget.popoutHeight, Math.min(pop.implicitHeight + pad, Math.round(640 * 1.0)))
         daemon.prompt = null
         daemon.promptPhase = "idle"
     }
@@ -590,6 +592,36 @@ TestCase {
         screen().promptShownAt = Date.now()
         mouseClick(byName("passmanApprove"))
         tryVerify(() => daemon.calls.some(c => c[0] === "approve"))
+        daemon.prompt = null
+        daemon.promptPhase = "idle"
+    }
+
+    // P2: the panel height must include the popout padding and follow both the
+    // approval result and the notice strip as they appear and disappear.
+    function test_popout_height_includes_strip_and_result() {
+        const pad = PopoutMetrics.contentPadding * 2
+        daemon.prompt = { id: "0123456789abcdef0123456789abcdef", item: "X", site: "https://x.example", embeddedIn: null, pinRequired: true, overwrite: false, totp: false, jev: false, otp: false }
+        daemon.promptSeq++
+        tryVerify(() => widget.view === "approve")
+        daemon.promptPhase = "result"
+        daemon.promptResultText = "Approved"
+        daemon.promptResultOk = true
+        tryVerify(() => byName("passmanResult") !== null && byName("passmanResult").visible)
+
+        daemon.noticeText = "Filled: X"
+        daemon.noticeLevel = "info"
+        tryVerify(() => pop.implicitHeight > 0)
+        const withStrip = pop.implicitHeight
+        verify(widget.popoutHeight >= withStrip + pad, "height " + widget.popoutHeight + " >= " + (withStrip + pad))
+        const line = byName("passmanResult")
+        const bottom = line.mapToItem(null, 0, line.height).y
+        verify(bottom <= widget.popoutHeight, "result bottom " + bottom + " within " + widget.popoutHeight)
+
+        daemon.noticeText = ""
+        tryVerify(() => pop.implicitHeight < withStrip)
+        const without = pop.implicitHeight
+        verify(widget.popoutHeight >= without + pad, "shrunk height " + widget.popoutHeight + " >= " + (without + pad))
+        verify(widget.popoutHeight < withStrip + pad, "height shrinks back with the strip")
         daemon.prompt = null
         daemon.promptPhase = "idle"
     }

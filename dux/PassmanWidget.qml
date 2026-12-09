@@ -52,9 +52,13 @@ PluginComponent {
     popoutContent: popup
     popoutWidth: Math.round(480 * Theme.fontScale)
     // Follow the content height so the panel grows on every screen (and after
-    // "Approved"), capped so a very tall screen scrolls inside instead.
+    // "Approved" or a notice strip), capped so a very tall screen scrolls
+    // inside instead. Dux places the plugin content inside
+    // PopoutMetrics.contentPadding, so the panel must reserve it too or the
+    // last line (the result) is drawn below the background.
+    readonly property real popoutPadding: PopoutMetrics.contentPadding * 2
     property real contentHeight: 0
-    popoutHeight: Math.min(root.contentHeight, Math.max(0, Math.round(640 * Theme.fontScale)))
+    popoutHeight: Math.min(root.contentHeight + root.popoutPadding, Math.max(0, Math.round(640 * Theme.fontScale)))
 
     function unlockVault() {
         root.daemon?.unlockVault();
