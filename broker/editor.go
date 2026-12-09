@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"unicode/utf8"
 )
@@ -35,8 +36,15 @@ type editSession struct {
 	raw          []byte
 	origURIs     []EditURI
 	folders      map[string]string // folder id to name
+	foldersOK    bool              // false when `rbw folder list` failed
 	handles      map[string][]byte // generated passwords, cleared on drop
 	order        []string
+	// Non-secret originals for no-op detection.
+	origName     string
+	origUsername *string
+	origNotes    *string
+	origFolderID *string
+	origFields   []EditFormField
 }
 
 type editAdapter struct {
@@ -95,33 +103,35 @@ func (a *editAdapter) editErrCode(ctx context.Context, err error) string {
 // editItemDoc decodes only the non-secret fields that the form needs. The raw
 // document is kept separately in full.
 type editItemDoc struct {
-	ID           string            `json:"id"`
-	Type         int               `json:"type"`
-	Name         *string           `json:"name"`
-	FolderID     *string           `json:"folderId"`
-	RevisionDate *string           `json:"revisionDate"`
-	Notes        *string           `json:"notes"`
-	Reprompt     int               `json:"reprompt"`
-	Edit         *bool             `json:"edit"`
-	Fields       []editItemField   `json:"fields"`
-	Login        *editItemLogin    `json:"login"`
+	ID           string          `json:"id"`
+	Type         int             `json:"type"`
+	Name         *string         `json:"name"`
+	FolderID     *string         `json:"folderId"`
+	RevisionDate *string         `json:"revisionDate"`
+	Notes        *string         `json:"notes"`
+	Reprompt     int             `json:"reprompt"`
+	Edit         *bool           `json:"edit"`
+	Fields       []editItemField `json:"fields"`
+	Login        *editItemLogin  `json:"login"`
 }
 
 type editItemField struct {
-	Name  *string `json:"name"`
-	Value *string `json:"value"`
-	Type  *int    `json:"type"`
+	Name  *string         `json:"name"`
+	Value json.RawMessage `json:"value"`
+	Type  *int            `json:"type"`
 }
 
 type editItemLogin struct {
-	Username *string `json:"username"`
-	Password *string `json:"password"`
-	TOTP     *string `json:"totp"`
-	HasTotp  *bool   `json:"hasTotp"`
-	URIs     []struct {
-		URI   *string `json:"uri"`
-		Match *int    `json:"match"`
-	} `json:"uris"`
+	Username *string         `json:"username"`
+	Password json.RawMessage `json:"password"`
+	TOTP     json.RawMessage `json:"totp"`
+	HasTotp  *bool           `json:"hasTotp"`
+	URIs     []editItemURI   `json:"uris"`
+}
+
+type editItemURI struct {
+	URI   *string `json:"uri"`
+	Match *int    `json:"match"`
 }
 
 func fieldTypeName(t int) (string, bool) {
@@ -136,6 +146,31 @@ func fieldTypeName(t int) (string, bool) {
 	return "", false
 }
 
+// rawEmpty reports a nil, JSON null or empty JSON string value. It never turns
+// a secret into a Go string.
+func rawEmpty(raw json.RawMessage) bool {
+	if len(raw) == 0 || jsonIsNull(raw) {
+		return true
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s == ""
+	}
+	return false
+}
+
+// rawString decodes a non-secret string value; null becomes "".
+func rawString(raw json.RawMessage) string {
+	if len(raw) == 0 || jsonIsNull(raw) {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	return ""
+}
+
 // buildForm turns the full item JSON into the non-secret form. It returns a
 // wire code on refusal.
 func buildForm(raw []byte) (DuxEditForm, []EditURI, string) {
@@ -145,6 +180,9 @@ func buildForm(raw []byte) (DuxEditForm, []EditURI, string) {
 	}
 	if doc.Reprompt != 0 {
 		return DuxEditForm{}, nil, "reprompt-required"
+	}
+	if doc.Edit != nil && !*doc.Edit {
+		return DuxEditForm{}, nil, "not-editable"
 	}
 	var typ string
 	switch doc.Type {
@@ -166,37 +204,47 @@ func buildForm(raw []byte) (DuxEditForm, []EditURI, string) {
 	form.Notes = doc.Notes
 	if typ == "login" && doc.Login != nil {
 		form.Username = doc.Login.Username
-		if doc.Login.Password != nil && *doc.Login.Password != "" {
-			form.HasPassword = true
-		}
-		for _, u := range doc.Login.URIs {
-			if u.URI == nil || len(*u.URI) > editMaxURI || !validEditText(*u.URI, editMaxURI, false) {
-				continue
+		form.HasPassword = !rawEmpty(doc.Login.Password)
+		for i := range doc.Login.URIs {
+			u := doc.Login.URIs[i]
+			idx := i
+			e := EditURI{Index: &idx}
+			if u.URI != nil && len(*u.URI) <= editMaxURI && validEditText(*u.URI, editMaxURI, false) &&
+				(u.Match == nil || (*u.Match >= 0 && *u.Match <= 5)) {
+				e.URI = *u.URI
+				e.Match = u.Match
+			} else {
+				// Cannot be shown safely: keep it read-only and unchanged.
+				e.ReadOnly = true
 			}
-			if u.Match != nil && (*u.Match < 0 || *u.Match > 5) {
-				continue
-			}
-			form.URIs = append(form.URIs, EditURI{URI: *u.URI, Match: u.Match})
+			form.URIs = append(form.URIs, e)
 		}
 	}
-	for i, f := range doc.Fields {
-		t := 0
-		if f.Type != nil {
-			t = *f.Type
-		}
-		name, ok := fieldTypeName(t)
-		if !ok {
-			continue // linked or unknown fields stay read-only and are not shown
-		}
-		ff := EditFormField{Index: i, Name: f.Name, Type: name}
-		if t == 1 {
-			ff.HasValue = f.Value != nil && *f.Value != ""
-		} else if f.Value != nil {
-			v := *f.Value
+	for i := range doc.Fields {
+		f := doc.Fields[i]
+		ff := EditFormField{Index: i, Name: f.Name}
+		switch {
+		case f.Type == nil:
+			// A null type shows as text and keeps its stored value unless edited.
+			ff.Type = "text"
+			ff.FixedType = true
+			v := rawString(f.Value)
 			ff.Value = &v
-		} else {
-			empty := ""
-			ff.Value = &empty
+		case *f.Type == 0:
+			ff.Type = "text"
+			v := rawString(f.Value)
+			ff.Value = &v
+		case *f.Type == 1:
+			ff.Type = "hidden"
+			ff.HasValue = !rawEmpty(f.Value)
+		case *f.Type == 2:
+			ff.Type = "boolean"
+			v := rawString(f.Value)
+			ff.Value = &v
+		default:
+			// Linked or unknown fields are kept in place and never edited.
+			ff.Type = "text"
+			ff.ReadOnly = true
 		}
 		form.Fields = append(form.Fields, ff)
 	}
@@ -249,6 +297,27 @@ func (a *editAdapter) EditOpen(ctx context.Context, itemID string) (DuxEditForm,
 		clear(raw)
 		return DuxEditForm{}, code
 	}
+	// An item without a revisionDate (an older server) gets one sync and one
+	// re-read; if it still has none, refuse so the caller reloads.
+	if form.RevisionDate == "" {
+		clear(raw)
+		if sb, ok := a.b.backend.(syncBackend); ok {
+			_ = sb.Sync(ctx)
+		}
+		raw, err = r.ItemGet(ctx, itemID)
+		if err != nil {
+			return DuxEditForm{}, a.editErrCode(ctx, err)
+		}
+		form, origURIs, code = buildForm(raw)
+		if code != "" {
+			clear(raw)
+			return DuxEditForm{}, code
+		}
+		if form.RevisionDate == "" {
+			clear(raw)
+			return DuxEditForm{}, "conflict-reload"
+		}
+	}
 	if form.ItemID == "" {
 		form.ItemID = itemID
 	}
@@ -258,11 +327,27 @@ func (a *editAdapter) EditOpen(ctx context.Context, itemID string) (DuxEditForm,
 	}
 	folders, byID := a.readFolders(ctx, r)
 	form.Folders = folders
+	form.FolderListFailed = folders == nil && byID == nil
 	a.mu.Lock()
 	a.dropSessLocked()
-	a.sess = &editSession{itemID: itemID, name: form.Name, typ: form.Type, revisionDate: form.RevisionDate, raw: raw, origURIs: origURIs, folders: byID, handles: map[string][]byte{}}
+	a.sess = &editSession{
+		itemID: itemID, name: form.Name, typ: form.Type, revisionDate: form.RevisionDate,
+		raw: raw, origURIs: origURIs, folders: byID, foldersOK: byID != nil,
+		handles:  map[string][]byte{},
+		origName: form.Name, origUsername: copyStringPtr(form.Username),
+		origNotes: copyStringPtr(form.Notes), origFolderID: copyStringPtr(form.FolderID),
+		origFields: append([]EditFormField(nil), form.Fields...),
+	}
 	a.mu.Unlock()
 	return form, ""
+}
+
+func copyStringPtr(p *string) *string {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
 }
 
 func (a *editAdapter) Generate(ctx context.Context, length int) (string, string) {
@@ -323,13 +408,16 @@ func (a *editAdapter) GeneratedReveal(handle string) ([]byte, string) {
 }
 
 // validEditText checks the byte bound and rejects control characters except a
-// newline where allowed.
+// tab in any text and a newline or carriage return in notes.
 func validEditText(s string, max int, allowNewline bool) bool {
 	if len(s) > max || !utf8.ValidString(s) {
 		return false
 	}
 	for _, r := range s {
-		if r == '\n' && allowNewline {
+		if r == '\t' {
+			continue
+		}
+		if allowNewline && (r == '\n' || r == '\r') {
 			continue
 		}
 		if r < 0x20 || r == 0x7f {
@@ -337,6 +425,22 @@ func validEditText(s string, max int, allowNewline bool) bool {
 		}
 	}
 	return true
+}
+
+// validURI follows Bitwarden: http, https or androidapp schemes, or a
+// scheme-less host. A space or a foreign scheme is refused.
+func validURI(u string) bool {
+	if u == "" || len(u) > editMaxURI || !validEditText(u, editMaxURI, false) {
+		return false
+	}
+	if i := strings.Index(u, "://"); i >= 0 {
+		switch strings.ToLower(u[:i]) {
+		case "http", "https", "androidapp":
+			return true
+		}
+		return false
+	}
+	return !strings.ContainsAny(u, " \t")
 }
 
 // validateChanges checks the byte lengths and that the parts fit the item type.
@@ -364,7 +468,10 @@ func validateChanges(ch EditChanges, typ string) string {
 			return "invalid-request"
 		}
 		for _, u := range ch.URIs {
-			if !validEditText(u.URI, editMaxURI, false) || (u.Match != nil && (*u.Match < 0 || *u.Match > 5)) {
+			if u.Keep != nil {
+				continue
+			}
+			if !validURI(u.URI) || (u.Match != nil && (*u.Match < 0 || *u.Match > 5)) {
 				return "invalid-request"
 			}
 		}
@@ -375,6 +482,9 @@ func validateChanges(ch EditChanges, typ string) string {
 		}
 		for _, f := range ch.Fields {
 			if f.Keep != nil {
+				if f.HasName && !validEditText(f.Name, editMaxFieldName, false) {
+					return "invalid-request"
+				}
 				continue
 			}
 			if !validEditText(f.Name, editMaxFieldName, false) || !validEditText(f.Value, editMaxFieldValue, false) {
@@ -422,6 +532,124 @@ func itoaSmall(n int) string {
 }
 
 // changeLabels builds the approval prompt change list.
+func ptrEq(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
+}
+
+func ptrVal(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+// normNotes collapses CRLF and lone CR to LF so a line-end change is no change.
+func normNotes(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	return strings.ReplaceAll(s, "\r", "\n")
+}
+
+// effectiveURI resolves a keep entry to the stored uri and match.
+func effectiveURI(sess *editSession, u EditURI) (string, *int) {
+	if u.Keep != nil {
+		i := *u.Keep
+		if i >= 0 && i < len(sess.origURIs) {
+			return sess.origURIs[i].URI, sess.origURIs[i].Match
+		}
+	}
+	return u.URI, u.Match
+}
+
+func sameURIList(sess *editSession, next []EditURI) bool {
+	if len(next) != len(sess.origURIs) {
+		return false
+	}
+	for i := range next {
+		uri, m := effectiveURI(sess, next[i])
+		if uri != sess.origURIs[i].URI || !sameMatch(m, sess.origURIs[i].Match) {
+			return false
+		}
+	}
+	return true
+}
+
+// fieldsNoop is true when every entry keeps the same original field, in order,
+// without a rename.
+func fieldsNoop(sess *editSession, changes []EditField) bool {
+	if len(changes) != len(sess.origFields) {
+		return false
+	}
+	for i, f := range changes {
+		if f.Keep == nil || *f.Keep != i || i >= len(sess.origFields) {
+			return false
+		}
+		if f.HasName {
+			orig := sess.origFields[i].Name
+			if orig == nil || *orig != f.Name {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// prepareChanges drops empty new URIs, checks the folder against the session
+// list, and strips the parts that are no real change. It returns "nothing-changed"
+// when no part remains.
+func prepareChanges(sess *editSession, ch EditChanges) (EditChanges, string) {
+	if ch.SetFolder {
+		if ch.FolderID != nil {
+			if !sess.foldersOK {
+				return ch, "invalid-request"
+			}
+			if _, ok := sess.folders[*ch.FolderID]; !ok {
+				return ch, "invalid-request"
+			}
+		}
+		if ptrEq(ch.FolderID, sess.origFolderID) {
+			ch.SetFolder = false
+		}
+	}
+	if ch.SetURIs {
+		clean := make([]EditURI, 0, len(ch.URIs))
+		for _, u := range ch.URIs {
+			if u.Keep == nil && u.URI == "" {
+				continue // drop an empty URI
+			}
+			if u.Keep != nil && (*u.Keep < 0 || *u.Keep >= len(sess.origURIs)) {
+				return ch, "invalid-request"
+			}
+			if u.Index != nil && (*u.Index < 0 || *u.Index >= len(sess.origURIs)) {
+				return ch, "invalid-request"
+			}
+			clean = append(clean, u)
+		}
+		ch.URIs = clean
+		if sameURIList(sess, ch.URIs) {
+			ch.SetURIs = false
+		}
+	}
+	if ch.SetName && ch.Name == sess.origName {
+		ch.SetName = false
+	}
+	if ch.SetUsername && ptrEq(&ch.Username, sess.origUsername) {
+		ch.SetUsername = false
+	}
+	if ch.SetNotes && normNotes(ch.Notes) == normNotes(ptrVal(sess.origNotes)) {
+		ch.SetNotes = false
+	}
+	if ch.SetFields && fieldsNoop(sess, ch.Fields) {
+		ch.SetFields = false
+	}
+	if !ch.SetName && !ch.SetUsername && ch.Password == nil && !ch.SetURIs && !ch.SetFolder && !ch.SetNotes && !ch.SetFields {
+		return ch, "nothing-changed"
+	}
+	return ch, ""
+}
+
 func changeLabels(sess *editSession, ch EditChanges) []string {
 	labels := []string{}
 	if ch.SetName {
@@ -470,10 +698,16 @@ func (a *editAdapter) EditSave(ctx context.Context, itemID, revisionDate string,
 	if sess == nil || sess.itemID != itemID {
 		return ExplorerItem{}, "invalid-request"
 	}
-	if revisionDate != sess.revisionDate {
+	// An empty or wrong revision is a stale base, never a protocol error.
+	if revisionDate == "" || revisionDate != sess.revisionDate {
+		a.syncOnce(ctx)
 		return ExplorerItem{}, "conflict"
 	}
 	if code := validateChanges(changes, sess.typ); code != "" {
+		return ExplorerItem{}, code
+	}
+	changes, code := prepareChanges(sess, changes)
+	if code != "" {
 		return ExplorerItem{}, code
 	}
 	var pw []byte
@@ -521,6 +755,7 @@ func (a *editAdapter) EditSave(ctx context.Context, itemID, revisionDate string,
 	freshRev, ok := itemRevision(fresh)
 	if !ok || freshRev != revisionDate {
 		clear(fresh)
+		a.syncOnce(ctx)
 		return ExplorerItem{}, "conflict"
 	}
 	applied, code := applyChanges(fresh, changes, pw, sess.typ)
@@ -532,10 +767,8 @@ func (a *editAdapter) EditSave(ctx context.Context, itemID, revisionDate string,
 	clear(out)
 	if err != nil {
 		code := a.editWriteCode(ctx, err)
-		if code == "conflict-reload" {
-			if sb, ok := a.b.backend.(syncBackend); ok {
-				_ = sb.Sync(ctx)
-			}
+		if code == "conflict-reload" || code == "conflict" {
+			a.syncOnce(ctx)
 		}
 		if code == "saved-with-warning" {
 			clear(applied)
@@ -574,6 +807,13 @@ func editApprovalCode(code string) string {
 		return "busy"
 	}
 	return code
+}
+
+// syncOnce runs rbw sync once so a reload after a conflict reads fresh data.
+func (a *editAdapter) syncOnce(ctx context.Context) {
+	if sb, ok := a.b.backend.(syncBackend); ok {
+		_ = sb.Sync(ctx)
+	}
 }
 
 // editWriteCode maps a failed `rbw item edit` to a wire code. local_state is a
@@ -656,9 +896,36 @@ func applyChanges(fresh []byte, ch EditChanges, pw []byte, typ string) ([]byte, 
 			}
 		}
 		if ch.SetURIs {
-			uris := make([]map[string]json.RawMessage, 0, len(ch.URIs))
+			var freshURIs []json.RawMessage
+			if raw, has := login["uris"]; has && !jsonIsNull(raw) {
+				if json.Unmarshal(raw, &freshURIs) != nil {
+					return nil, "unavailable"
+				}
+			}
+			uris := make([]json.RawMessage, 0, len(ch.URIs))
 			for _, u := range ch.URIs {
-				m := map[string]json.RawMessage{}
+				if u.Keep != nil {
+					i := *u.Keep
+					if i < 0 || i >= len(freshURIs) {
+						return nil, "invalid-request"
+					}
+					uris = append(uris, freshURIs[i])
+					continue
+				}
+				// Merge uri and match into the stored URI object so its other
+				// keys (uriChecksum and any the server adds) survive.
+				var m map[string]json.RawMessage
+				if u.Index != nil {
+					i := *u.Index
+					if i < 0 || i >= len(freshURIs) {
+						return nil, "invalid-request"
+					}
+					if json.Unmarshal(freshURIs[i], &m) != nil || m == nil {
+						return nil, "unavailable"
+					}
+				} else {
+					m = map[string]json.RawMessage{}
+				}
 				raw, _ := json.Marshal(u.URI)
 				m["uri"] = raw
 				if u.Match != nil {
@@ -667,7 +934,8 @@ func applyChanges(fresh []byte, ch EditChanges, pw []byte, typ string) ([]byte, 
 				} else {
 					m["match"] = json.RawMessage("null")
 				}
-				uris = append(uris, m)
+				b, _ := json.Marshal(m)
+				uris = append(uris, b)
 			}
 			loginRaw, _ := json.Marshal(uris)
 			login["uris"] = loginRaw
@@ -702,8 +970,11 @@ type fieldType struct {
 
 func editableField(raw json.RawMessage) bool {
 	var ft fieldType
-	if json.Unmarshal(raw, &ft) != nil || ft.Type == nil {
+	if json.Unmarshal(raw, &ft) != nil {
 		return false
+	}
+	if ft.Type == nil {
+		return true // a null type is editable text, so it can be removed
 	}
 	_, ok := fieldTypeName(*ft.Type)
 	return ok
@@ -719,7 +990,19 @@ func applyFields(orig []json.RawMessage, changes []EditField) ([]json.RawMessage
 				return nil, "invalid-request"
 			}
 			used[i] = true
-			out = append(out, orig[i])
+			if !f.HasName {
+				out = append(out, orig[i])
+				continue
+			}
+			// Rename in place, keeping the stored value, type and other keys.
+			var m map[string]json.RawMessage
+			if json.Unmarshal(orig[i], &m) != nil || m == nil {
+				return nil, "unavailable"
+			}
+			name, _ := json.Marshal(f.Name)
+			m["name"] = name
+			raw, _ := json.Marshal(m)
+			out = append(out, raw)
 			continue
 		}
 		typ := 0
@@ -749,7 +1032,7 @@ func applyFields(orig []json.RawMessage, changes []EditField) ([]json.RawMessage
 		if editableField(raw) {
 			continue // an editable field that the new list dropped is removed
 		}
-		out = append(out, raw) // linked or unknown fields are kept
+		out = append(out, raw) // a linked or unknown field missing from the list is kept
 	}
 	if len(out) > editMaxFields {
 		return nil, "invalid-request"
@@ -766,10 +1049,10 @@ func (a *editAdapter) buildRow(applied []byte, sess *editSession) (ExplorerItem,
 		Name     *string `json:"name"`
 		FolderID *string `json:"folderId"`
 		Login    *struct {
-			Username *string `json:"username"`
-			Password *string `json:"password"`
-			HasTotp  *bool   `json:"hasTotp"`
-			TOTP     *string `json:"totp"`
+			Username *string         `json:"username"`
+			Password json.RawMessage `json:"password"`
+			HasTotp  *bool           `json:"hasTotp"`
+			TOTP     json.RawMessage `json:"totp"`
 			URIs     []struct {
 				URI *string `json:"uri"`
 			} `json:"uris"`
@@ -795,9 +1078,9 @@ func (a *editAdapter) buildRow(applied []byte, sess *editSession) (ExplorerItem,
 	}
 	if doc.Login != nil {
 		row.User = doc.Login.Username
-		row.HasPassword = doc.Login.Password != nil && *doc.Login.Password != ""
+		row.HasPassword = !rawEmpty(doc.Login.Password)
 		row.HasTotp = doc.Login.HasTotp != nil && *doc.Login.HasTotp
-		if !row.HasTotp && doc.Login.TOTP != nil && *doc.Login.TOTP != "" {
+		if !row.HasTotp && !rawEmpty(doc.Login.TOTP) {
 			row.HasTotp = true
 		}
 		for _, u := range doc.Login.URIs {

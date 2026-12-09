@@ -461,9 +461,33 @@ check("prompt carries kind and changes", () => {
 check("edit error text and changes text", () => {
   assert.strictEqual(L.errorText("conflict"), "The item changed elsewhere. Reload it.");
   assert.strictEqual(L.errorText("not-editable"), "This item cannot be edited here.");
+  assert.strictEqual(L.errorText("nothing-changed"), "No changes to save.");
   assert.strictEqual(L.changesText(["password", "name"]), "Changes: password, name");
   assert.strictEqual(L.changesText([]), "No changes");
   assert.strictEqual(L.matchLabel(3), "Exact");
   assert.strictEqual(L.matchLabel(null), "Default");
+});
+
+check("edit-form carries URI index/readOnly, field readOnly/fixedType and folderListFailed", () => {
+  const m = L.parseBrokerLine(line({ type: "edit-form", id, itemId: "u", revisionDate: "r1", itemType: "login",
+    name: "P", username: "me",
+    uris: [{ uri: "https://a", match: 3, index: 4 }, { uri: "", index: 5, readOnly: true }],
+    notes: null, folderId: null, folderListFailed: true,
+    folders: [{ id: "f", name: "Work" }],
+    fields: [{ index: 0, name: "PIN", type: "hidden", hasValue: true, readOnly: true },
+             { index: 1, name: "Null", type: "text", value: "v", hasValue: true, fixedType: true }],
+    hasPassword: true }));
+  assert.strictEqual(m.uris[0].index, 4);
+  assert.strictEqual(m.uris[1].readOnly, true);
+  assert.strictEqual(m.uris[1].index, 5);
+  assert.strictEqual(m.fields[0].readOnly, true);
+  assert.strictEqual(m.fields[1].fixedType, true);
+  assert.strictEqual(m.folderListFailed, true);
+  // A URI index must be a non-negative integer.
+  assert.strictEqual(L.parseBrokerLine(line({ type: "edit-form", id, itemId: "u", revisionDate: "r1", itemType: "login",
+    name: "P", uris: [{ uri: "https://a", index: -1 }], notes: null, folderId: null, folders: [], fields: [], hasPassword: false })), null);
+  // readOnly must be a boolean.
+  assert.strictEqual(L.parseBrokerLine(line({ type: "edit-form", id, itemId: "u", revisionDate: "r1", itemType: "login",
+    name: "P", uris: [{ uri: "https://a", readOnly: "yes" }], notes: null, folderId: null, folders: [], fields: [], hasPassword: false })), null);
 });
 console.log(count + " checks passed");

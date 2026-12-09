@@ -79,6 +79,7 @@ TestCase {
         property string editGeneratedHandle: ""
         property string editGeneratedValue: ""
         property string editSaveId: ""
+        property var editRestore: null
 
         signal promptArrived
         signal closeRequested
@@ -121,6 +122,7 @@ TestCase {
             editGeneratedHandle = ""
             editGeneratedValue = ""
             editSaveId = ""
+            editRestore = null
             explorerItems = [
                 { id: "a", type: "login", name: "Alpha", user: "ua", folder: "Work", uris: ["https://a.example", "https://a2.example"], hintMatch: true, hasPassword: true, hasTotp: true },
                 { id: "b", type: "login", name: "Beta", user: "ub", folder: null, uris: [], hasPassword: true, hasTotp: false },
@@ -172,6 +174,7 @@ TestCase {
         function cancelEdit() { calls = calls.concat([["cancelEdit"]]); editing = false; editorForm = null }
         function generatePassword(len) { calls = calls.concat([["generate", len]]) }
         function revealGenerated() { calls = calls.concat([["revealGenerated"]]) }
+        function saveEditState(snapshot) { editRestore = snapshot }
     }
 
     P.PassmanWidget {
@@ -925,6 +928,159 @@ TestCase {
         }
         collect(byName("passmanEditSummary"))
         verify(texts.some(t => t.indexOf("name") >= 0))
+        daemon.editing = false
+        daemon.editorForm = null
+    }
+
+    // Fix 2: Generate keeps the password as {handle} in the changes and the
+    // show button asks the service to reveal it while it is still empty.
+    function test_edit_generate_handle_in_changes() {
+        openEdit()
+        mouseClick(byName("passmanEditGenerate"))
+        verify(daemon.calls.some(c => c[0] === "generate" && c[1] === 20))
+        daemon.editGeneratedHandle = "0123456789abcdef0123456789abcdef"
+        tryVerify(() => screen().passwordHandled === true)
+        // The value is still empty, so the show button asks for a reveal.
+        mouseClick(byName("passmanEditShow"))
+        verify(daemon.calls.some(c => c[0] === "revealGenerated"))
+        const editRoot = screen()
+        editRoot.save()
+        tryVerify(() => byName("passmanEditSummary").visible)
+        editRoot.confirm()
+        const calls = daemon.calls.filter(c => c[0] === "confirmEdit")
+        compare(calls.length, 1)
+        compare(calls[0][1].password.handle, "0123456789abcdef0123456789abcdef")
+        daemon.editing = false
+        daemon.editorForm = null
+    }
+
+    // Fix 4: the match-type button walks the full cycle and the label follows.
+    function test_edit_match_cycle_labels() {
+        openEdit()
+        const want = ["Default", "Base domain", "Host", "Starts with", "Exact", "Regular expression", "Never", "Default"]
+        compare(byName("passmanEditMatch0").text, want[0])
+        for (let i = 1; i < want.length; i++) {
+            byName("passmanEditMatch0").clicked()
+            wait(0)
+            compare(byName("passmanEditMatch0").text, want[i])
+        }
+        daemon.editing = false
+        daemon.editorForm = null
+    }
+
+    // Fix 5: the field-type button cycles and a hidden field masks its value.
+    function test_edit_field_type_cycle_masks_hidden() {
+        daemon.editorForm = { itemId: "a", revisionDate: "r1", itemType: "login", name: "Alpha", username: "ua",
+            uris: [], notes: null, folderId: null, folders: [],
+            fields: [{ index: 0, name: "Code", type: "text", value: "abc", hasValue: true }], hasPassword: true }
+        daemon.editing = true
+        tryVerify(() => byName("passmanEditFieldType0") !== null)
+        const typeBtn = byName("passmanEditFieldType0")
+        compare(typeBtn.text, "Text")
+        compare(byName("passmanEditFieldValue0").echoMode, TextInput.Normal)
+        typeBtn.clicked()
+        wait(0)
+        compare(byName("passmanEditFieldType0").text, "Hidden")
+        compare(byName("passmanEditFieldValue0").echoMode, TextInput.Password)
+        byName("passmanEditFieldType0").clicked()
+        wait(0)
+        compare(byName("passmanEditFieldType0").text, "Boolean")
+        byName("passmanEditFieldType0").clicked()
+        wait(0)
+        compare(byName("passmanEditFieldType0").text, "Text")
+        daemon.editing = false
+        daemon.editorForm = null
+    }
+
+    // Fix 6: renaming a kept (hidden) field sends {keep, name}, not a value.
+    function test_edit_hidden_rename_in_changes() {
+        openEdit()
+        const editRoot = screen()
+        editRoot.setField(0, "name", "PIN2")
+        tryVerify(() => byName("passmanEditSave").enabled)
+        editRoot.save()
+        tryVerify(() => byName("passmanEditSummary").visible)
+        editRoot.confirm()
+        const calls = daemon.calls.filter(c => c[0] === "confirmEdit")
+        compare(calls.length, 1)
+        const fields = calls[0][1].fields
+        verify(fields !== undefined)
+        compare(fields[0].keep, 0)
+        compare(fields[0].name, "PIN2")
+        verify(fields[0].value === undefined, "a kept field sends no value")
+        daemon.editing = false
+        daemon.editorForm = null
+    }
+
+    // Fix 8: a wrong PIN brings back the form with the typed edits.
+    function test_edit_form_survives_wrong_pin() {
+        openEdit()
+        const editRoot = screen()
+        byName("passmanEditName").text = "Renamed"
+        editRoot.save()
+        tryVerify(() => byName("passmanEditSummary").visible)
+        editRoot.confirm()
+        tryVerify(() => daemon.editRestore !== null)
+        // The broker sends the edit prompt; the approval screen replaces the
+        // form.
+        daemon.prompt = { id: "0123456789abcdef0123456789abcdef", item: "Alpha", site: "", embeddedIn: null,
+            pinRequired: true, overwrite: false, totp: false, jev: false, otp: false, kind: "edit", changes: ["name"] }
+        daemon.promptSeq++
+        tryVerify(() => widget.view === "approve")
+        // A wrong PIN ends the prompt; the form comes back with the edits.
+        daemon.prompt = null
+        daemon.promptPhase = "idle"
+        daemon.editSaveId = ""
+        daemon.editError = "Wrong PIN."
+        tryVerify(() => widget.view === "edit")
+        tryVerify(() => byName("passmanEditName") !== null)
+        compare(byName("passmanEditName").text, "Renamed")
+        daemon.editing = false
+        daemon.editorForm = null
+        daemon.editError = ""
+    }
+
+    // Fix 13: after an error the Confirm button is enabled again.
+    function test_edit_confirm_reenabled_after_error() {
+        openEdit()
+        const editRoot = screen()
+        byName("passmanEditName").text = "Renamed"
+        editRoot.save()
+        tryVerify(() => byName("passmanEditConfirm").enabled)
+        daemon.editSaveId = "s1"
+        tryVerify(() => !byName("passmanEditConfirm").enabled)
+        daemon.editSaveId = ""
+        daemon.editError = "The server refused this edit."
+        tryVerify(() => byName("passmanEditConfirm").enabled)
+        daemon.editing = false
+        daemon.editorForm = null
+        daemon.editError = ""
+    }
+
+    // Fix 15: Save is disabled until there is a real change.
+    function test_edit_save_disabled_when_clean() {
+        openEdit()
+        compare(byName("passmanEditSave").enabled, false)
+        byName("passmanEditName").text = "Renamed"
+        tryVerify(() => byName("passmanEditSave").enabled)
+        daemon.editing = false
+        daemon.editorForm = null
+    }
+
+    // Fix 7: an over-limit save is refused in the form before it is sent.
+    function test_edit_too_large_note() {
+        openEdit()
+        const editRoot = screen()
+        let big = ""
+        for (let i = 0; i < 300000; i++)
+            big += "x"
+        byName("passmanEditNotes").text = big
+        editRoot.save()
+        tryVerify(() => byName("passmanEditSummary").visible)
+        editRoot.confirm()
+        compare(editRoot.localError, "Too large to save.")
+        verify(byName("passmanEditError").visible)
+        compare(daemon.calls.filter(c => c[0] === "confirmEdit").length, 0)
         daemon.editing = false
         daemon.editorForm = null
     }

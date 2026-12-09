@@ -127,6 +127,27 @@ chk "conflict: item unchanged" "e2e-conflict-second" "$(jq -r '.name' <<<"$cur")
 rb sync >/dev/null || true
 wid=$(rb item list | jq -r '.[]|select(.name=="webvault-e2e-item")|.id' | head -n 1)
 if [[ -n $wid ]]; then pass "web item: found in the vault"; else fail "web item: not found"; exit 1; fi
+
+# ---------- broker apply path ----------
+# Drive the broker's real edit builder/merge (buildForm, prepareChanges,
+# applyChanges) through the guarded wrapper: change the web item's username and
+# URI 2 match type with `rbw item edit`, then prove every other URI key
+# (uriChecksum), the custom fields and the favorite flag survive. The username
+# is put back, so the web-vault check below still sees the original username and
+# proves the item key, decryption, URIs, field and favorite after this edit.
+blog="$T/tmp/broker-e2e.log"
+if (
+  cd "$REPO_ROOT/broker" &&
+  PASSMAN_SPINO_RBW="$RB" PASSMAN_SPINO_ITEM="$wid" \
+    go test -run '^TestSpinoBrokerEdit$' -count=1 -v .
+) >"$blog" 2>&1; then
+  grep -E '^PASS  broker apply:' "$blog" || true
+  pass "broker apply: real rbw-ng edit kept URI keys, fields and favorite"
+else
+  sed -n '1,80p' "$blog" >&2 || true
+  fail "broker apply: real rbw-ng edit"
+fi
+
 printf '%s' 'WebEdited-789!' >"$T/tmp/web-newpass"
 chmod 600 "$T/tmp/web-newpass"
 wjson=$(rb item get "$wid")

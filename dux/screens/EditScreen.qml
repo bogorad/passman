@@ -25,6 +25,9 @@ FocusScope {
     signal cancelRequested()
     signal generateRequested(int length)
     signal revealGeneratedRequested()
+    // The live form state, handed to the service so it survives the approval
+    // screen (a conflict, a wrong PIN or a deny must not lose the edits).
+    signal stateSaved(var snapshot)
 
     property string phase: "form" // form | summary
     property bool showPassword: false
@@ -36,8 +39,15 @@ FocusScope {
 
     property var urisModel: []
     property var fieldsModel: []
+    // The parsed form's original URIs and fields by their broker index.
+    property var origUrisByIdx: ({})
+    property var origFieldsByIdx: ({})
     property string selectedFolderId: ""
     property bool passwordHandled: false // true when Generate gave a handle
+    // A form state restored from the service after the approval screen.
+    property var restore: null
+    // A local, client-side error (for example a save over the line limit).
+    property string localError: ""
     property bool nameTouched: false
     property bool userTouched: false
     property bool notesTouched: false
@@ -52,12 +62,26 @@ FocusScope {
     onFormChanged: root.reset()
     Component.onCompleted: root.reset()
 
+    // A generated password arrives as a handle (no value yet): mark it as the
+    // new password so a save sends {handle}.
+    onGeneratedHandleChanged: {
+        if (root.generatedHandle !== "")
+            root.passwordHandled = true;
+    }
+
+    // The restore snapshot only applies to this item's form.
+    function useRestore() {
+        const r = root.restore;
+        return r !== null && root.form !== null && r.itemId === root.form.itemId && Array.isArray(r.uris) && Array.isArray(r.fields);
+    }
+
     function reset() {
         root.phase = "form";
         root.discardAsk = false;
         root.showPassword = false;
         root.showGenerated = false;
         root.passwordHandled = false;
+        root.localError = "";
         root.nameTouched = false;
         root.userTouched = false;
         root.notesTouched = false;
@@ -65,17 +89,48 @@ FocusScope {
         if (root.form === null) {
             root.urisModel = [];
             root.fieldsModel = [];
+            root.origUrisByIdx = ({});
+            root.origFieldsByIdx = ({});
             root.selectedFolderId = "";
             return;
         }
-        let uris = [];
+        let byU = {};
         for (let i = 0; i < root.form.uris.length; i++)
-            uris.push({ uri: root.form.uris[i].uri, match: root.form.uris[i].match });
+            byU[root.entryIndex(root.form.uris[i], i)] = root.form.uris[i];
+        root.origUrisByIdx = byU;
+        let byF = {};
+        for (let j = 0; j < root.form.fields.length; j++)
+            byF[root.entryIndex(root.form.fields[j], j)] = root.form.fields[j];
+        root.origFieldsByIdx = byF;
+        if (root.useRestore()) {
+            const r = root.restore;
+            let ru = [];
+            for (let a = 0; a < r.uris.length; a++)
+                ru.push({ uri: r.uris[a].uri, match: r.uris[a].match ?? null, index: r.uris[a].index ?? null, readOnly: r.uris[a].readOnly === true });
+            root.urisModel = ru;
+            let rf = [];
+            for (let b = 0; b < r.fields.length; b++) {
+                const s = r.fields[b];
+                rf.push({ index: s.index ?? -1, name: s.name ?? "", type: s.type, value: s.value ?? "", hasValue: s.hasValue === true,
+                    keep: s.keep === true, readOnly: s.readOnly === true, fixedType: s.fixedType === true });
+            }
+            root.fieldsModel = rf;
+            root.selectedFolderId = r.folderId ?? "";
+            root.passwordHandled = r.passwordHandled === true;
+            root.rev++;
+            return;
+        }
+        let uris = [];
+        for (let k = 0; k < root.form.uris.length; k++) {
+            const u = root.form.uris[k];
+            uris.push({ uri: u.uri, match: u.match ?? null, index: root.entryIndex(u, k), readOnly: u.readOnly === true });
+        }
         root.urisModel = uris;
         let fields = [];
-        for (let j = 0; j < root.form.fields.length; j++) {
-            const f = root.form.fields[j];
-            fields.push({ index: f.index, name: f.name ?? "", type: f.type, value: f.value ?? "", hasValue: f.hasValue, keep: f.type === "hidden", reveal: false });
+        for (let n = 0; n < root.form.fields.length; n++) {
+            const f = root.form.fields[n];
+            fields.push({ index: root.entryIndex(f, n), name: f.name ?? "", type: f.type, value: f.value ?? "", hasValue: f.hasValue,
+                keep: f.type === "hidden" || f.readOnly === true, readOnly: f.readOnly === true, fixedType: f.fixedType === true });
         }
         root.fieldsModel = fields;
         root.selectedFolderId = root.form.folderId ?? "";
@@ -84,47 +139,107 @@ FocusScope {
 
     function touch() { root.rev++; }
 
-    function dirty() {
-        const f = root.form;
-        if (f === null)
+    function fieldTypeLabel(i) {
+        const m = root.fieldsModel[i];
+        if (!m)
+            return "Text";
+        return m.type === "hidden" ? "Hidden" : m.type === "boolean" ? "Boolean" : "Text";
+    }
+
+    function origUri(idx) { return root.origUrisByIdx[idx] ?? null; }
+    function origField(idx) { return root.origFieldsByIdx[idx] ?? null; }
+    function entryIndex(e, pos) {
+        return (e.index === undefined || e.index === null) ? pos : e.index;
+    }
+
+    // The initial text for a field: the restore snapshot if it applies, else the
+    // stored form value.
+    function initText(key, fallback) {
+        const r = root.restore;
+        if (r !== null && root.form !== null && r.itemId === root.form.itemId && typeof r[key] === "string")
+            return r[key];
+        return fallback;
+    }
+
+    function isNew(m) { return m.index === null || m.index === undefined || m.index < 0; }
+
+    // A field's value or type differs from the stored one. A hidden field keeps
+    // its stored value until the user types one (keep becomes false).
+    function fieldValueTypeChanged(m) {
+        if (m.readOnly)
             return false;
-        // read root.rev so the property tracker recomputes on each change
+        if (root.isNew(m))
+            return true;
+        const o = root.origField(m.index);
+        if (o === null)
+            return true;
+        if (m.type !== o.type)
+            return true;
+        if (m.type === "hidden")
+            return m.keep === false;
+        return m.value !== (o.value ?? "");
+    }
+    function fieldNameChanged(m) {
+        if (m.readOnly || root.isNew(m))
+            return false;
+        const o = root.origField(m.index);
+        return o !== null && m.name !== (o.name ?? "");
+    }
+
+    function urisChanged() {
+        const f = root.form;
+        let existing = 0, added = 0;
+        for (let i = 0; i < root.urisModel.length; i++) {
+            const m = root.urisModel[i];
+            if (root.isNew(m)) {
+                if ((m.uri ?? "") !== "")
+                    added++;
+                continue;
+            }
+            existing++;
+            if (m.readOnly)
+                continue;
+            const o = root.origUri(m.index);
+            if (o === null)
+                return true;
+            if (m.uri !== o.uri || (m.match ?? null) !== (o.match ?? null))
+                return true;
+        }
+        if (added > 0)
+            return true;
+        return existing !== f.uris.length;
+    }
+
+    function fieldsChanged() {
+        const f = root.form;
+        let existing = 0, added = 0;
+        for (let i = 0; i < root.fieldsModel.length; i++) {
+            const m = root.fieldsModel[i];
+            if (root.isNew(m)) {
+                if (m.name !== "" || m.value !== "")
+                    added++;
+                continue;
+            }
+            existing++;
+            if (root.fieldValueTypeChanged(m) || root.fieldNameChanged(m))
+                return true;
+        }
+        if (added > 0)
+            return true;
+        return existing !== f.fields.length;
+    }
+
+    function dirty() {
+        // Read root.rev so the property tracker recomputes on every change.
         const _rev = root.rev;
         if (_rev < 0)
             return false;
-        if (nameField.text !== (f.name ?? ""))
-            return true;
-        if (root.isLogin && userField.text !== (f.username ?? ""))
-            return true;
-        if (root.isLogin && passField.text !== "")
-            return true;
-        if (root.passwordHandled)
-            return true;
-        if (notesEdit.text !== (f.notes ?? ""))
-            return true;
-        if (root.selectedFolderId !== (f.folderId ?? ""))
-            return true;
-        if (root.urisModel.length !== f.uris.length)
-            return true;
-        for (let i = 0; i < root.urisModel.length; i++) {
-            if (root.urisModel[i].uri !== f.uris[i].uri || root.urisModel[i].match !== f.uris[i].match)
-                return true;
-        }
-        if (root.fieldsModel.length !== f.fields.length)
-            return true;
-        for (let j = 0; j < root.fieldsModel.length; j++) {
-            const a = root.fieldsModel[j], b = f.fields[j];
-            if (a.keep)
-                continue;
-            if (a.name !== (b.name ?? "") || a.type !== b.type || a.value !== (b.value ?? ""))
-                return true;
-        }
-        return false;
+        return Object.keys(root.buildChanges()).length > 0;
     }
 
     function addUri() {
         let m = root.urisModel.slice();
-        m.push({ uri: "", match: null });
+        m.push({ uri: "", match: null, index: null, readOnly: false });
         root.urisModel = m;
         root.touch();
     }
@@ -135,17 +250,21 @@ FocusScope {
         root.touch();
     }
     function setUri(i, value) {
+        // Mutate in place so typing does not recreate the delegate (and lose
+        // focus); the Bindings above still read the current object.
         root.urisModel[i].uri = value;
         root.touch();
     }
     function setMatch(i, value) {
-        root.urisModel[i].match = value;
+        let m = root.urisModel.slice();
+        m[i] = { uri: m[i].uri, match: value, index: m[i].index, readOnly: m[i].readOnly };
+        root.urisModel = m;
         root.touch();
     }
 
     function addField() {
         let m = root.fieldsModel.slice();
-        m.push({ index: m.length, name: "", type: "text", value: "", hasValue: false, keep: false, reveal: false });
+        m.push({ index: -1, name: "", type: "text", value: "", hasValue: false, keep: false, readOnly: false, fixedType: false });
         root.fieldsModel = m;
         root.touch();
     }
@@ -156,23 +275,32 @@ FocusScope {
         root.touch();
     }
     function setField(i, key, value) {
-        root.fieldsModel[i][key] = value;
+        const e = root.fieldsModel[i];
+        e[key] = value;
         if (key === "value")
-            root.fieldsModel[i].keep = false;
+            e.keep = false;
         root.touch();
     }
     function cycleFieldType(i) {
+        if (root.fieldsModel[i].readOnly || root.fieldsModel[i].fixedType)
+            return;
         const order = ["text", "hidden", "boolean"];
         let t = order[(order.indexOf(root.fieldsModel[i].type) + 1) % order.length];
-        root.fieldsModel[i].type = t;
-        root.fieldsModel[i].value = "";
-        root.fieldsModel[i].keep = false;
+        let m = root.fieldsModel.slice();
+        const e = m[i];
+        // Keep the current value so a text field switched to hidden stays a
+        // secret; the hidden echo masks it.
+        m[i] = { index: e.index, name: e.name, type: t, value: e.value, hasValue: e.hasValue,
+            keep: false, readOnly: e.readOnly, fixedType: e.fixedType };
+        root.fieldsModel = m;
         root.touch();
     }
 
     function buildChanges() {
         const f = root.form;
         let ch = {};
+        if (f === null)
+            return ch;
         if (nameField.text !== (f.name ?? ""))
             ch.name = nameField.text;
         if (root.isLogin && userField.text !== (f.username ?? ""))
@@ -187,32 +315,38 @@ FocusScope {
             ch.notes = notesEdit.text;
         if (root.selectedFolderId !== (f.folderId ?? ""))
             ch.folderId = root.selectedFolderId === "" ? null : root.selectedFolderId;
-        let uriChanged = root.urisModel.length !== f.uris.length;
-        for (let i = 0; i < root.urisModel.length && !uriChanged; i++) {
-            if (root.urisModel[i].uri !== f.uris[i].uri || root.urisModel[i].match !== f.uris[i].match)
-                uriChanged = true;
-        }
-        if (uriChanged) {
+        if (root.urisChanged()) {
             ch.uris = [];
-            for (let k = 0; k < root.urisModel.length; k++)
-                ch.uris.push({ uri: root.urisModel[k].uri, match: root.urisModel[k].match });
+            for (let i = 0; i < root.urisModel.length; i++) {
+                const m = root.urisModel[i];
+                if (root.isNew(m)) {
+                    if ((m.uri ?? "") === "")
+                        continue; // drop an empty new URI
+                    ch.uris.push({ uri: m.uri, match: m.match ?? null });
+                } else if (m.readOnly) {
+                    ch.uris.push({ keep: m.index }); // an unshowable URI, kept
+                } else {
+                    ch.uris.push({ index: m.index, uri: m.uri, match: m.match ?? null });
+                }
+            }
         }
-        let fieldChanged = root.fieldsModel.length !== f.fields.length;
-        for (let j = 0; j < root.fieldsModel.length && !fieldChanged; j++) {
-            const a = root.fieldsModel[j], b = f.fields[j];
-            if (a.keep)
-                continue;
-            if (a.name !== (b.name ?? "") || a.type !== b.type || a.value !== (b.value ?? ""))
-                fieldChanged = true;
-        }
-        if (fieldChanged) {
+        if (root.fieldsChanged()) {
             ch.fields = [];
-            for (let n = 0; n < root.fieldsModel.length; n++) {
-                const e = root.fieldsModel[n];
-                if (e.keep)
-                    ch.fields.push({ keep: e.index });
-                else
-                    ch.fields.push({ name: e.name, type: e.type, value: e.value });
+            for (let j = 0; j < root.fieldsModel.length; j++) {
+                const m = root.fieldsModel[j];
+                if (root.isNew(m)) {
+                    if (m.name === "" && m.value === "")
+                        continue; // drop an empty new field
+                    ch.fields.push({ name: m.name, type: m.type, value: m.value });
+                } else if (m.readOnly) {
+                    ch.fields.push({ keep: m.index });
+                } else if (root.fieldValueTypeChanged(m)) {
+                    ch.fields.push({ name: m.name, type: m.type, value: m.value });
+                } else if (root.fieldNameChanged(m)) {
+                    ch.fields.push({ keep: m.index, name: m.name });
+                } else {
+                    ch.fields.push({ keep: m.index });
+                }
             }
         }
         return ch;
@@ -248,8 +382,56 @@ FocusScope {
         root.phase = "summary";
     }
 
+    // The live form state, so the service can restore it after the approval
+    // screen (the approval must not lose the typed edits).
+    function capture() {
+        if (root.form === null)
+            return null;
+        let us = [];
+        for (let i = 0; i < root.urisModel.length; i++) {
+            const m = root.urisModel[i];
+            us.push({ uri: m.uri, match: m.match ?? null, index: m.index ?? null, readOnly: m.readOnly === true });
+        }
+        let fs = [];
+        for (let j = 0; j < root.fieldsModel.length; j++) {
+            const m = root.fieldsModel[j];
+            fs.push({ index: m.index ?? -1, name: m.name, type: m.type, value: m.value, hasValue: m.hasValue === true,
+                keep: m.keep === true, readOnly: m.readOnly === true, fixedType: m.fixedType === true });
+        }
+        return { itemId: root.form.itemId, name: nameField.text,
+            username: root.isLogin ? userField.text : "", passwordHandled: root.passwordHandled,
+            notes: notesEdit.text, folderId: root.selectedFolderId, uris: us, fields: fs };
+    }
+
+    // The UTF-8 size of a string, to check the save line against the Dux limit.
+    function jsonBytes(str) {
+        let n = 0;
+        for (let i = 0; i < str.length; i++) {
+            const c = str.charCodeAt(i);
+            if (c < 0x80)
+                n += 1;
+            else if (c < 0x800)
+                n += 2;
+            else if (c >= 0xD800 && c <= 0xDBFF) {
+                n += 4;
+                i++;
+            } else
+                n += 3;
+        }
+        return n;
+    }
+
     function confirm() {
-        root.saving = true;
+        if (root.form === null)
+            return;
+        let size = 0;
+        try { size = root.jsonBytes(JSON.stringify(root.summaryChanges ?? {})); } catch (e) { size = 0; }
+        if (size > 256 * 1024 - 2048) {
+            root.localError = "Too large to save.";
+            return;
+        }
+        root.localError = "";
+        root.stateSaved(root.capture());
         root.saveRequested(root.summaryChanges);
     }
 
@@ -319,13 +501,13 @@ FocusScope {
         PanelSectionHeader { text: "NAME"; visible: root.phase === "form" }
         LineBox {
             visible: root.phase === "form"
-            DTextField { id: nameField; objectName: "passmanEditName"; anchors.fill: parent; anchors.margins: Style.space(8); text: root.form ? root.form.name : ""; onTextEdited: root.touch() }
+            DTextField { id: nameField; objectName: "passmanEditName"; anchors.fill: parent; anchors.margins: Style.space(8); text: root.initText("name", root.form ? (root.form.name ?? "") : ""); onTextEdited: root.touch() }
         }
 
         PanelSectionHeader { text: "USERNAME"; visible: root.phase === "form" && root.isLogin }
         LineBox {
             visible: root.phase === "form" && root.isLogin
-            DTextField { id: userField; objectName: "passmanEditUser"; anchors.fill: parent; anchors.margins: Style.space(8); text: root.form && root.form.username !== null ? root.form.username : ""; onTextEdited: root.touch() }
+            DTextField { id: userField; objectName: "passmanEditUser"; anchors.fill: parent; anchors.margins: Style.space(8); text: root.initText("username", root.form && root.form.username !== null ? root.form.username : ""); onTextEdited: root.touch() }
         }
 
         PanelSectionHeader { text: "PASSWORD"; visible: root.phase === "form" && root.isLogin }
@@ -352,7 +534,9 @@ FocusScope {
                     fontFamily: "Symbols Nerd Font"
                     fontSize: Style.font.caption
                     onClicked: {
-                        if (root.passwordHandled)
+                        if (root.passwordHandled && root.generatedValue === "")
+                            root.revealGeneratedRequested();
+                        else if (root.passwordHandled)
                             root.showGenerated = !root.showGenerated;
                         else
                             root.showPassword = !root.showPassword;
@@ -385,22 +569,31 @@ FocusScope {
                     LineBox {
                         width: parent.width - matchButton.width - removeUriButton.width - Style.space(8)
                         height: Style.space(34)
-                        DTextField { anchors.fill: parent; anchors.margins: Style.space(8); text: uriRow.modelData.uri; onTextEdited: root.setUri(uriRow.index, text) }
+                        DTextField {
+                            anchors.fill: parent
+                            anchors.margins: Style.space(8)
+                            enabled: root.urisModel[uriRow.index] ? root.urisModel[uriRow.index].readOnly !== true : true
+                            text: root.urisModel[uriRow.index] ? root.urisModel[uriRow.index].uri : ""
+                            onTextEdited: root.setUri(uriRow.index, text)
+                        }
                     }
                     Button {
                         id: matchButton
                         objectName: "passmanEditMatch" + uriRow.index
-                        text: Logic.matchLabel(uriRow.modelData.match)
+                        enabled: root.urisModel[uriRow.index] ? root.urisModel[uriRow.index].readOnly !== true : false
+                        text: Logic.matchLabel(root.urisModel[uriRow.index] ? root.urisModel[uriRow.index].match : null)
                         fontSize: Style.font.caption
                         onClicked: {
                             const order = [null, 0, 1, 2, 3, 4, 5];
-                            const at = order.indexOf(uriRow.modelData.match);
+                            const cur = root.urisModel[uriRow.index] ? root.urisModel[uriRow.index].match : null;
+                            const at = order.indexOf(cur);
                             root.setMatch(uriRow.index, order[(at + 1) % order.length]);
                         }
                     }
                     Button {
                         id: removeUriButton
                         objectName: "passmanEditRemoveUri" + uriRow.index
+                        enabled: root.urisModel[uriRow.index] ? root.urisModel[uriRow.index].readOnly !== true : false
                         text: "\u{F0A79}"
                         fontFamily: "Symbols Nerd Font"
                         fontSize: Style.font.caption
@@ -420,6 +613,7 @@ FocusScope {
         Button {
             visible: root.phase === "form"
             objectName: "passmanEditFolder"
+            enabled: root.form !== null && root.form.folderListFailed !== true
             text: {
                 if (root.selectedFolderId === "")
                     return "No folder";
@@ -461,7 +655,7 @@ FocusScope {
                 font.family: Style.font.family
                 font.pixelSize: Theme.fontSizeMedium
                 wrapMode: TextEdit.Wrap
-                text: root.form && root.form.notes !== null ? root.form.notes : ""
+                text: root.initText("notes", root.form && root.form.notes !== null ? root.form.notes : "")
                 onTextChanged: root.touch()
                 Keys.onPressed: event => {
                     if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && (event.modifiers & Qt.ControlModifier)) {
@@ -488,11 +682,18 @@ FocusScope {
                     LineBox {
                         width: parent.width * 0.28
                         height: Style.space(34)
-                        DTextField { anchors.fill: parent; anchors.margins: Style.space(8); text: fieldRow.modelData.name; onTextEdited: root.setField(fieldRow.index, "name", text) }
+                        DTextField {
+                            anchors.fill: parent
+                            anchors.margins: Style.space(8)
+                            enabled: root.fieldsModel[fieldRow.index] ? root.fieldsModel[fieldRow.index].readOnly !== true : true
+                            text: root.fieldsModel[fieldRow.index] ? root.fieldsModel[fieldRow.index].name : ""
+                            onTextEdited: root.setField(fieldRow.index, "name", text)
+                        }
                     }
                     Button {
                         objectName: "passmanEditFieldType" + fieldRow.index
-                        text: fieldRow.modelData.type === "hidden" ? "Hidden" : fieldRow.modelData.type === "boolean" ? "Boolean" : "Text"
+                        enabled: root.fieldsModel[fieldRow.index] ? (root.fieldsModel[fieldRow.index].readOnly !== true && root.fieldsModel[fieldRow.index].fixedType !== true) : false
+                        text: root.fieldTypeLabel(fieldRow.index)
                         fontSize: Style.font.caption
                         onClicked: root.cycleFieldType(fieldRow.index)
                     }
@@ -503,15 +704,17 @@ FocusScope {
                             objectName: "passmanEditFieldValue" + fieldRow.index
                             anchors.fill: parent
                             anchors.margins: Style.space(8)
-                            placeholderText: fieldRow.modelData.type === "hidden" && fieldRow.modelData.keep ? "Unchanged" : ""
-                            echoMode: fieldRow.modelData.type === "hidden" && !fieldRow.modelData.reveal ? TextInput.Password : TextInput.Normal
-                            text: fieldRow.modelData.value
+                            enabled: root.fieldsModel[fieldRow.index] ? root.fieldsModel[fieldRow.index].readOnly !== true : true
+                            placeholderText: root.fieldsModel[fieldRow.index] && root.fieldsModel[fieldRow.index].type === "hidden" && root.fieldsModel[fieldRow.index].keep ? "Unchanged" : ""
+                            echoMode: root.fieldsModel[fieldRow.index] && root.fieldsModel[fieldRow.index].type === "hidden" ? TextInput.Password : TextInput.Normal
+                            text: root.fieldsModel[fieldRow.index] ? root.fieldsModel[fieldRow.index].value : ""
                             onTextEdited: root.setField(fieldRow.index, "value", text)
                         }
                     }
                     Button {
                         id: fieldRemoveButton
                         objectName: "passmanEditRemoveField" + fieldRow.index
+                        enabled: root.fieldsModel[fieldRow.index] ? root.fieldsModel[fieldRow.index].readOnly !== true : false
                         text: "\u{F0A79}"
                         fontFamily: "Symbols Nerd Font"
                         fontSize: Style.font.caption
@@ -529,13 +732,13 @@ FocusScope {
 
         StyledText {
             objectName: "passmanEditError"
-            visible: root.editError !== ""
+            visible: root.editError !== "" || root.localError !== ""
             width: parent.width
             wrapMode: Text.Wrap
             textFormat: Text.PlainText
             color: Theme.error
             font.pixelSize: Theme.fontSizeSmall
-            text: root.editError
+            text: root.localError !== "" ? root.localError : root.editError
         }
 
         // Summary phase.
@@ -568,7 +771,7 @@ FocusScope {
         Row {
             visible: root.phase === "form"
             spacing: Style.space(8)
-            DButton { objectName: "passmanEditSave"; text: "Save"; variant: "filled"; onClicked: root.save() }
+            DButton { objectName: "passmanEditSave"; text: "Save"; variant: "filled"; enabled: root.dirty(); onClicked: root.save() }
             DButton { objectName: "passmanEditCancel"; text: "Cancel"; variant: "tonal"; onClicked: root.back() }
         }
 

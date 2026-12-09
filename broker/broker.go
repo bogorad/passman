@@ -520,13 +520,18 @@ func (b *Broker) syncState(ctx context.Context) {
 		b.stateMu.Unlock()
 		return
 	}
+	// An edit session survives a PIN success (amber to green): the write still
+	// needs the session it was opened from. It ends only when the vault becomes
+	// locked or the PIN authorization is dropped (sleep or lock).
+	becameLocked := locked && (!b.stateSet || !b.lastLocked)
+	pinDropped := b.stateSet && b.lastPin && !pin
 	b.lastLocked, b.lastPin, b.stateSet = locked, pin, true
 	b.stateSeq++
 	seq := b.stateSeq
 	if locked && b.explorer != nil {
 		b.explorer.Close()
 	}
-	if b.editor != nil {
+	if (becameLocked || pinDropped) && b.editor != nil {
 		b.editor.Close()
 	}
 	b.dux.SetVaultState(locked, pin)

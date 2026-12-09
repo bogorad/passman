@@ -584,4 +584,20 @@ TestCase {
         tryVerify(() => svc.editing === false)
         compare(svc.editorForm, null)
     }
+
+    // Fix 9: closing the popup drops the edit without a question and tells the
+    // broker to drop its session copy.
+    function test_edit_drop_on_popup_close() {
+        waitConnected()
+        feed({ version: "passman-dux/8", type: "vault", locked: false, pin: "given" })
+        svc.dropEdit()
+        svc.startEdit("a")
+        feed(editForm(lastWrite("edit-open").id))
+        tryVerify(() => svc.editorForm !== null)
+        svc.popupOpened()
+        svc.popupClosed()
+        tryVerify(() => svc.editing === false)
+        compare(svc.editorForm, null)
+        verify(lastWrite("edit-cancel") !== null)
+    }
 }

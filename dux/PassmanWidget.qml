@@ -297,11 +297,13 @@ PluginComponent {
 
                 Screens.EditScreen {
                     form: root.daemon?.editorForm ?? null
+                    restore: root.daemon?.editRestore ?? null
                     editError: root.daemon?.editError ?? ""
                     generatedHandle: root.daemon?.editGeneratedHandle ?? ""
                     generatedValue: root.daemon?.editGeneratedValue ?? ""
                     saving: (root.daemon?.editSaveId ?? "") !== ""
                     onSaveRequested: changes => root.daemon?.confirmEdit(changes)
+                    onStateSaved: snapshot => root.daemon?.saveEditState(snapshot)
                     onCancelRequested: root.daemon?.cancelEdit()
                     onGenerateRequested: length => root.daemon?.generatePassword(length)
                     onRevealGeneratedRequested: root.daemon?.revealGenerated()

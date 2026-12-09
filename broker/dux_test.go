@@ -323,7 +323,7 @@ func TestDuxAnswerLineValidation(t *testing.T) {
 func TestDuxOversizeWithoutNewline(t *testing.T) {
 	h := newDuxHarness(t)
 	c := h.connect()
-	if _, err := c.c.Write([]byte(strings.Repeat("x", 6000))); err != nil {
+	if _, err := c.c.Write([]byte(strings.Repeat("x", duxMaxEditLine+2000))); err != nil {
 		t.Fatal(err)
 	}
 	c.expectClosed()

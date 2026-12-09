@@ -25,6 +25,11 @@ import (
 
 const duxVersion = "passman-dux/8"
 const duxMaxLine = 4096
+
+// duxMaxEditLine bounds an edit-save line: 24 KiB of notes plus 50 x 4 KiB
+// fields after JSON escaping stays well under 256 KiB. Every other type keeps
+// the 4096-byte cap.
+const duxMaxEditLine = 256 * 1024
 const duxWriteTimeout = 5 * time.Second
 
 var ErrDuxUnavailable = errors.New("dux-unavailable")
@@ -198,17 +203,17 @@ type vaultMsg struct {
 	PIN     string `json:"pin"`
 }
 type duxPromptMsg struct {
-	Version     string `json:"version"`
-	Type        string `json:"type"`
-	ID          string `json:"id"`
-	Item        string `json:"item"`
-	Site        string `json:"site"`
-	EmbeddedIn  string `json:"embeddedIn,omitempty"`
-	PINRequired bool   `json:"pinRequired"`
-	Overwrite   bool   `json:"overwrite"`
-	TOTP        bool   `json:"totp"`
-	OTP         bool   `json:"otp"`
-	Jev         bool   `json:"jev"`
+	Version     string   `json:"version"`
+	Type        string   `json:"type"`
+	ID          string   `json:"id"`
+	Item        string   `json:"item"`
+	Site        string   `json:"site"`
+	EmbeddedIn  string   `json:"embeddedIn,omitempty"`
+	PINRequired bool     `json:"pinRequired"`
+	Overwrite   bool     `json:"overwrite"`
+	TOTP        bool     `json:"totp"`
+	OTP         bool     `json:"otp"`
+	Jev         bool     `json:"jev"`
 	Kind        string   `json:"kind"`
 	Changes     []string `json:"changes,omitempty"`
 }
@@ -372,7 +377,7 @@ func (d *DuxServer) Serve(ctx context.Context, l *net.UnixListener) error {
 // serveConn runs the hello handshake and then the read loop for one connection.
 func (d *DuxServer) serveConn(c *duxConn) {
 	defer c.cancel()
-	c.br = bufio.NewReaderSize(c.c, duxMaxLine+1)
+	c.br = bufio.NewReaderSize(c.c, duxMaxEditLine+1)
 	c.wmu.Lock()
 	err := c.write(duxHelloMsg{duxVersion, "hello"})
 	c.wmu.Unlock()
@@ -461,7 +466,7 @@ func (d *DuxServer) readLoop(c *duxConn) {
 
 // handleLine returns false on a protocol error.
 func (d *DuxServer) handleLine(c *duxConn, line []byte) bool {
-	if len(line) == 0 || len(line) > duxMaxLine || !utf8.Valid(line) {
+	if len(line) == 0 || len(line) > duxMaxEditLine || !utf8.Valid(line) {
 		return false
 	}
 	dec := json.NewDecoder(bytes.NewReader(line))
@@ -477,6 +482,11 @@ func (d *DuxServer) handleLine(c *duxConn, line []byte) bool {
 	}
 	var kind string
 	if json.Unmarshal(f["type"], &kind) != nil {
+		return false
+	}
+	// Only edit-save carries a large payload; every other type keeps the 4096
+	// byte cap.
+	if kind != "edit-save" && len(line) > duxMaxLine {
 		return false
 	}
 	switch kind {
@@ -1014,6 +1024,12 @@ func (d *DuxServer) startExplorer(c *duxConn, req duxExplorerReq) {
 	if kind == "explorer-close" {
 		c.closeExplorerOpen()
 		e.Close()
+		// A closed explorer also ends any edit session opened from it.
+		d.mu.Lock()
+		if d.editor != nil {
+			d.editor.Close()
+		}
+		d.mu.Unlock()
 		return
 	}
 	if kind == "explorer-open" {

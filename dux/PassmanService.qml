@@ -104,6 +104,9 @@ Item {
     property string editRevealId: ""
     property string editGeneratedHandle: ""
     property string editGeneratedValue: ""
+    // The live edit form state, kept so the approval screen (a conflict, a
+    // wrong PIN, a deny) does not lose the typed edits.
+    property var editRestore: null
 
     signal promptArrived()
     signal closeRequested()
@@ -446,6 +449,10 @@ Item {
         svc.openCount = Math.max(0, svc.openCount - 1);
         if (svc.openCount > 0)
             return;
+        // Closing the popup drops an open edit without a question, like lock,
+        // and tells the broker to drop its session copy.
+        if (svc.editing)
+            svc.cancelEdit();
         svc.dropExplorer();
         // Notices that the strip did not show for at least 1.5 s (or not at
         // all) become toasts now; the fixed text only.
@@ -990,6 +997,7 @@ Item {
             return;
         svc.editing = true;
         svc.editorForm = null;
+        svc.editRestore = null;
         svc.editError = "";
         svc.editGeneratedHandle = "";
         svc.editGeneratedValue = "";
@@ -1020,6 +1028,7 @@ Item {
     function dropEdit() {
         svc.editing = false;
         svc.editorForm = null;
+        svc.editRestore = null;
         svc.editError = "";
         svc.editOpenId = "";
         svc.editSaveId = "";
@@ -1027,6 +1036,12 @@ Item {
         svc.editRevealId = "";
         svc.editGeneratedHandle = "";
         svc.editGeneratedValue = "";
+    }
+
+    // The widget hands the live form state here on Confirm so it survives the
+    // approval screen and comes back on an error.
+    function saveEditState(snapshot) {
+        svc.editRestore = snapshot;
     }
 
     function generatePassword(length) {

@@ -227,10 +227,10 @@ item name.
 {"version":"passman-dux/8","type":"prompt","id":"0123456789abcdef0123456789abcdef","item":"Example","site":"https://example.com","pinRequired":true,"overwrite":false,"totp":false,"otp":true,"jev":false}
 ```
 
-`kind` is `fill` (the default) or `edit`. An `edit` prompt has no `site`, `embeddedIn`, `overwrite`, `totp`, `otp` or `jev`, and carries `changes`, the human labels of the parts an edit changes (for example `password`, `URI 2 match type`). The same `answer`/`prompt-result` path and PIN rule apply.
+`kind` is `fill` (the default) or `edit`. An `edit` prompt carries an empty `site`, no `embeddedIn`, and `overwrite`, `totp`, `otp` and `jev` false; it carries `changes`, the human labels of the parts an edit changes (for example `password`, `URI 2 match type`). The same `answer`/`prompt-result` path and PIN rule apply.
 
 ```json
-{"version":"passman-dux/8","type":"prompt","id":"0123456789abcdef0123456789abcdef","item":"PayPal","pinRequired":true,"kind":"edit","changes":["password","URI 2 match type"]}
+{"version":"passman-dux/8","type":"prompt","id":"0123456789abcdef0123456789abcdef","item":"PayPal","site":"","pinRequired":true,"overwrite":false,"totp":false,"otp":false,"jev":false,"kind":"edit","changes":["password","URI 2 match type"]}
 ```
 
 `cancel` withdraws a prompt, for example when Chrome cancels or the PIN

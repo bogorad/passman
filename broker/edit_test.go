@@ -125,7 +125,10 @@ func newEditRig(t *testing.T) *editRig {
 		t.Fatal(err)
 	}
 	be.setItem(syntheticItemID, syntheticItemJSON(syntheticItemID))
-	return &editRig{b: b, a: &editAdapter{b: b}, be: be, pin: pin, dux: d, logs: logs, id: syntheticItemID, rev: "2024-01-01T00:00:00.000Z", clock: c}
+	a := &editAdapter{b: b}
+	// Attach like AttachEditor does, so syncState sees the live editor.
+	b.editor = a
+	return &editRig{b: b, a: a, be: be, pin: pin, dux: d, logs: logs, id: syntheticItemID, rev: "2024-01-01T00:00:00.000Z", clock: c}
 }
 
 func (r *editRig) open(t *testing.T) DuxEditForm {

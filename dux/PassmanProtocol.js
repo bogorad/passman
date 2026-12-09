@@ -155,6 +155,8 @@ function errorText(code) {
         return "The generated password is gone. Generate again.";
     case "invalid-request":
         return "The edit was not valid.";
+    case "nothing-changed":
+        return "No changes to save.";
     case "cancelled":
         return "The request was cancelled.";
     case "dux-unavailable":
@@ -688,7 +690,7 @@ function parseBrokerLine(line) {
             return null;
         return { type: "totp", id: m.id, itemId: m.itemId, code: m.code, period: m.period, remaining: m.remaining };
     case "edit-form": {
-        if (!fieldsAllowed(m, ["version", "type", "id", "itemId", "revisionDate", "itemType", "name", "username", "uris", "notes", "folderId", "folders", "fields", "hasPassword"],
+        if (!fieldsAllowed(m, ["version", "type", "id", "itemId", "revisionDate", "itemType", "name", "username", "uris", "notes", "folderId", "folders", "fields", "hasPassword", "folderListFailed"],
                 ["version", "type", "id", "itemId", "revisionDate", "itemType", "name", "uris", "notes", "folderId", "folders", "fields", "hasPassword"]))
             return null;
         if (!isId(m.id) || typeof m.itemId !== "string" || typeof m.revisionDate !== "string")
@@ -708,13 +710,18 @@ function parseBrokerLine(line) {
         var euris = [];
         for (var ui = 0; ui < m.uris.length; ui++) {
             var u = m.uris[ui];
-            if (!isObject(u) || !fieldsAllowed(u, ["uri", "match"], ["uri"]))
+            if (!isObject(u) || !fieldsAllowed(u, ["uri", "match", "index", "readOnly"], ["uri"]))
                 return null;
             if (typeof u.uri !== "string")
                 return null;
             if (u.match !== undefined && u.match !== null && !(isInt(u.match) && u.match >= 0 && u.match <= 5))
                 return null;
-            euris.push({ uri: u.uri, match: u.match === undefined || u.match === null ? null : u.match });
+            if (u.index !== undefined && (!isInt(u.index) || u.index < 0))
+                return null;
+            if (u.readOnly !== undefined && !isBool(u.readOnly))
+                return null;
+            euris.push({ uri: u.uri, match: u.match === undefined || u.match === null ? null : u.match,
+                index: u.index === undefined ? ui : u.index, readOnly: u.readOnly === true });
         }
         var efolders = [];
         for (var fi = 0; fi < m.folders.length; fi++) {
@@ -728,7 +735,7 @@ function parseBrokerLine(line) {
         var efields = [];
         for (var gi = 0; gi < m.fields.length; gi++) {
             var fe = m.fields[gi];
-            if (!isObject(fe) || !fieldsAllowed(fe, ["index", "name", "type", "value", "hasValue"], ["index", "type", "hasValue"]))
+            if (!isObject(fe) || !fieldsAllowed(fe, ["index", "name", "type", "value", "hasValue", "readOnly", "fixedType"], ["index", "type", "hasValue"]))
                 return null;
             if (!isInt(fe.index) || fe.index < 0)
                 return null;
@@ -740,10 +747,15 @@ function parseBrokerLine(line) {
                 return null;
             if (fe.value !== undefined && fe.value !== null && typeof fe.value !== "string")
                 return null;
+            if (fe.readOnly !== undefined && !isBool(fe.readOnly))
+                return null;
+            if (fe.fixedType !== undefined && !isBool(fe.fixedType))
+                return null;
             var val = fe.value === undefined || fe.value === null ? null : fe.value;
             if (fe.type !== "hidden" && val === null)
                 val = "";
-            efields.push({ index: fe.index, name: fe.name === undefined ? null : fe.name, type: fe.type, value: fe.type === "hidden" ? null : val, hasValue: fe.hasValue });
+            efields.push({ index: fe.index, name: fe.name === undefined ? null : fe.name, type: fe.type, value: fe.type === "hidden" ? null : val, hasValue: fe.hasValue,
+                readOnly: fe.readOnly === true, fixedType: fe.fixedType === true });
         }
         return {
             type: "edit-form", id: m.id, itemId: m.itemId, revisionDate: m.revisionDate,
@@ -751,7 +763,8 @@ function parseBrokerLine(line) {
             username: m.username === undefined ? null : m.username,
             uris: euris, notes: m.notes === undefined ? null : m.notes,
             folderId: m.folderId === undefined ? null : m.folderId,
-            folders: efolders, fields: efields, hasPassword: m.hasPassword
+            folders: efolders, fields: efields, hasPassword: m.hasPassword,
+            folderListFailed: m.folderListFailed === true
         };
     }
     case "generated":

@@ -14,11 +14,16 @@ import (
 // password travels once, in edit-save. The broker keeps the item JSON for the
 // session only and never logs a value.
 
-// EditURI is one saved URI with its Bitwarden match type. A nil Match is the
-// default match type.
+// EditURI is one URI. In the form, Index is the original position and ReadOnly
+// marks a URI the broker could not put in the form. In a save, Keep copies the
+// stored URI object by index; Index merges uri and match into the stored object;
+// a nil Index is a new URI. A nil Match is the default match type.
 type EditURI struct {
-	URI   string `json:"uri"`
-	Match *int   `json:"match"`
+	URI      string `json:"uri"`
+	Match    *int   `json:"match"`
+	Index    *int   `json:"index,omitempty"`
+	ReadOnly bool   `json:"readOnly,omitempty"`
+	Keep     *int   `json:"keep,omitempty"`
 }
 
 // EditPassword is a new password: a typed value or a generated handle.
@@ -27,13 +32,14 @@ type EditPassword struct {
 	Handle *string `json:"handle,omitempty"`
 }
 
-// EditField is one custom field in the full new list. A hidden field that keeps
-// its stored value is sent as {keep: index}; the other fields are then empty.
+// EditField is one custom field in the full new list. {keep: index} copies a
+// stored field; {keep: index, name: "..."} renames it while keeping its value.
 type EditField struct {
-	Keep  *int
-	Name  string
-	Type  string // text, hidden or boolean
-	Value string
+	Keep    *int
+	Name    string
+	HasName bool
+	Type    string // text, hidden or boolean
+	Value   string
 }
 
 // EditChanges holds only the changed parts of one edit.
@@ -67,6 +73,9 @@ type DuxEditForm struct {
 	Folders      []EditFolder
 	Fields       []EditFormField
 	HasPassword  bool
+	// FolderListFailed is true when `rbw folder list` failed, so the picker is
+	// disabled rather than showing a misleading empty list.
+	FolderListFailed bool
 }
 
 // EditFolder is one folder the picker shows.
@@ -75,14 +84,18 @@ type EditFolder struct {
 	Name string `json:"name"`
 }
 
-// EditFormField is one editable custom field. Value is set only for text and
-// boolean fields. A hidden field reports HasValue and keeps its value.
+// EditFormField is one custom field. Value is set only for text and boolean
+// fields. A hidden field reports HasValue and keeps its value. ReadOnly fields
+// (linked or unknown) are kept in place and never edited; FixedType fields (a
+// null type) display as text and cannot change type.
 type EditFormField struct {
-	Index    int     `json:"index"`
-	Name     *string `json:"name"`
-	Type     string  `json:"type"`
-	Value    *string `json:"value,omitempty"`
-	HasValue bool    `json:"hasValue"`
+	Index     int     `json:"index"`
+	Name      *string `json:"name"`
+	Type      string  `json:"type"`
+	Value     *string `json:"value,omitempty"`
+	HasValue  bool    `json:"hasValue"`
+	ReadOnly  bool    `json:"readOnly,omitempty"`
+	FixedType bool    `json:"fixedType,omitempty"`
 }
 
 // DuxEditor is the broker side of vault editing. The code is empty on success,
@@ -128,7 +141,7 @@ const (
 // parseDuxEditRequest strictly decodes one edit line. A duplicate key, an
 // unknown field or a wrong type is a bad line.
 func parseDuxEditRequest(line []byte) (req duxEditReq, ok bool) {
-	if len(line) == 0 || len(line) > duxMaxLine || !utf8.Valid(line) {
+	if len(line) == 0 || len(line) > duxMaxEditLine || !utf8.Valid(line) {
 		return
 	}
 	dec := json.NewDecoder(bytes.NewReader(line))
@@ -183,7 +196,7 @@ func parseDuxEditRequest(line []byte) (req duxEditReq, ok bool) {
 		if len(f) != 6 || required(f, "itemId", "revisionDate", "changes") != nil ||
 			json.Unmarshal(f["itemId"], &req.itemID) != nil || !rbwID.MatchString(req.itemID) ||
 			json.Unmarshal(f["revisionDate"], &req.revisionDate) != nil ||
-			len(req.revisionDate) == 0 || len(req.revisionDate) > editMaxRevisionBytes || !utf8.ValidString(req.revisionDate) {
+			len(req.revisionDate) > editMaxRevisionBytes || !utf8.ValidString(req.revisionDate) {
 			return duxEditReq{}, false
 		}
 		for k := range f {
@@ -278,6 +291,8 @@ func parseEditChanges(raw json.RawMessage) (EditChanges, bool) {
 		var uris []struct {
 			URI   *string `json:"uri"`
 			Match *int    `json:"match"`
+			Index *int    `json:"index"`
+			Keep  *int    `json:"keep"`
 		}
 		if json.Unmarshal(r, &uris) != nil {
 			return EditChanges{}, false
@@ -285,10 +300,23 @@ func parseEditChanges(raw json.RawMessage) (EditChanges, bool) {
 		ch.SetURIs = true
 		ch.URIs = make([]EditURI, 0, len(uris))
 		for _, u := range uris {
-			if u.URI == nil || u.Match != nil && (*u.Match < 0 || *u.Match > 5) {
+			if u.Match != nil && (*u.Match < 0 || *u.Match > 5) {
 				return EditChanges{}, false
 			}
-			ch.URIs = append(ch.URIs, EditURI{URI: *u.URI, Match: u.Match})
+			if u.Keep != nil {
+				if u.URI != nil || u.Index != nil || u.Match != nil {
+					return EditChanges{}, false
+				}
+				ch.URIs = append(ch.URIs, EditURI{Keep: u.Keep, Match: nil})
+				continue
+			}
+			if u.URI == nil {
+				return EditChanges{}, false
+			}
+			if u.Index != nil && *u.Index < 0 {
+				return EditChanges{}, false
+			}
+			ch.URIs = append(ch.URIs, EditURI{URI: *u.URI, Match: u.Match, Index: u.Index})
 		}
 	}
 	if r, has := f["fields"]; has {
@@ -311,14 +339,23 @@ func parseEditChanges(raw json.RawMessage) (EditChanges, bool) {
 
 func parseEditField(e map[string]json.RawMessage) (EditField, bool) {
 	if raw, has := e["keep"]; has {
-		if len(e) != 1 {
-			return EditField{}, false
+		for k := range e {
+			if k != "keep" && k != "name" {
+				return EditField{}, false
+			}
 		}
 		var idx int
 		if json.Unmarshal(raw, &idx) != nil || idx < 0 || idx > duxMaxFieldIndex {
 			return EditField{}, false
 		}
-		return EditField{Keep: &idx}, true
+		field := EditField{Keep: &idx}
+		if nameRaw, hasName := e["name"]; hasName {
+			if json.Unmarshal(nameRaw, &field.Name) != nil {
+				return EditField{}, false
+			}
+			field.HasName = true
+		}
+		return field, true
 	}
 	allowed := map[string]bool{"name": true, "type": true, "value": true}
 	for k := range e {
@@ -376,20 +413,21 @@ func (d *DuxServer) startEdit(c *duxConn, req duxEditReq) {
 }
 
 type editFormMsg struct {
-	Version      string          `json:"version"`
-	Type         string          `json:"type"`
-	ID           string          `json:"id"`
-	ItemID       string          `json:"itemId"`
-	RevisionDate string          `json:"revisionDate"`
-	ItemType     string          `json:"itemType"`
-	Name         string          `json:"name"`
-	Username     *string         `json:"username"`
-	URIs         []EditURI       `json:"uris"`
-	Notes        *string         `json:"notes"`
-	FolderID     *string         `json:"folderId"`
-	Folders      []EditFolder    `json:"folders"`
-	Fields       []EditFormField `json:"fields"`
-	HasPassword  bool            `json:"hasPassword"`
+	Version          string          `json:"version"`
+	Type             string          `json:"type"`
+	ID               string          `json:"id"`
+	ItemID           string          `json:"itemId"`
+	RevisionDate     string          `json:"revisionDate"`
+	ItemType         string          `json:"itemType"`
+	Name             string          `json:"name"`
+	Username         *string         `json:"username"`
+	URIs             []EditURI       `json:"uris"`
+	Notes            *string         `json:"notes"`
+	FolderID         *string         `json:"folderId"`
+	Folders          []EditFolder    `json:"folders"`
+	Fields           []EditFormField `json:"fields"`
+	HasPassword      bool            `json:"hasPassword"`
+	FolderListFailed bool            `json:"folderListFailed,omitempty"`
 }
 
 type generatedMsg struct {
@@ -448,7 +486,7 @@ func (d *DuxServer) runEditOpen(c *duxConn, ed DuxEditor, req duxEditReq) {
 	if fields == nil {
 		fields = []EditFormField{}
 	}
-	msg := editFormMsg{Version: duxVersion, Type: "edit-form", ID: req.id, ItemID: form.ItemID, RevisionDate: form.RevisionDate, ItemType: form.Type, Name: form.Name, Username: form.Username, URIs: uris, Notes: form.Notes, FolderID: form.FolderID, Folders: folders, Fields: fields, HasPassword: form.HasPassword}
+	msg := editFormMsg{Version: duxVersion, Type: "edit-form", ID: req.id, ItemID: form.ItemID, RevisionDate: form.RevisionDate, ItemType: form.Type, Name: form.Name, Username: form.Username, URIs: uris, Notes: form.Notes, FolderID: form.FolderID, Folders: folders, Fields: fields, HasPassword: form.HasPassword, FolderListFailed: form.FolderListFailed}
 	c.wmu.Lock()
 	_ = c.write(msg)
 	c.wmu.Unlock()
@@ -505,4 +543,3 @@ func (d *DuxServer) runEditSave(c *duxConn, ed DuxEditor, req duxEditReq) {
 	_ = c.write(editSavedMsg{duxVersion, "edit-saved", req.id, item.ID, item})
 	c.wmu.Unlock()
 }
-
