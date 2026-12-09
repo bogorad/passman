@@ -22,10 +22,12 @@ Editing is not in version 1.
 ### Find
 
 - The broker reads `rbw list --raw` and sends Dux the Login and Secure Note
-  items with `id`, `type`, `name`, `user`, `folder` and URIs. This output has
-  no password and no notes.
+  items with `id`, `type`, `name`, `user`, `folder`, URIs, and the flags
+  `hasPassword` and `hasTotp` from its match index. These have no password,
+  no notes and no TOTP secret.
 - The user filters by name or username. The filter ignores case and matches
-  any part of the text.
+  any part of the text. The user can also filter by folder and by type
+  (Login, Secure Note). These filters run in Dux on the same list.
 - **Site hint.** When the explorer opens, the broker asks the connected
   Chrome extension for the URL of the active tab in the last-focused
   normal window, without the fragment. The extension never answers for a
@@ -66,6 +68,17 @@ Editing is not in version 1.
   clipboard itself. The value does not go to Dux. Dux shows "Copied. Clears
   in N s.".
 - A plain Copy (name, username, URI, folder) runs in Dux with `wl-copy`.
+- **One-time code.** For a login with TOTP, the detail view shows the current
+  code and the seconds left in its period, and the list has a copy button
+  for it. The broker reads the code with `rbw code -- <UUID>`. It reads the
+  period from the `totp` value of `rbw get --raw` (default 30 s) and drops
+  the secret at once. Dux gets only the code and the period. Dux asks again
+  when the period ends, while the detail view stays open. The copy button
+  uses the sensitive copy path below. The broker never sends the TOTP secret.
+- **Enter on a login** in the list copies its password (sensitive copy).
+  Enter on a note opens it. The `e` key opens any item.
+- **Sync.** The explorer has a Sync action. The broker runs `rbw sync`, then
+  builds the match index again, and Dux loads the list again.
 
 ### Clipboard clear
 
@@ -112,11 +125,15 @@ Editing is not in version 1.
   item or reveals a field. The same rules as for passwords apply.
 - Text copied by selection stays on the clipboard until something replaces
   it.
-- The Dux socket protocol needs list, site-hint, details, reveal and copy
-  messages. The native protocol needs a request from the broker to the
-  extension for the active origin.
+- The Dux socket protocol needs list, site-hint, details, reveal, copy,
+  one-time code and sync messages. The native protocol needs a request from
+  the broker to the extension for the active origin.
+- The one-time code enters the Dux process while the detail view shows it.
+  The same drop rules as for a revealed password apply.
+- A Sync contacts the Bitwarden server through `rbw` and changes the `rbw`
+  cache, so the broker builds its index again.
 
 ## Not in version 1
 
-Editing, TOTP codes, attachments, password history, and Card and Identity
-items. See [open decisions](../open-decisions.md).
+Editing (see [open decisions](../open-decisions.md)), attachments, password
+history, and Card and Identity items.

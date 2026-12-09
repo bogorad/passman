@@ -13,8 +13,7 @@ The [Passman ADRs](adr/README.md) record the accepted design.
   The extension ID is fixed: the `key` in the
   [manifest](../extension/packaging/manifest.json) gives the ID
   `gnedknoeakplbcecobhfcackkajkgmfh`.
-- **Explorer TOTP.** Decide if the explorer shows TOTP codes. This stays open.
-  After a fill, the broker already copies the code to the clipboard (see the
-  [host ADR](adr/host-owns-the-vault.md)). Notes and custom
-  fields are decided. See the [vault explorer ADR](adr/vault-explorer.md).
-- **Explorer editing.** Editing is not in version 1. Decide the model later.
+- **Explorer editing.** The write path is open: `rbw-ng` (`edit --field`,
+  `item` JSON) for Passman only, while the system keeps upstream `rbw`.
+  Check that the two can share one `rbw-agent`, or give Passman its own
+  `rbw` profile. Test writes only on a disposable Vaultwarden.
