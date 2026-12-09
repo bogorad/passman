@@ -19,9 +19,15 @@ export interface LifecycleOptions {
 }
 
 const ATTRIBUTES = ["type", "name", "id", "autocomplete", "form", "disabled", "readonly", "hidden", "inert",
-  "aria-hidden", "aria-label", "aria-labelledby", "aria-describedby", "role", "class", "style", "for", "slot",
+  "aria-hidden", "aria-disabled", "aria-label", "aria-labelledby", "aria-describedby", "role", "class", "style", "for", "slot",
   "placeholder", "title", "required", "maxlength", "minlength", "pattern", "inputmode", "action", "formaction"];
 const CONTROL = "input,textarea,select,form,label,[role=form],[role=group],[role=dialog],[aria-labelledby]";
+/** A control that submits a form and is never a fill target. */
+const isSubmitLike = (element: Element): boolean => {
+  if (element.matches("button,[role=button]")) return true;
+  if (element.localName !== "input") return false;
+  return ["submit", "image", "button", "reset"].includes((element.getAttribute("type") ?? "text").toLowerCase());
+};
 /** Text attributes: an empty value and a missing attribute mean the same thing. Frameworks
  * write one and then the other. State attributes (disabled, hidden, type, name, and so on)
  * are never compared this way. */
@@ -212,6 +218,11 @@ export class DocumentLifecycle {
       } else if (record.type === "attributes" && element && (record.attributeName === "class" || record.attributeName === "style")) {
         // Class and style changes never cancel a fill. Live exposure checks run before each focus and write.
         // Rescan so newly shown fields are found.
+        this.registry.enqueue(element);
+        rescan = true;
+      } else if (record.type === "attributes" && element && (record.attributeName === "disabled" || record.attributeName === "aria-disabled") && isSubmitLike(element)) {
+        // A site turns its submit control on and off while the user types; it is never a fill target.
+        // Rescan so a newly enabled affordance is seen, but do not cancel the fill.
         this.registry.enqueue(element);
         rescan = true;
       } else if (element && (element.matches(CONTROL) || element.closest("form,label,[role=form],[role=dialog]"))) {

@@ -1,0 +1,145 @@
+import { test, expect, chromium, type Browser, type Page } from '@playwright/test';
+import { build } from 'esbuild';
+import { readFile } from 'node:fs/promises';
+import { startFixtureServer } from '../fixture-server.js';
+
+// Regression proof for the carrefour.es / SAP Gigya login (2026-12-09): Gigya
+// toggles the submit control's `disabled` attribute on `change` while the fill
+// writes the e-mail first. That attribute change must not invalidate the group
+// and cancel the fill; a `disabled` change on a fill target still must.
+let browser: Browser;
+let server: Awaited<ReturnType<typeof startFixtureServer>>;
+let script: string;
+let carrefour: string;
+
+test.beforeAll(async () => {
+  carrefour = await readFile(new URL('../fixtures/carrefour-login-snippet.html', import.meta.url), 'utf8');
+  const result = await build({ bundle: true, write: false, platform: 'browser', format: 'iife', globalName: 'SubmitDisabledFixture',
+    stdin: { resolveDir: process.cwd(), loader: 'ts', contents: `
+      import { DocumentLifecycle } from './src/chrome/index.ts';
+      import { collectDocument, assignFields } from './src/detector/index.ts';
+      import { createFiller } from './src/fill/index.ts';
+      let stored = [];
+      const lifecycle = new DocumentLifecycle({ document, onChange: () => {}, onInvalidate: () => {} });
+      lifecycle.start();
+      function identity() { return { documentId:'fixture', registeredNonce:'fixture-nonce', navigationEpoch:1, topOrigin:location.origin, frameOrigin:location.origin, privateContext:false }; }
+      function inspectGroups(groups) {
+        return groups.map(g => ({ flow: g.selectedFlow, need: g.need, blockers: g.blockers,
+          fields: g.fields.map(f => ({ id: lifecycle.resolve(f.handle)?.id ?? null, type: f.inputType, role: f.semanticRole, visible: f.visibleAtCollection, editable: f.editable })),
+          login: assignFields(g, 'login') }));
+      }
+      export function refresh() {
+        lifecycle.retry();
+        stored = collectDocument(document, lifecycle.flush());
+        return inspectGroups(stored);
+      }
+      export function inspect() { return inspectGroups(stored); }
+      const filler = createFiller({ currentContext: () => ({ ...identity(), tabId: 1, frameId: 0 }), isGrantActive: () => true,
+        // Drain mutations and re-collect so the observation carries the current revision.
+        resolve: handle => { const snapshot = lifecycle.flush(); const groups = collectDocument(document, snapshot);
+          const group = groups.find(g => g.fields.some(f => f.handle === handle)); const observation = group?.fields.find(f => f.handle === handle);
+          const element = lifecycle.resolve(handle); return group && observation && element ? { element, observation, group } : null; } });
+      export function fill() {
+        const group = stored.find(g => g.selectedFlow === 'login');
+        if (!group) return { status: 'abstained', reason: 'no-login-group' };
+        const assigned = assignFields(group, 'login');
+        if (assigned.reason) return { status: 'abstained', reason: assigned.reason };
+        const plan = { groupHandle: group.groupHandle, revision: group.revision, operationId: 'submit-disabled-op', planDigest: 'submit-disabled-digest', document: identity(), operation: 'login', assignments: assigned.assignments, overwrite: 'explicitly-approved', submit: false };
+        const prepared = filler.prepare(plan);
+        if (prepared.status !== 'prepared') return prepared;
+        const values = {};
+        for (const a of assigned.assignments) values[a.handle] = a.source === 'username' ? 'fixture-person@example.invalid' : 'fixture-password-NOT-A-CREDENTIAL';
+        const outcome = filler.commit(prepared.prepared, { operationId: plan.operationId, planDigest: plan.planDigest, binding: { ...identity(), tabId: 1, frameId: 0, groupHandle: plan.groupHandle, revision: plan.revision }, itemId: 'synthetic', expiresAt: Date.now() + 60000, state: 'reserved' }, values);
+        return { ...outcome, assignedIds: assigned.assignments.map(a => lifecycle.resolve(a.handle)?.id ?? null) };
+      }
+    ` } });
+  script = result.outputFiles[0]!.text;
+  server = await startFixtureServer();
+  const executablePath = process.env.PASSSMAN_CHROMIUM_EXECUTABLE;
+  browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : { channel: 'chromium' }), args: ['--no-sandbox', '--disable-dev-shm-usage'] });
+});
+
+test.afterAll(async () => { try { await browser?.close(); } finally { await server?.close(); } });
+
+declare global {
+  interface Window {
+    SubmitDisabledFixture: {
+      refresh(): any[];
+      inspect(): any[];
+      fill(): { status: string; reason?: string; completedHandles?: string[]; assignedIds?: string[] };
+    };
+  }
+}
+
+async function pageWith(html: string): Promise<Page> {
+  const page = await browser.newPage();
+  await page.goto(`${server.origin}/?id=F01&variant=labeled`);
+  await page.setContent(html);
+  await page.addScriptTag({ content: script });
+  await page.evaluate(() => window.SubmitDisabledFixture.refresh());
+  return page;
+}
+
+test('behavior: submit-disabled/carrefour-gigya a toggled submit disabled does not cancel a login fill', async () => {
+  const page = await pageWith(carrefour);
+  try {
+    const groups = await page.evaluate(() => window.SubmitDisabledFixture.inspect());
+    expect(groups).toHaveLength(1);
+    expect(groups[0].flow).toBe('login');
+    expect(groups[0].login.assignments).toHaveLength(2);
+
+    const outcome = await page.evaluate(() => window.SubmitDisabledFixture.fill());
+    expect(outcome.status).toBe('filled');
+    expect(outcome.completedHandles).toHaveLength(2);
+    expect(outcome.assignedIds?.sort()).toEqual(['gigya-loginID-1', 'gigya-password-1']);
+    await expect(page.locator('#gigya-loginID-1')).toHaveValue('fixture-person@example.invalid');
+    await expect(page.locator('#gigya-password-1')).toHaveValue('fixture-password-NOT-A-CREDENTIAL');
+    // Gigya removed disabled once both fields were valid.
+    await expect(page.locator('input[type=submit]')).not.toHaveAttribute('disabled');
+  } finally { await page.close(); }
+});
+
+test('behavior: submit-disabled/password-disabled a disabled change on the password field still cancels', async () => {
+  const html = `<!doctype html><body><form id="login"><h2>Sign in</h2>
+    <label for="user">Username</label><input id="user" name="username" type="text" autocomplete="username">
+    <label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password">
+    <input id="submit" type="submit" value="Sign in"></form>
+    <script>
+      document.getElementById('user').addEventListener('change', () => {
+        document.getElementById('password').setAttribute('disabled', 'disabled');
+      });
+    </script></body>`;
+  const page = await pageWith(html);
+  try {
+    const outcome = await page.evaluate(() => window.SubmitDisabledFixture.fill());
+    expect(outcome.status).toBe('partial');
+    expect(outcome.reason).toBe('changed-group');
+    expect(outcome.completedHandles).toHaveLength(1);
+    await expect(page.locator('#user')).toHaveValue('fixture-person@example.invalid');
+    await expect(page.locator('#password')).toHaveValue('');
+  } finally { await page.close(); }
+});
+
+test('behavior: submit-disabled/aria-disabled an aria-disabled change on a button submit does not cancel', async () => {
+  const html = `<!doctype html><body><form id="login"><h2>Sign in</h2>
+    <label for="user">Username</label><input id="user" name="username" type="text" autocomplete="username">
+    <label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password">
+    <button id="submit" type="submit" aria-disabled="true">Sign in</button></form>
+    <script>
+      const validate = () => {
+        const ready = document.getElementById('user').value && document.getElementById('password').value;
+        const submit = document.getElementById('submit');
+        if (ready) submit.removeAttribute('aria-disabled');
+        else submit.setAttribute('aria-disabled', 'true');
+      };
+      for (const field of document.querySelectorAll('input')) field.addEventListener('change', validate);
+    </script></body>`;
+  const page = await pageWith(html);
+  try {
+    const outcome = await page.evaluate(() => window.SubmitDisabledFixture.fill());
+    expect(outcome.status).toBe('filled');
+    expect(outcome.completedHandles).toHaveLength(2);
+    await expect(page.locator('#user')).toHaveValue('fixture-person@example.invalid');
+    await expect(page.locator('#password')).toHaveValue('fixture-password-NOT-A-CREDENTIAL');
+  } finally { await page.close(); }
+});
