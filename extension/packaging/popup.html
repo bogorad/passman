@@ -4,19 +4,28 @@
 <body>
   <div class="panel">
     <header class="app-header">
-      <div class="title-block">
-        <h1>Passman</h1>
-        <p id="vault-state" class="vault-state"></p>
+      <div class="hero">
+        <div class="hero-tile" aria-hidden="true"><span class="icon icon-shield"></span></div>
+        <div class="title-block">
+          <h1>Passman</h1>
+          <p id="vault-state" class="vault-state"></p>
+        </div>
       </div>
-      <button id="refresh" type="button" class="icon-button" aria-label="Refresh list" title="Refresh list">
-        <span class="icon icon-refresh" aria-hidden="true"></span>
-      </button>
+      <div class="header-actions">
+        <span id="item-count" class="count-pill" hidden></span>
+        <button id="refresh" type="button" class="icon-button" aria-label="Refresh list" title="Refresh list">
+          <span class="icon icon-refresh" aria-hidden="true"></span>
+        </button>
+        <button id="close" type="button" class="icon-button" aria-label="Close" title="Close">
+          <span class="icon icon-close" aria-hidden="true"></span>
+        </button>
+      </div>
     </header>
-    <p id="status" class="notice" role="status" aria-live="polite"></p>
-    <main id="forms" aria-label="Saved logins for this page"></main>
+    <div class="rule" aria-hidden="true"></div>
     <section id="jev" aria-label="Ask Jev"></section>
-    <p id="jev-note" class="notice" role="status" aria-live="polite"></p>
-    <p class="hint footer-hint">Choose a saved login to ask Dux Shell for approval. Nothing is filled before you approve. This menu never asks for your PIN or submits a form.</p>
+    <p id="jev-note" class="jev-note" role="status" aria-live="polite"></p>
+    <main id="forms" aria-label="Saved logins for this page"></main>
+    <p id="status" class="notice" role="status" aria-live="polite"></p>
   </div>
   <script type="module" src="popup.js"></script>
 </body>

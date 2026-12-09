@@ -172,8 +172,12 @@ Passman uses the work of other projects. We thank their authors.
   code.
 - **[Bitwarden](https://bitwarden.com/)** defines the URI match types that
   Passman follows. Passman is not a Bitwarden product.
-- **Material Symbols** icons by Google, Apache-2.0, provide the row, header,
-  state and badge glyphs that the extension bundles as inline SVGs.
+- **Material Design Icons** (MDI) by Templarian and contributors,
+  Apache-2.0, provide the shield, key, clock, account, refresh, close, notice,
+  lock and robot glyphs that the extension bundles as SVG masks.
+- **[JetBrains Mono](https://github.com/JetBrains/JetBrainsMono)** by the
+  JetBrains Mono Project Authors, SIL Open Font License 1.1, is the bundled
+  monospace font of the popup.
 - **Other password managers.** The form and one-time code detection uses
   ideas from studies of Bitwarden clients, KeePassXC-Browser, Proton Pass,
   Passbolt, PassFF and Chromium autofill. We wrote our own code and word

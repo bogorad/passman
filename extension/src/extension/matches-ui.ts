@@ -27,6 +27,11 @@ export interface ListOptions {
   readonly labelPrefix?: string;
   /** Line shown instead of the default empty line when the list has no items. */
   readonly emptyLine?: string;
+  /** Row glyph: a key for a login, a clock for a one-time code, an account for
+   * an identifier-only step. Default is a login key. */
+  readonly icon?: 'login' | 'otp' | 'identifier';
+  /** The second line under the name, for example "Login · example.com". */
+  readonly subtitle?: string;
 }
 
 /** Draw a name list, or one status line, into `container`. Names are written
@@ -55,17 +60,36 @@ export function renderMatches(document: UiDocument, container: UiElement, reply:
     // The full text is the tooltip, so a long name stays reachable after the
     // row truncates it with an ellipsis.
     row.setAttribute('title', text);
+    // The accessible name stays exactly the row text so a screen reader (and
+    // the behaviour tests) read the item, not the glyph and subtitle.
+    row.setAttribute('aria-label', text);
+    const icon = document.createElement('span');
+    icon.className = `row-icon row-icon-${options.icon ?? 'login'}`;
+    icon.setAttribute('aria-hidden', 'true');
+    const body = document.createElement('span');
+    body.className = 'row-text';
     const label = document.createElement('span');
     label.className = 'row-label';
     label.textContent = text;
-    row.append(label);
+    body.append(label);
+    if (options.subtitle !== undefined && options.subtitle !== '') {
+      const subtitle = document.createElement('span');
+      subtitle.className = 'row-subtitle';
+      subtitle.textContent = options.subtitle;
+      subtitle.setAttribute('aria-hidden', 'true');
+      body.append(subtitle);
+    }
+    row.append(icon, body);
     row.addEventListener('click', (event) => {
       if (!event.isTrusted) return;
       options.onPick(item.id);
     });
     return row;
   });
-  const focusRow = (index: number): void => { rows[index]?.focus(); };
+  const focusRow = (index: number): void => {
+    rows.forEach((row, position) => row.setAttribute('aria-selected', position === index ? 'true' : 'false'));
+    rows[index]?.focus();
+  };
   rows.forEach((row, index) => row.addEventListener('keydown', (event) => {
     if (event.key === 'ArrowDown') { event.preventDefault(); focusRow((index + 1) % rows.length); }
     else if (event.key === 'ArrowUp') { event.preventDefault(); focusRow((index + rows.length - 1) % rows.length); }

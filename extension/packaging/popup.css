@@ -1,317 +1,378 @@
-/* Dux-style popup. All colors come from theme.css tokens. Bundled Material
- * Symbols (Rounded, outlined, weight 400) are used as CSS masks. */
+/* Passman popup, following the original dms-bitwarden-cli panel look: a hero
+ * header, a quick bar, 64px rows with subtitles, a sticky notice box and
+ * centred state screens. All colors come from theme.css tokens. MDI glyphs
+ * (Apache-2.0) are bundled as SVG masks under icons/mdi/; see SOURCES.md. */
 :root {
-  --icon-person: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z'/%3E%3C/svg%3E");
-  --icon-key: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12.65 10C11.83 7.67 9.61 6 7 6c-3.31 0-6 2.69-6 6s2.69 6 6 6c2.61 0 4.83-1.67 5.65-4H17v4h4v-4h2v-4H12.65zM7 14c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2z'/%3E%3C/svg%3E");
-  --icon-refresh: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M17.65 6.35C16.2 4.9 14.21 4 12 4c-4.42 0-7.99 3.58-8 8s3.57 8 8 8c3.73 0 6.84-2.55 7.73-6h-2.08c-.82 2.33-3.04 4-5.65 4-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z'/%3E%3C/svg%3E");
-  --icon-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M16.59 8.59 12 13.17 7.41 8.59 6 10l6 6 6-6z'/%3E%3C/svg%3E");
-  --icon-warning: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z'/%3E%3C/svg%3E");
-  --icon-lock: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z'/%3E%3C/svg%3E");
-  --icon-info: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z'/%3E%3C/svg%3E");
+  --icon-shield: url("icons/mdi/shield-half-full.svg");
+  --icon-key: url("icons/mdi/key-variant.svg");
+  --icon-doc: url("icons/mdi/file-document-outline.svg");
+  --icon-account: url("icons/mdi/account.svg");
+  --icon-clock: url("icons/mdi/clock-outline.svg");
+  --icon-refresh: url("icons/mdi/refresh.svg");
+  --icon-close: url("icons/mdi/close.svg");
+  --icon-info: url("icons/mdi/information.svg");
+  --icon-alert: url("icons/mdi/alert-circle.svg");
+  --icon-lock: url("icons/mdi/lock.svg");
+  --icon-robot: url("icons/mdi/robot.svg");
+  --icon-check: url("icons/mdi/check.svg");
 }
 
 * { box-sizing: border-box; }
 
-html, body {
-  margin: 0;
-  padding: 0;
-}
+html, body { margin: 0; padding: 0; }
+
+html { scrollbar-width: thin; scrollbar-color: var(--outline) transparent; }
 
 body {
   width: 360px;
-  background: var(--surface);
+  background: var(--surface-container);
   color: var(--surface-text);
   font-family: var(--font-family);
   font-size: var(--font-medium);
-  line-height: 1.45;
+  line-height: 1.25;
+  -webkit-font-smoothing: antialiased;
 }
+
+button, input, select, textarea { font: inherit; color: inherit; outline: none; }
 
 .panel {
-  padding: var(--space-l);
+  width: 360px;
+  padding: 12px;
   display: flex;
   flex-direction: column;
-  gap: var(--space-m);
+  gap: 12px;
 }
 
+/* Monochrome MDI glyph masks: 20px by default, 14px inside buttons. */
+.icon {
+  display: inline-block;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  background: currentColor;
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+}
+.icon-shield { -webkit-mask-image: var(--icon-shield); mask-image: var(--icon-shield); }
+.icon-refresh { -webkit-mask-image: var(--icon-refresh); mask-image: var(--icon-refresh); }
+.icon-close { -webkit-mask-image: var(--icon-close); mask-image: var(--icon-close); }
+.icon-key { -webkit-mask-image: var(--icon-key); mask-image: var(--icon-key); }
+.icon-clock { -webkit-mask-image: var(--icon-clock); mask-image: var(--icon-clock); }
+.icon-account { -webkit-mask-image: var(--icon-account); mask-image: var(--icon-account); }
+.icon-info { -webkit-mask-image: var(--icon-info); mask-image: var(--icon-info); }
+.icon-alert { -webkit-mask-image: var(--icon-alert); mask-image: var(--icon-alert); }
+.icon-lock { -webkit-mask-image: var(--icon-lock); mask-image: var(--icon-lock); }
+.icon-robot { -webkit-mask-image: var(--icon-robot); mask-image: var(--icon-robot); }
+.icon-check { -webkit-mask-image: var(--icon-check); mask-image: var(--icon-check); }
+
+/* C3: hero header. */
 .app-header {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: var(--space-s);
+  gap: 8px;
 }
-
-.title-block { min-width: 0; }
-
-h1 {
-  margin: 0;
-  font-size: var(--font-large);
-  font-weight: 500;
-  color: var(--surface-text);
-}
-
-.vault-state {
-  margin: 2px 0 0;
-  font-size: var(--font-small);
-  color: var(--surface-variant-text);
-}
-
-.icon-button {
+.hero { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.hero-tile {
   flex: none;
   width: 40px;
   height: 40px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  border-radius: var(--radius);
+  background: var(--focus);
+  color: var(--primary);
+}
+.hero-tile .icon { width: 20px; height: 20px; }
+.title-block { min-width: 0; }
+h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.05;
+  color: var(--surface-text);
+}
+.vault-state {
+  margin: 2px 0 0;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  color: var(--surface-variant-text);
+}
+.vault-state:empty { display: none; }
+.header-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+.count-pill {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 2px 5px;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--surface-variant-text);
+  white-space: nowrap;
+}
+.count-pill[hidden] { display: none; }
+.icon-button {
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   padding: 0;
-  border: none;
-  border-radius: var(--radius-full);
+  border: 1px solid transparent;
+  border-radius: var(--radius);
   background: transparent;
   color: var(--surface-text);
   cursor: pointer;
 }
-
-.icon-button:hover { background: var(--surface-container-high); }
+.icon-button .icon { width: 14px; height: 14px; }
+.icon-button:hover { background: var(--hover); }
+.icon-button:focus-visible { background: var(--focus); border-color: var(--primary); outline: none; }
 .icon-button:disabled { opacity: 0.38; cursor: default; }
-.icon-button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 
-.icon {
-  width: 22px;
-  height: 22px;
-  background: currentColor;
-  -webkit-mask: var(--icon-refresh) center / contain no-repeat;
-  mask: var(--icon-refresh) center / contain no-repeat;
-}
+.rule { height: 1px; background: var(--rule); }
 
-/* Notice strip, like Dux StatusNotice: a tone-tinted rounded strip, a small
- * tone glyph and the message in surfaceText. */
-.notice {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-s);
-  margin: 0;
-  padding: var(--space-s) var(--space-m);
-  border-radius: var(--radius-m);
-  background: color-mix(in srgb, var(--primary) 12%, transparent);
+/* C4: quick bar; the caption spans the row under the buttons. */
+#jev { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+#jev:empty { display: none; }
+.jev-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: transparent;
   color: var(--surface-text);
-  font-size: var(--font-small);
-  white-space: pre-line;
+  font-size: 12px;
+  cursor: pointer;
 }
-.notice:empty { display: none; }
-.notice::before {
-  content: "i";
-  flex: none;
-  font-weight: 600;
-  font-size: var(--font-medium);
-  line-height: 1.2;
-  color: var(--primary);
-}
-.notice-error { background: color-mix(in srgb, var(--error) 12%, transparent); }
-.notice-error::before { content: "!"; color: var(--error); }
-.notice-warning { background: color-mix(in srgb, var(--warning) 12%, transparent); }
-.notice-warning::before { content: "!"; color: var(--warning-glyph); }
-.notice-info::before { content: "i"; color: var(--primary); }
-
-/* The login / OTP list, like Dux ItemRow. */
-#forms { display: flex; flex-direction: column; gap: var(--space-m); }
-
-#forms section { display: flex; flex-direction: column; gap: var(--space-s); }
-
-/* Card section headings only. The waiting view's name (h2) is a direct child
- * of #forms, not inside a section, so it keeps its own large Dux style. */
-#forms section h2 {
+.jev-button .icon { width: 14px; height: 14px; }
+.jev-button:hover { background: var(--hover); border-color: var(--border); }
+.jev-button:focus-visible { background: var(--focus); border-color: var(--primary); outline: none; }
+.jev-caption {
+  flex-basis: 100%;
   margin: 0;
-  font-size: var(--font-small);
-  font-weight: 600;
-  letter-spacing: 0.02em;
+  font-size: 12px;
   color: var(--surface-variant-text);
 }
 
-[role="listbox"] { display: flex; flex-direction: column; gap: var(--space-xs); }
+.jev-note { margin: 0; font-size: 12px; color: var(--surface-variant-text); white-space: pre-line; }
+.jev-note:empty { display: none; }
+
+/* C5 + C6: sections and rows. */
+#forms { display: flex; flex-direction: column; gap: 12px; }
+#forms section { display: flex; flex-direction: column; gap: 4px; }
+#forms section h2 {
+  margin: 0;
+  padding-top: 2px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: var(--surface-variant-text);
+}
+
+[role="listbox"] {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 340px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--outline) transparent;
+}
 
 [role="option"] {
-  position: relative;
-  display: flex;
+  display: grid;
+  grid-template-columns: 20px 1fr;
   align-items: center;
+  column-gap: 10px;
   width: 100%;
-  min-height: 48px;
-  padding: 0 var(--space-m) 0 44px;
-  border: none;
-  border-radius: var(--radius-m);
+  min-height: 64px;
+  padding: 0 8px 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
   background: transparent;
   color: var(--surface-text);
   font: inherit;
   text-align: left;
   cursor: pointer;
-  overflow: hidden;
 }
-
-/* The label is the flex child that truncates; min-width 0 lets it shrink so
- * the ellipsis shows instead of the text spilling past the row edge. */
+.row-icon {
+  width: 20px;
+  height: 20px;
+  background: currentColor;
+  color: var(--surface-variant-text);
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+}
+.row-icon-login { -webkit-mask-image: var(--icon-key); mask-image: var(--icon-key); }
+.row-icon-otp { -webkit-mask-image: var(--icon-clock); mask-image: var(--icon-clock); color: var(--primary); }
+.row-icon-identifier { -webkit-mask-image: var(--icon-account); mask-image: var(--icon-account); }
+.row-text { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .row-label {
-  min-width: 0;
-  flex: 1 1 auto;
+  font-size: 14px;
+  font-weight: 700;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
-[role="option"]::before {
-  content: "";
-  position: absolute;
-  left: 14px;
-  top: 50%;
-  width: 20px;
-  height: 20px;
-  transform: translateY(-50%);
-  background: var(--surface-variant-text);
-  -webkit-mask: var(--icon-person) center / contain no-repeat;
-  mask: var(--icon-person) center / contain no-repeat;
+.row-subtitle {
+  font-size: 12px;
+  color: var(--surface-variant-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-
-[role="option"].option-otp::before {
-  -webkit-mask-image: var(--icon-key);
-  mask-image: var(--icon-key);
-}
-
-[role="option"]:hover { background: var(--surface-container-high); }
-
+[role="option"]:hover { background: var(--hover); }
 [role="option"]:focus-visible,
 [role="option"][aria-selected="true"] {
-  outline: 2px solid var(--primary);
-  outline-offset: -2px;
-  background: var(--primary-container);
+  background: var(--selected);
+  border-color: var(--border);
+  outline: none;
 }
+[role="option"]:focus-visible .row-label { color: var(--surface-text); }
 
-/* Empty and state screens, like Dux StatusScreen: a centred icon and one line. */
+/* C7: sticky status notice. The caption and glyph are pseudo-elements so the
+ * element's text stays exactly the message for the tests. */
+.notice {
+  position: sticky;
+  bottom: 10px;
+  margin: 0;
+  padding: 24px 8px 8px 30px;
+  border: 1px solid var(--primary);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--surface-text);
+  font-size: 12px;
+  line-height: 1.3;
+  white-space: pre-line;
+}
+.notice:empty { display: none; }
+.notice:not(:empty)::before {
+  content: "";
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  width: 14px;
+  height: 14px;
+  background: var(--primary);
+  -webkit-mask: var(--icon-info) center / contain no-repeat;
+  mask: var(--icon-info) center / contain no-repeat;
+}
+.notice:not(:empty)::after {
+  content: "STATUS";
+  position: absolute;
+  left: 30px;
+  top: 7px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+  color: var(--primary);
+}
+.notice-error { border-color: var(--error); }
+.notice-error:not(:empty)::before {
+  background: var(--error);
+  -webkit-mask-image: var(--icon-alert);
+  mask-image: var(--icon-alert);
+}
+.notice-error:not(:empty)::after { content: "NEEDS ATTENTION"; color: var(--error); }
+
+/* C8: centred state and waiting screens. */
 .state {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--space-s);
+  justify-content: center;
+  gap: 6px;
   margin: 0;
-  padding: var(--space-l) var(--space-m);
+  padding: 16px 12px;
   color: var(--surface-variant-text);
-  font-size: var(--font-small);
+  font-size: 14px;
   text-align: center;
 }
-
 .state::before {
   content: "";
-  width: 28px;
-  height: 28px;
+  width: 36px;
+  height: 36px;
   background: var(--surface-variant-text);
-  -webkit-mask: var(--icon-info) center / contain no-repeat;
-  mask: var(--icon-info) center / contain no-repeat;
-}
-.state-error::before {
-  background: var(--error);
-  -webkit-mask-image: var(--icon-warning);
-  mask-image: var(--icon-warning);
+  -webkit-mask: var(--icon-shield) center / contain no-repeat;
+  mask: var(--icon-shield) center / contain no-repeat;
 }
 .state-locked::before {
-  background: var(--error);
+  background: var(--primary);
+  opacity: 0.85;
   -webkit-mask-image: var(--icon-lock);
   mask-image: var(--icon-lock);
 }
-
-/* Buttons: tonal by default, filled for the primary action. */
-button {
-  font: inherit;
-  color: var(--surface-text);
+.state-error::before {
+  background: var(--error);
+  -webkit-mask-image: var(--icon-alert);
+  mask-image: var(--icon-alert);
 }
 
-.app-button,
-#jev button {
-  height: 36px;
-  padding: 0 var(--space-l);
-  border: none;
-  border-radius: var(--radius-full);
-  background: var(--surface-container-high);
-  color: var(--surface-text);
-  font-size: var(--font-medium);
-  cursor: pointer;
-}
-
-.app-button:hover, #jev button:hover { background: var(--surface-container-highest); }
-.app-button:disabled, #jev button:disabled { opacity: 0.38; cursor: default; }
-.app-button:focus-visible, #jev button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
-
-.app-button.primary,
-#jev button.primary {
-  background: var(--primary);
-  color: var(--primary-text);
-}
-.app-button.primary:hover, #jev button.primary:hover { background: var(--primary); filter: brightness(1.05); }
-
-#jev { display: flex; flex-direction: column; gap: var(--space-s); }
-
-.hint { margin: 0; font-size: var(--font-small); color: var(--surface-variant-text); }
-/* One compact footer block: small text over a faint top rule. */
-.footer-hint {
-  margin-top: var(--space-s);
-  padding-top: var(--space-s);
-  border-top: 1px solid color-mix(in srgb, var(--outline) 30%, transparent);
-}
-
-.warning {
-  display: flex;
-  align-items: center;
-  gap: var(--space-xs);
-  color: var(--surface-text);
-}
-.warning::before {
-  content: "";
-  flex: none;
-  width: 16px;
-  height: 16px;
-  background: var(--warning-glyph);
-  -webkit-mask: var(--icon-warning) center / contain no-repeat;
-  mask: var(--icon-warning) center / contain no-repeat;
-}
-
-/* Waiting screen, like the Dux approval screen. */
 .waiting {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--space-s);
-  padding: var(--space-l) var(--space-m);
+  gap: 6px;
+  padding: 16px 12px;
   text-align: center;
+}
+.waiting .spinner {
+  width: 36px;
+  height: 36px;
+  background: var(--surface-variant-text);
+  -webkit-mask: var(--icon-refresh) center / contain no-repeat;
+  mask: var(--icon-refresh) center / contain no-repeat;
 }
 .waiting h2 {
   margin: 0;
-  font-size: var(--font-xlarge);
-  font-weight: 500;
+  font-size: 20px;
+  font-weight: 700;
   color: var(--surface-text);
   overflow-wrap: anywhere;
 }
-.waiting p { margin: 0; font-size: var(--font-small); color: var(--surface-variant-text); }
-
-.spinner {
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  border: 2px solid var(--surface-container-highest);
-  border-top-color: var(--primary);
-}
-
+.waiting p { margin: 0; font-size: 12px; color: var(--surface-variant-text); }
 @media (prefers-reduced-motion: no-preference) {
-  .spinner { animation: spin 0.9s linear infinite; }
+  .waiting .spinner { animation: spin 0.9s linear infinite; }
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-/* Native selects and fields, styled like Dux DTextField. No details or
- * checkboxes are shown any more. */
+/* Small captions under a list (for example the PIN hint) and the OTP warning. */
+.hint { margin: 0; font-size: 12px; color: var(--surface-variant-text); }
+.warning { display: flex; align-items: center; gap: 4px; }
+.warning::before {
+  content: "";
+  flex: none;
+  width: 14px;
+  height: 14px;
+  background: var(--warning-glyph);
+  -webkit-mask: var(--icon-alert) center / contain no-repeat;
+  mask: var(--icon-alert) center / contain no-repeat;
+}
+
+/* C9: no browser-default widget. */
 select, input, textarea {
   width: 100%;
-  padding: var(--space-s) var(--space-m);
-  border: none;
-  border-radius: var(--radius-m);
-  background: var(--surface-container-high);
+  padding: 6px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: var(--surface);
   color: var(--surface-text);
-  font: inherit;
 }
 select:focus-visible, input:focus-visible, textarea:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 0;
+  background: var(--focus);
+  border-color: var(--primary);
 }

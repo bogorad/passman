@@ -71,16 +71,39 @@ the file list are in [`dux/THIRD-PARTY-NOTICES.md`](dux/THIRD-PARTY-NOTICES.md).
 
 ## Extension icons
 
-The Chrome extension bundles inline SVG glyphs from [Material Symbols](https://fonts.google.com/icons)
-(Rounded, outlined, weight 400): person, key, refresh, chevron, warning and
-lock. They live in [`extension/packaging/popup.css`](extension/packaging/popup.css)
-as CSS masks, so no remote font or URL is loaded under the extension CSP.
+The Chrome extension uses [Material Design Icons](https://github.com/Templarian/MaterialDesign-SVG)
+(MDI) glyphs: shield-half-full, key-variant, file-document-outline, account,
+clock-outline, refresh, close, information, alert-circle, lock, robot and
+check. The SVG files are committed under
+[`extension/packaging/icons/mdi/`](extension/packaging/icons/mdi/) and used as
+CSS masks with `currentColor`, so no remote font or URL is loaded under the
+extension CSP.
 
 | Item | Value |
 | --- | --- |
-| Source | Google Material Symbols |
+| Source | [`Templarian/MaterialDesign-SVG`](https://github.com/Templarian/MaterialDesign-SVG) |
+| Files | `extension/packaging/icons/mdi/*.svg` |
 | License | Apache-2.0 |
-| Copyright | Google LLC |
+| Copyright | Material Design Icons (Templarian and contributors) |
+
+The separate Chrome toolbar PNGs (`icon-16.png` ... `icon-128.png`) are still
+rendered from [`extension/packaging/icons/passman.svg`](extension/packaging/icons/passman.svg),
+which draws the Material Symbols "key" glyph (Google, Apache-2.0) on the Dux
+primary colour. The popup itself uses only the MDI glyphs above.
+
+## Extension font
+
+The popup bundles [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono)
+Regular 400 and Bold 700 as woff2, with its OFL licence. [`theme.css`](extension/packaging/theme.css)
+declares the `@font-face` rules and uses the stack `"JetBrains Mono",
+ui-monospace, monospace`.
+
+| Item | Value |
+| --- | --- |
+| Source | [`JetBrains/JetBrainsMono` v2.304 release](https://github.com/JetBrains/JetBrainsMono/releases/tag/v2.304) |
+| Files | `extension/packaging/fonts/JetBrainsMono-Regular.woff2`, `JetBrainsMono-Bold.woff2`, `OFL.txt` |
+| License | SIL Open Font License 1.1 |
+| Copyright | The JetBrains Mono Project Authors |
 
 ## Build and test
 

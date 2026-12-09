@@ -69,13 +69,24 @@ test('an empty list draws the empty line', () => {
 
 test('rows show names as text plus a title tooltip and carry no id or data attribute', () => {
   const { document, container } = fakeDocument();
-  const rows = renderMatches(document, container, { items }, { onPick: () => {}, onClose: () => {} });
-  assert.deepEqual((rows as FakeElement[]).map((row) => row.children[0]!.textContent), items.map((item) => item.name));
-  for (const row of rows as FakeElement[]) {
-    assert.deepEqual([...row.attributes.keys()], ['role', 'title']);
-    assert.equal(row.attributes.get('title'), row.children[0]!.textContent);
-    assert.equal(row.children.length, 1);
-    assert.equal(row.children[0]!.tag, 'span');
+  const rows = renderMatches(document, container, { items }, { onPick: () => {}, onClose: () => {}, subtitle: 'Login · example.com' });
+  for (const [index, row] of (rows as FakeElement[]).entries()) {
+    const icon = row.children[0]!;
+    const body = row.children[1]!;
+    const label = body.children[0]!;
+    const subtitle = body.children[1]!;
+    // The row icon is a glyph span; the name and subtitle are plain text.
+    assert.equal(icon.tag, 'span');
+    assert.equal(icon.attributes.get('aria-hidden'), 'true');
+    assert.equal(label.textContent, items[index]!.name);
+    assert.equal(subtitle.textContent, 'Login · example.com');
+    // The accessible name and tooltip are exactly the row text, so a name
+    // like "<img ...>" stays text and can never become markup.
+    assert.equal(row.attributes.get('role'), 'option');
+    assert.equal(row.attributes.get('aria-label'), items[index]!.name);
+    assert.equal(row.attributes.get('title'), items[index]!.name);
+    assert.equal(row.children.length, 2);
+    assert.ok(![...row.attributes.keys()].some((key) => key === 'id' || key.startsWith('data-')));
   }
   assert.equal(rowsOf(container).length, 3);
 });

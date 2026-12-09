@@ -6,7 +6,7 @@ const forms = document.getElementById('forms')!;
 const jev = document.getElementById('jev')!;
 const jevNote = document.getElementById('jev-note')!;
 const vaultState = document.getElementById('vault-state')!;
-const footerHint = document.querySelector('.footer-hint') as HTMLElement | null;
+const itemCount = document.getElementById('item-count') as HTMLElement;
 /** The last Ask Jev answer. It is plain text. It stays until the next ask or refresh. */
 let jevLines: string[] = [];
 /** After a pick the popup stays up only long enough to show an early host
@@ -14,6 +14,7 @@ let jevLines: string[] = [];
  * popup on a desktop, so the popup then closes itself. */
 const EARLY_ERROR_WINDOW_MS = 500;
 const refresh = document.getElementById('refresh') as HTMLButtonElement;
+const closeButton = document.getElementById('close') as HTMLButtonElement;
 let busy = false;
 /** A state push that arrives while a pick or ask is in flight is kept and
  * applied when the busy work ends, so the view never stays stale. */
@@ -27,7 +28,6 @@ const fillable = new Set(['login', 'identifier-first', 'reauthentication']);
 /** A frame offers a list when it has one of these flows. OTP challenge is the
  * one-time code mode of the list. */
 const listFlows = new Set([...fillable, 'otp-challenge']);
-const flowNames: Readonly<Record<string, string>> = { login: 'Sign in', 'identifier-first': 'Fill username', reauthentication: 'Fill password' };
 
 function send(body: Readonly<Record<string, unknown>>): Promise<unknown> {
   return chrome.runtime.sendMessage({ version: EXTENSION_VERSION, ...body });
@@ -38,12 +38,6 @@ function setStatus(text: string, level: 'info' | 'error' | 'warning'): void {
   statusView.className = text ? `notice notice-${level}` : 'notice';
 }
 
-/** Show the footer hint on the main list screen only (P6). The waiting, empty,
- * locked and no-form screens do not need it. */
-function showFooter(visible: boolean): void {
-  if (footerHint) footerHint.hidden = !visible;
-}
-
 /** A centred state screen, like the Dux StatusScreen: one icon and one line in
  * the main content area, used when there is no list to show. */
 function renderState(text: string, level: 'info' | 'error' | 'locked' = 'info'): void {
@@ -52,31 +46,39 @@ function renderState(text: string, level: 'info' | 'error' | 'locked' = 'info'):
   state.className = level === 'info' ? 'state' : `state state-${level}`;
   state.textContent = text;
   forms.append(state);
-  showFooter(false);
 }
 
 /** Put keyboard focus on the first list row, like the Dux list. A call while
  * the popup window is not yet focused does not stick in Chromium, so this also
  * runs when the window gains focus and on the next frame. */
 function focusFirstRow(): void {
-  const row = forms.querySelector('[role="option"]') as HTMLElement | null;
-  if (row && document.activeElement !== row) row.focus();
+  const rows = forms.querySelectorAll('[role="option"]');
+  const row = rows[0] as HTMLElement | undefined;
+  if (!row) return;
+  rows.forEach((candidate, index) => candidate.setAttribute('aria-selected', index === 0 ? 'true' : 'false'));
+  if (document.activeElement !== row) row.focus();
 }
 
 function vaultLabel(state: Status): string {
-  if (!state.available) return 'Passman host not available';
+  if (!state.available) return 'Not connected';
   if (state.locked) return 'Vault locked';
   if (state.pin === 'needed') return 'PIN needed';
   return 'Ready';
+}
+
+/** The host of a frame origin for the row subtitle; the origin itself if the
+ * URL cannot be parsed. */
+function hostOf(origin: string): string {
+  try { return new URL(origin).host || origin; } catch { return origin; }
 }
 
 function applyVaultState(value: unknown): void {
   try { vaultState.textContent = vaultLabel(parseStatus(value)); } catch { /* Keep the last label. */ }
 }
 
-/** The waiting view, like the Dux approval screen: a spinner, the item name
- * large and centred, and the site small under it. Results are shown once, in
- * the notice strip only (P3). */
+/** The waiting view, like the Dux approval screen: a spinning refresh glyph,
+ * the item name large and centred, and the waiting line (or the site after an
+ * early error) small under it. */
 function renderWaiting(name: string, site: string, waiting: boolean): void {
   const view = document.createElement('div');
   view.className = 'waiting';
@@ -89,10 +91,9 @@ function renderWaiting(name: string, site: string, waiting: boolean): void {
   const title = document.createElement('h2');
   title.textContent = name;
   const where = document.createElement('p');
-  where.textContent = site;
+  where.textContent = waiting ? 'Waiting for approval in Dux Shell…' : site;
   view.append(title, where);
   forms.replaceChildren(view);
-  showFooter(false);
 }
 
 async function pick(context: unknown, groupHandle: string, itemId: string, name: string, site: string): Promise<void> {
@@ -173,7 +174,6 @@ async function askJev(frame: FrameSummary): Promise<void> {
 
 function setJevNote(text: string): void {
   jevNote.textContent = text;
-  jevNote.className = text ? 'notice notice-info' : 'notice';
 }
 
 function renderJev(frames: readonly FrameSummary[], state: Status): void {
@@ -185,16 +185,22 @@ function renderJev(frames: readonly FrameSummary[], state: Status): void {
     if (!jevOffered(frame, fillable)) continue;
     const button = document.createElement('button');
     button.type = 'button';
-    button.className = 'app-button';
-    button.textContent = frame.context.frameOrigin === frame.context.topOrigin ? 'Ask Jev' : `Ask Jev — ${frame.context.frameOrigin}`;
+    button.className = 'jev-button';
+    button.setAttribute('aria-label', 'Ask Jev');
+    const icon = document.createElement('span');
+    icon.className = 'icon icon-robot';
+    icon.setAttribute('aria-hidden', 'true');
+    const label = document.createElement('span');
+    label.textContent = 'Ask Jev';
+    button.append(icon, label);
     button.title = 'Send the field names and labels of this page to Jev. No field value and no address is sent.';
     button.addEventListener('click', () => { void askJev(frame); });
     jev.append(button);
   }
   if (jev.childElementCount) {
     const hint = document.createElement('p');
-    hint.className = 'hint';
-    hint.textContent = 'Ask Jev sends the names and labels of the input fields of this page to an outside service. It sends no value, no address and no site name.';
+    hint.className = 'jev-caption';
+    hint.textContent = 'Sends field names and labels to Jev. No values, no address.';
     jev.append(hint);
   }
 }
@@ -204,8 +210,8 @@ async function load(): Promise<void> {
   forms.replaceChildren();
   jev.replaceChildren();
   setJevNote(jevLines.join('\n'));
-  // The footer hint belongs to the main list screen only (P6).
-  showFooter(false);
+  itemCount.hidden = true;
+  itemCount.textContent = '';
   try {
     const snapshot = await send({ type: 'snapshot' }) as PopupSnapshot;
     const state = parseStatus(snapshot.status);
@@ -213,6 +219,7 @@ async function load(): Promise<void> {
     if (!state.available) { renderState(explain('native-unavailable'), 'error'); return; }
     let shown = false;
     let listShown = false;
+    let itemTotal = 0;
     let ambiguous = false;
     for (const frame of snapshot.frames) {
       const group = popupGroup(frame, listFlows);
@@ -221,8 +228,8 @@ async function load(): Promise<void> {
         continue;
       }
       shown = true;
-      const suffix = frame.context.frameOrigin === frame.context.topOrigin ? '' : ` — ${frame.context.frameOrigin}`;
       const site = frame.context.frameOrigin;
+      const host = hostOf(frame.context.frameOrigin);
       const otp = group.flow === 'otp-challenge';
       const reply = parseMatchesReply(await send({ type: otp ? 'otp-matches' : 'matches', context: frame.context }));
       const stateLine = 'code' in reply ? matchesLine(reply) : reply.items.length === 0 ? (otp ? OTP_EMPTY_LINE : EMPTY_LINE) : null;
@@ -240,10 +247,12 @@ async function load(): Promise<void> {
       const title = document.createElement('h2');
       const body = document.createElement('div');
       if (otp) {
-        title.textContent = `One-time code${suffix}`;
+        title.textContent = 'One-time code';
         renderMatches(document, body, reply, {
           labelPrefix: OTP_ROW_PREFIX,
           emptyLine: OTP_EMPTY_LINE,
+          icon: 'otp',
+          subtitle: `One-time code · ${host}`,
           onPick: (itemId) => {
             const name = 'items' in reply ? reply.items.find((item) => item.id === itemId)?.name ?? '' : '';
             void pick(frame.context, group.groupHandle, itemId, name, site);
@@ -258,9 +267,11 @@ async function load(): Promise<void> {
           section.append(hint);
         }
       } else {
-        title.textContent = `${flowNames[group.flow] ?? 'Sign in'}${suffix}`;
         const identifierOnly = group.flow === 'identifier-first' && group.identifier && !group.password;
+        title.textContent = 'Sign in';
         renderMatches(document, body, reply, {
+          icon: identifierOnly ? 'identifier' : 'login',
+          subtitle: `${identifierOnly ? 'Username' : 'Login'} · ${host}`,
           onPick: (itemId) => {
             const name = 'items' in reply ? reply.items.find((item) => item.id === itemId)?.name ?? '' : '';
             if (identifierOnly) void pickIdentifier(frame.context, group.groupHandle, itemId);
@@ -272,6 +283,7 @@ async function load(): Promise<void> {
       }
       forms.append(section);
       listShown = true;
+      if ('items' in reply) itemTotal += reply.items.length;
     }
     if (!shown) renderState(explain(ambiguous ? 'ambiguous-group' : 'no-authentication-group'), ambiguous ? 'error' : 'info');
     if (state.pin === 'needed') {
@@ -281,7 +293,10 @@ async function load(): Promise<void> {
       forms.append(hint);
     }
     renderJev(snapshot.frames, state);
-    showFooter(listShown);
+    if (listShown) {
+      itemCount.textContent = `${itemTotal} item${itemTotal === 1 ? '' : 's'}`;
+      itemCount.hidden = false;
+    }
     // Keyboard focus starts on the first row, the Dux list behaviour.
     // Up/Down/Home/End move from there.
     focusFirstRow();
@@ -290,6 +305,7 @@ async function load(): Promise<void> {
 }
 
 refresh.addEventListener('click', () => { jevLines = []; void load(); });
+closeButton.addEventListener('click', () => window.close());
 // When the popup window gains focus, put keyboard focus on the first row.
 window.addEventListener('focus', focusFirstRow);
 // The worker pushes a vault state change. Reload the view so the locked line,
@@ -301,7 +317,17 @@ chrome.runtime.onMessage.addListener((raw: unknown) => {
   if (busy) pendingState = true; else void load();
 });
 // Escape closes the popup when a row is not handling it (Dux Back behaviour).
+// With focus outside an input, "r" refreshes and "j" asks Jev.
 document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape' && !event.defaultPrevented) window.close();
+  if (event.defaultPrevented) return;
+  if (event.key === 'Escape') { window.close(); return; }
+  const target = event.target as HTMLElement | null;
+  const tag = target?.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
+  if (event.key === 'r') { event.preventDefault(); jevLines = []; void load(); }
+  else if (event.key === 'j') {
+    const ask = jev.querySelector('button') as HTMLButtonElement | null;
+    if (ask) { event.preventDefault(); ask.click(); }
+  }
 });
 void load();

@@ -1,3 +1,19 @@
+/* JetBrains Mono (OFL 1.1), bundled under fonts/. See SOURCES.md. */
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("fonts/JetBrainsMono-Regular.woff2") format("woff2");
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("fonts/JetBrainsMono-Bold.woff2") format("woff2");
+}
+
 /* Dux theme tokens (Catppuccin Mocha + Mauve by default, Latte + Mauve in
  * light). The values match the live Dux theme. Do not hard-code colors
  * anywhere else. */
@@ -35,12 +51,20 @@
   --radius-l: 16px;
   --radius-xl: 28px;
   --radius-full: 999px;
+  --radius: 12px;
+
+  /* Shared state fills and rules, like the Dux kit Style tokens. */
+  --hover: color-mix(in srgb, var(--primary) 12%, transparent);
+  --focus: color-mix(in srgb, var(--primary) 16%, transparent);
+  --selected: color-mix(in srgb, var(--primary) 20%, transparent);
+  --border: color-mix(in srgb, var(--surface-text) 25%, transparent);
+  --rule: color-mix(in srgb, var(--surface-text) 12%, transparent);
 
   --font-small: 12px;
   --font-medium: 14px;
   --font-large: 16px;
   --font-xlarge: 20px;
-  --font-family: "Google Sans Flex", "Google Sans", system-ui, sans-serif;
+  --font-family: "JetBrains Mono", ui-monospace, monospace;
 }
 
 @media (prefers-color-scheme: light) {
