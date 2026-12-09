@@ -99,6 +99,7 @@ check("errorText and the [a-z-] code limit", () => {
   assert.strictEqual(L.errorText("field-not-found"), "Field changed — reopen the item");
   assert.strictEqual(L.errorText("too-large"), "Too large to show");
   assert.strictEqual(L.errorText("no-password"), "No password in the vault");
+  assert.strictEqual(L.errorText("reprompt-required"), "This item asks for the master password again; open it in Bitwarden.");
   assert.strictEqual(L.errorText("clipboard-unavailable"), "Clipboard unavailable");
   assert.strictEqual(L.errorText("unavailable"), "Broker unavailable");
   assert.strictEqual(L.errorText("Weird_9!"), "Passman error: eird");

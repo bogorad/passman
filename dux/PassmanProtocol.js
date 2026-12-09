@@ -26,7 +26,7 @@ var CLEAR_OPTIONS = [
     { label: "5 minutes", value: "300" }
 ];
 
-var EXPLORER_ERROR_CODES = ["vault-locked", "unavailable", "busy", "item-not-found", "field-not-found", "too-large", "no-password", "clipboard-unavailable", "no-totp", "sync-failed"];
+var EXPLORER_ERROR_CODES = ["vault-locked", "unavailable", "busy", "item-not-found", "field-not-found", "too-large", "no-password", "clipboard-unavailable", "no-totp", "sync-failed", "reprompt-required"];
 var RESULT_CODES = ["approved", "denied", "wrong-pin", "rate-limited", "sleep-watch-unavailable", "cancelled"];
 
 // ---- ids -----------------------------------------------------------------
@@ -137,6 +137,8 @@ function errorText(code) {
         return "No one-time code in the vault";
     case "sync-failed":
         return "Sync failed";
+    case "reprompt-required":
+        return "This item asks for the master password again; open it in Bitwarden.";
     case "unavailable":
         return "Broker unavailable";
     }
