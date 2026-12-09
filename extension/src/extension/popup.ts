@@ -62,8 +62,9 @@ function applyVaultState(value: unknown): void {
   try { vaultState.textContent = vaultLabel(parseStatus(value)); } catch { /* Keep the last label. */ }
 }
 
-/** The waiting and result view, like the Dux approval screen. */
-function renderWaiting(name: string, site: string, result: string | null, ok: boolean): void {
+/** The waiting and result view, like the Dux approval screen: spinner, the item
+ * name large and centred, the site small under it, then the result line. */
+function renderWaiting(name: string, site: string, result: string | null): void {
   const view = document.createElement('div');
   view.className = 'waiting';
   if (result === null) {
@@ -79,7 +80,7 @@ function renderWaiting(name: string, site: string, result: string | null, ok: bo
   view.append(title, where);
   if (result !== null) {
     const line = document.createElement('p');
-    line.className = ok ? 'waiting-result' : 'waiting-result notice-error';
+    line.className = 'waiting-result';
     line.textContent = result;
     view.append(line);
   }
@@ -90,17 +91,17 @@ async function pick(context: unknown, groupHandle: string, itemId: string, name:
   if (busy) return;
   busy = true;
   // The list is dropped as soon as a row is picked. Only the result stays.
-  renderWaiting(name, site, null, false);
+  renderWaiting(name, site, null);
   setStatus('Waiting for approval in Dux Shell…', 'info');
   try {
     const outcome = parseOutcome(await send({ type: 'activate', context, groupHandle, itemId }));
     const ok = outcome.status === 'filled';
     const line = explainOutcome(outcome);
     setStatus(line, ok ? 'info' : 'error');
-    renderWaiting(name, site, line, ok);
+    renderWaiting(name, site, line);
   } catch {
     setStatus(explain('native-unavailable'), 'error');
-    renderWaiting(name, site, explain('native-unavailable'), false);
+    renderWaiting(name, site, explain('native-unavailable'));
   } finally { endBusy(); }
 }
 

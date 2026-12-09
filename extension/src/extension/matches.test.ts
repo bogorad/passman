@@ -67,13 +67,15 @@ test('an empty list draws the empty line', () => {
   assert.equal(container.children[0]!.textContent, EMPTY_LINE);
 });
 
-test('rows show names through textContent only and carry no name or id attribute', () => {
+test('rows show names as text plus a title tooltip and carry no id or data attribute', () => {
   const { document, container } = fakeDocument();
   const rows = renderMatches(document, container, { items }, { onPick: () => {}, onClose: () => {} });
-  assert.deepEqual(rows.map((row) => row.textContent), items.map((item) => item.name));
+  assert.deepEqual((rows as FakeElement[]).map((row) => row.children[0]!.textContent), items.map((item) => item.name));
   for (const row of rows as FakeElement[]) {
-    assert.deepEqual([...row.attributes.keys()], ['role']);
-    assert.equal(row.children.length, 0);
+    assert.deepEqual([...row.attributes.keys()], ['role', 'title']);
+    assert.equal(row.attributes.get('title'), row.children[0]!.textContent);
+    assert.equal(row.children.length, 1);
+    assert.equal(row.children[0]!.tag, 'span');
   }
   assert.equal(rowsOf(container).length, 3);
 });

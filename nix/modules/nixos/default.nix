@@ -38,9 +38,6 @@ let
     mappingsPath = "${stateDir}/mappings.json";
     # Jev (TypeSafe) API key for "Ask Jev". Read by the broker only.
     inherit (cfg) jevKeyFile;
-    # Diagnostic `diag:` lines in the journal. Read them with
-    # `journalctl --user -u passsman-host`.
-    inherit (cfg) diagnostics;
     # One-time code after a fill: the broker copies with wl-copy.
     wlCopy = "${pkgs.wl-clipboard}/bin/wl-copy";
     # Bounds the rbw code read and the wl-copy run.
@@ -77,11 +74,6 @@ in
       description = "Absolute path of the Jev (TypeSafe) API key file that the broker reads for Ask Jev.";
     };
 
-    diagnostics = lib.mkOption {
-      type = lib.types.bool;
-      default = true;
-      description = "The broker writes one `diag:` journal line per diagnostic event from the extension. Origins and fixed codes only.";
-    };
   };
 
   config = lib.mkIf cfg.enable {

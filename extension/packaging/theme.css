@@ -20,6 +20,7 @@
   --outline: #6c7086;
   --error: #f38ba8;
   --warning: #fab387;
+  --warning-glyph: #fab387;
   --info: #89b4fa;
 
   --space-xs: 4px;
@@ -55,13 +56,15 @@
     --surface: #e6e9ef;
     --surface-text: #4c4f69;
     --surface-variant: #eff1f5;
-    --surface-variant-text: #6c6f85;
+    --surface-variant-text: #5c5f77;
     --surface-container: #e6e9ef;
     --surface-container-high: #ccd0da;
     --surface-container-highest: #bcc0cc;
     --outline: #9ca0b0;
     --error: #d20f39;
     --warning: #fe640b;
+    /* Darkened Latte peach: glyph-only warning icons need 3:1 on surface. */
+    --warning-glyph: #b24608;
     --info: #1e66f5;
   }
 }

@@ -51,7 +51,14 @@ export function renderMatches(document: UiDocument, container: UiElement, reply:
     row.tabIndex = -1;
     row.setAttribute('role', 'option');
     row.className = options.labelPrefix ? 'option option-otp' : 'option option-login';
-    row.textContent = `${options.labelPrefix ?? ''}${item.name}`;
+    const text = `${options.labelPrefix ?? ''}${item.name}`;
+    // The full text is the tooltip, so a long name stays reachable after the
+    // row truncates it with an ellipsis.
+    row.setAttribute('title', text);
+    const label = document.createElement('span');
+    label.className = 'row-label';
+    label.textContent = text;
+    row.append(label);
     row.addEventListener('click', (event) => {
       if (!event.isTrusted) return;
       options.onPick(item.id);
