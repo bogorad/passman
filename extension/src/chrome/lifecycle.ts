@@ -23,7 +23,7 @@ const ATTRIBUTES = ["type", "name", "id", "autocomplete", "form", "disabled", "r
   "placeholder", "title", "required", "maxlength", "minlength", "pattern", "inputmode", "action", "formaction"];
 const CONTROL = "input,textarea,select,form,label,[role=form],[role=group],[role=dialog],[aria-labelledby]";
 /** Elements whose presence or removal changes the structure a fill depends on. */
-const STRUCTURE = "input,textarea,select,button,form,label,fieldset,legend,option,[contenteditable],[role=textbox],[role=button],[role=form],[role=group],[role=dialog]";
+const STRUCTURE = "input,textarea,select,button,form,label,fieldset,legend,option,h1,h2,h3,h4,h5,h6,iframe,canvas[aria-label],[contenteditable],[role=textbox],[role=button],[role=form],[role=group],[role=dialog]";
 /** A control that can carry a value. */
 const FIELD = "input,textarea,select,option";
 /** Elements whose text names a field. */

@@ -49,7 +49,7 @@ test.beforeAll(async () => {
         if (prepared.status !== 'prepared') return prepared;
         // Gigya rewrites the required-field text of an empty field when it loses
         // focus, between the popup's click and the commit.
-        if (blurBeforeCommit) for (const field of document.querySelectorAll('#gigya-loginID-1,input[name=username]')) field.dispatchEvent(new FocusEvent('blur'));
+        if (blurBeforeCommit) for (const field of document.querySelectorAll('#gigya-loginID-1,#gigya-password-1')) field.dispatchEvent(new FocusEvent('blur'));
         const values = {};
         for (const a of assigned.assignments) values[a.handle] = a.source === 'username' ? 'fixture-person@example.invalid' : 'fixture-password-NOT-A-CREDENTIAL';
         const outcome = filler.commit(prepared.prepared, { operationId: plan.operationId, planDigest: plan.planDigest, binding: { ...identity(), tabId: 1, frameId: 0, groupHandle: plan.groupHandle, revision: plan.revision }, itemId: 'synthetic', expiresAt: Date.now() + 60000, state: 'reserved' }, values);
@@ -203,11 +203,30 @@ test('behavior: submit-disabled/fieldset-role-button a disabled fieldset that wr
 test('behavior: mutation-noise/gigya-blur a required-field text rewrite before commit does not cancel a fill', async () => {
   const page = await pageWith(carrefour);
   try {
+    // Both error spans start with the required-field text. The test records every
+    // childList change in them, so it proves a text node was really removed and
+    // re-added (live Gigya behaviour), not only that the fill ended `filled`.
+    const initial = await page.evaluate(() => Array.from(document.querySelectorAll('span.gigya-error-msg')).map((span) => span.textContent));
+    await page.evaluate(() => {
+      const w = window as unknown as { __spanMutations: number; __spanObserver: MutationObserver };
+      w.__spanMutations = 0;
+      w.__spanObserver = new MutationObserver((records) => { w.__spanMutations += records.filter((record) => record.type === 'childList').length; });
+      for (const span of document.querySelectorAll('span.gigya-error-msg')) w.__spanObserver.observe(span, { childList: true, characterData: true, subtree: true });
+    });
     const outcome = await page.evaluate(() => window.SubmitDisabledFixture.fill(true));
+    await page.waitForTimeout(50);
+    const mutations = await page.evaluate(() => {
+      const w = window as unknown as { __spanMutations: number; __spanObserver: MutationObserver };
+      w.__spanObserver.disconnect();
+      return w.__spanMutations;
+    });
+    expect(initial).toEqual(['Este campo es obligatorio', 'Este campo es obligatorio']);
+    expect(mutations).toBeGreaterThan(0);
     expect(outcome.status).toBe('filled');
     expect(outcome.completedHandles).toHaveLength(2);
     await expect(page.locator('#gigya-loginID-1')).toHaveValue('fixture-person@example.invalid');
     await expect(page.locator('#gigya-password-1')).toHaveValue('fixture-password-NOT-A-CREDENTIAL');
     await expect(page.locator('span.gigya-error-msg[data-bound-to=loginID]')).toHaveText('');
+    await expect(page.locator('span.gigya-error-msg[data-bound-to=password]')).toHaveText('');
   } finally { await page.close(); }
 });

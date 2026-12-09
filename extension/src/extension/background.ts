@@ -11,7 +11,7 @@ import { NativeClient, token } from './native.js';
 import { Reconnector, startKeepAlive } from './reconnect.js';
 import { decideAutoFill } from './auto-fill.js';
 import {
-  EXTENSION_VERSION, UNAVAILABLE, assertFillable, assertListed, parseOutcome, parsePopupActivate, parsePopupAskJev, parsePopupMatches, parsePopupOtpMatches, planReply, popupGroup, record, reportFill, text,
+  EXTENSION_VERSION, UNAVAILABLE, assertFillable, assertListed, parseOutcome, parsePopupActivate, parsePopupAskJev, parsePopupMatches, parsePopupOtpMatches, planReply, popupGroup, record, reportFill, shouldReportFailure, text,
   type CountReply, type FrameSummary,type GroupSummary, type JevReply, type MatchesReply, type PopupSnapshot, type Status,
 } from './protocol.js';
 
@@ -478,10 +478,15 @@ async function activate(context: BrowserContext, groupHandle: string, itemId: st
     return outcome;
   } catch (error) {
     result = { status: 'abstained', reason: error instanceof Error && SAFE_CODE.test(error.message) ? error.message : 'native-unavailable' };
-    // After approval the host holds a reserved grant. Report the failure so Dux
-    // shows the existing fill-failed notice instead of nothing. The report is
-    // sent before native-cancel below; a report for a grant is accepted once.
-    if (operation.grantId && !reported) await reportFill((body) => native.request(body), operation.grantId, result);
+    // Before the commit is sent nothing was written, so report the failure and
+    // Dux shows its existing fill-failed notice. After the commit the outcome is
+    // unknown, so it is not reported. Do not await: the finally block clears
+    // `active` first, and a hung host must not block the next activation. The
+    // report may race the native-cancel below (the frame-registry drop path can
+    // also cancel first); the grant still accepts one report either way.
+    if (shouldReportFailure(operation.grantId, reported, phase)) {
+      void reportFill((body) => native.request(body), operation.grantId!, result).catch(() => {});
+    }
     return result;
   } finally {
     if (active.get(key(context)) === operation) active.delete(key(context));

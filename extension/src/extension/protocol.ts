@@ -238,3 +238,11 @@ export function fillReport(grantId: string, outcome: FillOutcome): { readonly ty
 export async function reportFill(send: (body: ReturnType<typeof fillReport>) => Promise<unknown>, grantId: string, outcome: FillOutcome): Promise<void> {
   try { await send(fillReport(grantId, outcome)); } catch { /* No report: the host copies no code. */ }
 }
+
+/** After approval a failed fill reports an abstained outcome so Dux shows the
+ * existing fill-failed notice. Report only before the commit was sent: after the
+ * commit the outcome is unknown, so it must not be reported as a failure. One
+ * successful report is the only one. */
+export function shouldReportFailure(grantId: string | null, reported: boolean, phase: string): boolean {
+  return grantId !== null && !reported && phase !== 'commit';
+}

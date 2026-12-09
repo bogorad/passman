@@ -420,8 +420,11 @@ control while the user types and that control is never a fill target. `aria-disa
 is not observed, so it never cancels a fill.
 
 A structural change cancels a fill: a new or removed field, control or landmark, a
-wrapper that holds one, a shadow host, a field or a naming element (`label`,
-`legend`, a heading), or text that an `aria-labelledby` reference names. Message
+wrapper that holds one, a shadow host, or text that an `aria-labelledby` reference
+names. The structure set is `input`, `textarea`, `select`, `option`, `button`,
+`form`, `label`, `fieldset`, `legend`, `h1`–`h6`, `iframe`, `canvas[aria-label]`,
+`[contenteditable]`, `[role=textbox]`, `[role=button]`, `[role=form]`,
+`[role=group]` and `[role=dialog]`. Message
 text and decoration inside a form do not cancel: a validation message span, its
 `id` or `aria-describedby`, an `aria-describedby` on a field (the detector never
 reads it), and child or text changes in those nodes only cause a rescan. This is

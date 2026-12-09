@@ -39,7 +39,7 @@
       </label>
       <input type="email" class="gigya-input-text" name="username" tabindex="20" formnovalidate="formnovalidate"
              data-gigya-name="loginID" id="gigya-loginID-1" aria-required="true" maxlength="60" placeholder="Correo electrónico *">
-      <span class="gigya-error-msg" data-bound-to="loginID"></span>
+      <span class="gigya-error-msg" data-bound-to="loginID">Este campo es obligatorio</span>
     </div>
 
     <div class="gigya-composite-control gigya-composite-control-password gigya-composite-control-visible" style="overflow: visible;">
@@ -49,7 +49,7 @@
       </label>
       <input type="password" name="password" class="gigya-input-password" tabindex="30" formnovalidate="formnovalidate"
              data-gigya-name="password" id="gigya-password-1" aria-required="true" maxlength="50" placeholder="Contraseña *">
-      <span class="gigya-error-msg" data-bound-to="password"></span>
+      <span class="gigya-error-msg" data-bound-to="password">Este campo es obligatorio</span>
     </div>
 
     <div class="gigya-composite-control-captcha-widget">
@@ -71,19 +71,20 @@
     const email = form.querySelector('input[name=username]');
     const password = form.querySelector('input[name=password]');
     const submit = form.querySelector('input[type=submit]');
-    const setError = (field, message) => {
-      const span = form.querySelector('.gigya-error-msg[data-bound-to="' + field.name + '"]');
+    const setError = (field, present) => {
+      const span = form.querySelector('.gigya-error-msg[data-bound-to="' + field.dataset.gigyaName + '"]');
       if (!span) return;
+      // Remove the current text node, then add a fresh one, like Gigya.
       span.textContent = '';
-      if (message) span.textContent = message;
+      if (present) span.textContent = 'Este campo es obligatorio';
     };
     const validate = () => {
       if (email.value && password.value) submit.removeAttribute('disabled');
       else submit.setAttribute('disabled', 'disabled');
     };
     for (const field of [email, password]) {
-      field.addEventListener('blur', () => setError(field, field.value ? '' : 'Este campo es obligatorio'));
-      field.addEventListener('change', () => { setError(field, field.value ? '' : 'Este campo es obligatorio'); validate(); });
+      field.addEventListener('blur', () => setError(field, !field.value));
+      field.addEventListener('change', () => { setError(field, !field.value); validate(); });
     }
   })();
 </script>

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { CONTRACT_VERSION } from '../contracts/index.js';
 import { parseBrokerRequest } from '../contracts/broker.js';
-import { fillReport, reportFill } from './protocol.js';
+import { fillReport, reportFill, shouldReportFailure } from './protocol.js';
 
 test('a filled outcome is reported with its written handles', async () => {
   const sent: unknown[] = [];
@@ -40,4 +40,12 @@ test('a failed fill after approval reports an abstained outcome for the same gra
   const sent: unknown[] = [];
   await reportFill(async (body) => { sent.push(body); }, 'grant-approved', { status: 'abstained', reason: 'stale-document' });
   assert.deepEqual(sent, [{ type: 'native-filled', grantId: 'grant-approved', status: 'abstained', completedHandles: [] }]);
+});
+
+test('a failure is reported only after approval, before the commit, and once', () => {
+  assert.equal(shouldReportFailure('grant-1', false, 'ready'), true);
+  assert.equal(shouldReportFailure('grant-1', false, 'release'), true);
+  assert.equal(shouldReportFailure('grant-1', false, 'commit'), false);
+  assert.equal(shouldReportFailure('grant-1', true, 'ready'), false);
+  assert.equal(shouldReportFailure(null, false, 'ready'), false);
 });

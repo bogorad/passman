@@ -372,23 +372,57 @@ test('lifecycle mutation-noise: a new button in the form still invalidates', asy
   } finally { await page.close(); }
 });
 
-test('lifecycle mutation-noise: a wrapper div that holds an input still invalidates', async () => {
+test('lifecycle mutation-noise: a wrapper div that holds a button still invalidates', async () => {
   const page = await noisePage(loginForm);
   try {
     const before = await inspect(page);
-    await page.evaluate(() => { const wrapper = document.createElement('div'); wrapper.innerHTML = '<input id="wrapped" type="text">'; document.getElementById('login')!.prepend(wrapper); });
+    // The wrapper is not itself in the structure set; only its content is.
+    await page.evaluate(() => { const wrapper = document.createElement('div'); wrapper.innerHTML = '<button id="wrapped" type="button">More</button>'; document.getElementById('login')!.prepend(wrapper); });
     await settle(page);
     expect((await inspect(page)).revision).toBeGreaterThan(before.revision);
   } finally { await page.close(); }
 });
 
-test('lifecycle mutation-noise: an added element with a shadow root still invalidates', async () => {
+test('lifecycle mutation-noise: an added element with a shadow root and none in the light DOM still invalidates', async () => {
   const page = await noisePage(loginForm);
   try {
     const before = await inspect(page);
-    await page.evaluate(() => { const host = document.createElement('div'); host.id = 'shadow-host'; host.attachShadow({ mode: 'open' }).innerHTML = '<input type="password">'; document.getElementById('login')!.append(host); });
+    // The shadow root holds no field, so only the shadowRoot check makes this structural.
+    await page.evaluate(() => { const host = document.createElement('div'); host.id = 'shadow-host'; host.attachShadow({ mode: 'open' }).innerHTML = '<span>inside</span>'; document.getElementById('login')!.append(host); });
     await settle(page);
     expect((await inspect(page)).revision).toBeGreaterThan(before.revision);
+  } finally { await page.close(); }
+});
+
+test('lifecycle mutation-noise: an added heading in the form still invalidates', async () => {
+  const page = await noisePage(loginForm);
+  try {
+    const before = await inspect(page);
+    await page.evaluate(() => { const heading = document.createElement('h3'); heading.textContent = 'Other sign-in'; document.getElementById('login')!.prepend(heading); });
+    await settle(page);
+    expect((await inspect(page)).revision).toBeGreaterThan(before.revision);
+  } finally { await page.close(); }
+});
+
+test('lifecycle mutation-noise: an added iframe in the form still invalidates', async () => {
+  const page = await noisePage(loginForm);
+  try {
+    const before = await inspect(page);
+    await page.evaluate(() => { const frame = document.createElement('iframe'); frame.id = 'captcha-frame'; document.getElementById('login')!.append(frame); });
+    await settle(page);
+    expect((await inspect(page)).revision).toBeGreaterThan(before.revision);
+  } finally { await page.close(); }
+});
+
+test('lifecycle mutation-noise: a hidden toggle on a message span keeps the revision', async () => {
+  const page = await noisePage(loginForm.replace('<input type="submit"', '<span id="msg">Loading</span><input type="submit"'));
+  try {
+    const before = await inspect(page);
+    await page.evaluate(() => { document.getElementById('msg')!.hidden = true; });
+    await settle(page);
+    const after = await inspect(page);
+    expect(after.revision).toBe(before.revision);
+    expect(after.invalidations).toBe(before.invalidations);
   } finally { await page.close(); }
 });
 
