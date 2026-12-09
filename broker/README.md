@@ -181,10 +181,10 @@ release. The worker delivers once to the prepared document. A distinct
 embedding origin shows both origins in the Dux prompt. A new connection
 needs association and fresh approval.
 
-## Dux socket (`passman-dux/5`)
+## Dux socket (`passman-dux/6`)
 
 The Dux plugin connects to `dux.sock`. Each message is one JSON object on one
-line, ended by LF, in UTF-8. The version is `passman-dux/5`. Dux sends lines of
+line, ended by LF, in UTF-8. The version is `passman-dux/6`. Dux sends lines of
 at most 4,096 bytes. The broker sends lines of at most 65,536 bytes. The broker
 rejects duplicate keys and unknown fields in a line from Dux. A bad line from
 Dux ends the connection. The `id` is 32 lowercase hex characters. The broker makes it for a
@@ -202,14 +202,14 @@ plugin." Then it waits 30 s before the next try.
 The broker sends `hello` at once when a connection opens.
 
 ```json
-{"version":"passman-dux/5","type":"hello"}
+{"version":"passman-dux/6","type":"hello"}
 ```
 
 The broker sends `vault` after the hello and on each change. `pin` is
 `needed` or `given`. `vault` replaces the old `state` message.
 
 ```json
-{"version":"passman-dux/5","type":"vault","locked":false,"pin":"needed"}
+{"version":"passman-dux/6","type":"vault","locked":false,"pin":"needed"}
 ```
 
 `prompt` asks for one approval. `embeddedIn` is present only for an embedded
@@ -222,14 +222,14 @@ false. `jev` is true when the fill uses field roles that Jev chose (see
 item name.
 
 ```json
-{"version":"passman-dux/5","type":"prompt","id":"0123456789abcdef0123456789abcdef","item":"Example","site":"https://example.com","pinRequired":true,"overwrite":false,"totp":false,"otp":true,"jev":false}
+{"version":"passman-dux/6","type":"prompt","id":"0123456789abcdef0123456789abcdef","item":"Example","site":"https://example.com","pinRequired":true,"overwrite":false,"totp":false,"otp":true,"jev":false}
 ```
 
 `cancel` withdraws a prompt, for example when Chrome cancels or the PIN
 expires.
 
 ```json
-{"version":"passman-dux/5","type":"cancel","id":"0123456789abcdef0123456789abcdef"}
+{"version":"passman-dux/6","type":"cancel","id":"0123456789abcdef0123456789abcdef"}
 ```
 
 `prompt-result` is the final result of one prompt. The broker sends it once for
@@ -240,7 +240,7 @@ integer count of seconds. It is present only with `wrong-pin` or `rate-limited`
 while the attempt delay is active. A wrong PIN ends the fill.
 
 ```json
-{"version":"passman-dux/5","type":"prompt-result","id":"0123456789abcdef0123456789abcdef","result":"wrong-pin","retryAfter":12}
+{"version":"passman-dux/6","type":"prompt-result","id":"0123456789abcdef0123456789abcdef","result":"wrong-pin","retryAfter":12}
 ```
 
 `notice` reports one event after an approval. It has a fixed `code` and the
@@ -253,35 +253,50 @@ fields of that code:
 - `totp-copied` with `clearAfter` (an integer, or `null`).
 - `totp-failed` with no other field.
 - `otp-continued` with `item`. Sent after the fill reports `filled` or `partial`.
+- `locked` with no other field. Sent after a Dux `lock`: the PIN authorization
+  ended, open prompts, grants, continuations and the explorer session were
+  cancelled, and the vault state was pushed again.
 
 ```json
-{"version":"passman-dux/5","type":"notice","code":"fill-done","item":"Example","status":"filled"}
-{"version":"passman-dux/5","type":"notice","code":"totp-copied","clearAfter":30}
-{"version":"passman-dux/5","type":"notice","code":"otp-continued","item":"Example"}
+{"version":"passman-dux/6","type":"notice","code":"fill-done","item":"Example","status":"filled"}
+{"version":"passman-dux/6","type":"notice","code":"totp-copied","clearAfter":30}
+{"version":"passman-dux/6","type":"notice","code":"otp-continued","item":"Example"}
+{"version":"passman-dux/6","type":"notice","code":"locked"}
 ```
 
 `prompt-result` and `notice` never carry a value, a URL or a code.
 
-### Dux to broker: hello, settings, refresh, answer
+### Dux to broker: hello, settings, refresh, lock, answer
 
 The first line from Dux is `hello` with `clipboardClear`.
 
 ```json
-{"version":"passman-dux/5","type":"hello","clipboardClear":30}
+{"version":"passman-dux/6","type":"hello","clipboardClear":30}
 ```
 
 Dux sends `settings` when the clipboard clear time changes. It has the same
 `clipboardClear` value.
 
 ```json
-{"version":"passman-dux/5","type":"settings","clipboardClear":60}
+{"version":"passman-dux/6","type":"settings","clipboardClear":60}
 ```
 
 Dux sends `refresh` after `rbw unlock` ends. The broker then checks
 `rbw unlocked` and sends `vault` if the state changed.
 
 ```json
-{"version":"passman-dux/5","type":"refresh"}
+{"version":"passman-dux/6","type":"refresh"}
+```
+
+Dux sends `lock` for the Lock action (the header button, Ctrl+L in the panel,
+or `dms ipc call passman lock`). It has no other field. The broker expires the
+PIN authorization at once, cancels open prompts, grants, continuations and the
+explorer session, drops the match index, then checks `rbw unlocked` and pushes
+`vault` and `native-state`, and sends the `locked` notice. The broker never
+runs `rbw lock`; Dux runs it after it sends this line.
+
+```json
+{"version":"passman-dux/6","type":"lock"}
 ```
 
 Dux answers a prompt with the same `id`. `pin` is six ASCII digits. It must be
@@ -290,8 +305,8 @@ be absent otherwise. A mismatch ends the connection. An answer with an old `id`
 is ignored. After use the broker clears the PIN buffer.
 
 ```json
-{"version":"passman-dux/5","type":"answer","id":"0123456789abcdef0123456789abcdef","approved":true,"pin":"123456"}
-{"version":"passman-dux/5","type":"answer","id":"0123456789abcdef0123456789abcdef","approved":false}
+{"version":"passman-dux/6","type":"answer","id":"0123456789abcdef0123456789abcdef","approved":true,"pin":"123456"}
+{"version":"passman-dux/6","type":"answer","id":"0123456789abcdef0123456789abcdef","approved":false}
 ```
 
 The broker shows one prompt at a time. A second fill gets `dux-busy`. A
@@ -304,7 +319,7 @@ The newest `explorer-open` supersedes one still in flight. A close also ends
 the open in flight.
 
 ```json
-{"version":"passman-dux/5","type":"explorer-open","id":"<hex>"}
+{"version":"passman-dux/6","type":"explorer-open","id":"<hex>"}
 ```
 
 `explorer-open` reads `rbw list --raw` one time. The broker keeps the Login and
@@ -319,7 +334,7 @@ An open that finishes after a close or a newer open does not install its list.
 Dux sends `explorer-close` to drop the session list. It has no other field.
 
 ```json
-{"version":"passman-dux/5","type":"explorer-close"}
+{"version":"passman-dux/6","type":"explorer-close"}
 ```
 
 The broker sends the full list of Login and Secure Note items on every open.
@@ -345,13 +360,13 @@ array, which can be empty. The size limit for item metadata is 16 KiB before
 the broker adds `hintMatch`.
 
 ```json
-{"version":"passman-dux/5","type":"explorer-items","id":"11111111111111111111111111111111","items":[{"id":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa","name":"PayPal","user":null,"folder":null,"uris":["https://paypal.com/"],"type":"login","hintMatch":true},{"id":"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb","name":"Travel note","user":null,"folder":null,"uris":[],"type":"note","hintMatch":false}],"done":true,"hint":"https://www.paypal.com"}
+{"version":"passman-dux/6","type":"explorer-items","id":"11111111111111111111111111111111","items":[{"id":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa","name":"PayPal","user":null,"folder":null,"uris":["https://paypal.com/"],"type":"login","hintMatch":true},{"id":"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb","name":"Travel note","user":null,"folder":null,"uris":[],"type":"note","hintMatch":false}],"done":true,"hint":"https://www.paypal.com"}
 ```
 
 Opening the same vault without a site hint gives the following reply.
 
 ```json
-{"version":"passman-dux/5","type":"explorer-items","id":"22222222222222222222222222222222","items":[{"id":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa","name":"PayPal","user":null,"folder":null,"uris":["https://paypal.com/"],"type":"login"},{"id":"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb","name":"Travel note","user":null,"folder":null,"uris":[],"type":"note"}],"done":true,"hint":null}
+{"version":"passman-dux/6","type":"explorer-items","id":"22222222222222222222222222222222","items":[{"id":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa","name":"PayPal","user":null,"folder":null,"uris":["https://paypal.com/"],"type":"login"},{"id":"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb","name":"Travel note","user":null,"folder":null,"uris":[],"type":"note"}],"done":true,"hint":null}
 ```
 
 Dux sends `password` to reveal one password. It works only for a `login`
@@ -360,8 +375,8 @@ item. For a note, the broker answers `item-not-found`. At most four
 connection in all. One more gets `busy`.
 
 ```json
-{"version":"passman-dux/5","type":"password","id":"<hex>","itemId":"<UUID>"}
-{"version":"passman-dux/5","type":"password","id":"<hex>","itemId":"<UUID>","password":"..."}
+{"version":"passman-dux/6","type":"password","id":"<hex>","itemId":"<UUID>"}
+{"version":"passman-dux/6","type":"password","id":"<hex>","itemId":"<UUID>","password":"..."}
 ```
 
 The broker reads only the password field of that ID with `rbw`, after it checks
@@ -376,8 +391,8 @@ password, the TOTP, or the history. Notes over 24 KiB give `too-large`. A reply
 line that would be over 64 KiB also gives `too-large`.
 
 ```json
-{"version":"passman-dux/5","type":"item-details","id":"<hex>","itemId":"<UUID>"}
-{"version":"passman-dux/5","type":"item-details","id":"<hex>","itemId":"<UUID>","notes":"text","fields":[{"index":0,"name":"Question"},{"index":1,"name":null}]}
+{"version":"passman-dux/6","type":"item-details","id":"<hex>","itemId":"<UUID>"}
+{"version":"passman-dux/6","type":"item-details","id":"<hex>","itemId":"<UUID>","notes":"text","fields":[{"index":0,"name":"Question"},{"index":1,"name":null}]}
 ```
 
 Dux sends `field` to get the value of one custom field. `index` is an integer
@@ -387,8 +402,8 @@ value over 4096 bytes gives `too-large`. The broker clears the value buffer
 after it writes the reply.
 
 ```json
-{"version":"passman-dux/5","type":"field","id":"<hex>","itemId":"<UUID>","index":0}
-{"version":"passman-dux/5","type":"field","id":"<hex>","itemId":"<UUID>","index":0,"value":"..."}
+{"version":"passman-dux/6","type":"field","id":"<hex>","itemId":"<UUID>","index":0}
+{"version":"passman-dux/6","type":"field","id":"<hex>","itemId":"<UUID>","index":0,"value":"..."}
 ```
 
 Dux sends `copy` to copy one secret value. `what` is `password`, `notes` or
@@ -404,9 +419,9 @@ non-zero exit in that window gives `clipboard-unavailable`. When
 `clipboard: no WAYLAND_DISPLAY`.
 
 ```json
-{"version":"passman-dux/5","type":"copy","id":"<hex>","itemId":"<UUID>","what":"password"}
-{"version":"passman-dux/5","type":"copy","id":"<hex>","itemId":"<UUID>","what":"field","index":0}
-{"version":"passman-dux/5","type":"copied","id":"<hex>","clearAfter":30}
+{"version":"passman-dux/6","type":"copy","id":"<hex>","itemId":"<UUID>","what":"password"}
+{"version":"passman-dux/6","type":"copy","id":"<hex>","itemId":"<UUID>","what":"field","index":0}
+{"version":"passman-dux/6","type":"copied","id":"<hex>","clearAfter":30}
 ```
 
 A failure gives `explorer-error`. The `code` is `vault-locked`, `unavailable`,
@@ -415,7 +430,7 @@ A failure gives `explorer-error`. The `code` is `vault-locked`, `unavailable`,
 password is null or empty.
 
 ```json
-{"version":"passman-dux/5","type":"explorer-error","id":"<hex>","code":"vault-locked"}
+{"version":"passman-dux/6","type":"explorer-error","id":"<hex>","code":"vault-locked"}
 ```
 
 ## Ask Jev
@@ -510,7 +525,10 @@ The icon has three states. See the
 - Green: `rbw` is unlocked and the PIN is authorized.
 
 The broker never runs `rbw lock` or `rbw unlock`. `rbw` and its agent own the
-lock. The PIN state is in memory only.
+lock. The PIN state is in memory only. The Dux Lock action sends `lock` to the
+broker and then runs `rbw lock` itself. The broker expires the PIN, cancels
+open prompts, grants, continuations and the explorer session, drops the match
+index, and pushes the new state.
 
 [`RunSleepWatch`](broker.go) runs the [`WatchSleep`](sleep_linux.go) watcher.
 It holds a `logind` delay inhibitor lock. On `PrepareForSleep` it expires the

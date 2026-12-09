@@ -23,8 +23,8 @@ const plain = o => (o === null ? null : JSON.parse(JSON.stringify(o)));
 
 // ---- ids and version -----------------------------------------------------
 
-check("VERSION is passman-dux/5", () => {
-  assert.strictEqual(L.VERSION, "passman-dux/5");
+check("VERSION is passman-dux/6", () => {
+  assert.strictEqual(L.VERSION, "passman-dux/6");
 });
 
 check("newId is 32 lowercase hex with crypto", () => {
@@ -77,6 +77,7 @@ check("noticeText for every code", () => {
   assert.strictEqual(L.noticeText({ code: "totp-copied", clearAfter: null }), "One-time code copied.");
   assert.strictEqual(L.noticeText({ code: "totp-failed" }), "One-time code not copied.");
   assert.strictEqual(L.noticeText({ code: "otp-continued", item: "X" }), "One-time code filled for X");
+  assert.strictEqual(L.noticeText({ code: "locked" }), "Vault locked.");
   assert.strictEqual(L.noticeText({ code: "mystery" }), "Passman error: mystery");
 });
 
@@ -115,33 +116,35 @@ check("connectionText for every state", () => {
 
 // ---- builders ------------------------------------------------------------
 
-check("builders produce passman-dux/5 Dux lines", () => {
-  assert.deepStrictEqual(plain(L.buildHello(30)), { version: "passman-dux/5", type: "hello", clipboardClear: 30 });
-  assert.deepStrictEqual(plain(L.buildSettings(0)), { version: "passman-dux/5", type: "settings", clipboardClear: 0 });
-  assert.deepStrictEqual(plain(L.buildRefresh()), { version: "passman-dux/5", type: "refresh" });
+check("builders produce passman-dux/6 Dux lines", () => {
+  assert.deepStrictEqual(plain(L.buildHello(30)), { version: "passman-dux/6", type: "hello", clipboardClear: 30 });
+  assert.deepStrictEqual(plain(L.buildSettings(0)), { version: "passman-dux/6", type: "settings", clipboardClear: 0 });
+  assert.deepStrictEqual(plain(L.buildRefresh()), { version: "passman-dux/6", type: "refresh" });
+  assert.deepStrictEqual(plain(L.buildLock()), { version: "passman-dux/6", type: "lock" });
   assert.deepStrictEqual(plain(L.buildAnswer("0123456789abcdef0123456789abcdef", true, "123456")),
-    { version: "passman-dux/5", type: "answer", id: "0123456789abcdef0123456789abcdef", approved: true, pin: "123456" });
+    { version: "passman-dux/6", type: "answer", id: "0123456789abcdef0123456789abcdef", approved: true, pin: "123456" });
   assert.deepStrictEqual(plain(L.buildAnswer("0123456789abcdef0123456789abcdef", false)),
-    { version: "passman-dux/5", type: "answer", id: "0123456789abcdef0123456789abcdef", approved: false });
+    { version: "passman-dux/6", type: "answer", id: "0123456789abcdef0123456789abcdef", approved: false });
   assert.deepStrictEqual(plain(L.buildExplorerOpen("0123456789abcdef0123456789abcdef")),
-    { version: "passman-dux/5", type: "explorer-open", id: "0123456789abcdef0123456789abcdef" });
-  assert.deepStrictEqual(plain(L.buildExplorerClose()), { version: "passman-dux/5", type: "explorer-close" });
+    { version: "passman-dux/6", type: "explorer-open", id: "0123456789abcdef0123456789abcdef" });
+  assert.deepStrictEqual(plain(L.buildExplorerClose()), { version: "passman-dux/6", type: "explorer-close" });
   assert.deepStrictEqual(plain(L.buildItemDetails("0123456789abcdef0123456789abcdef", "u")),
-    { version: "passman-dux/5", type: "item-details", id: "0123456789abcdef0123456789abcdef", itemId: "u" });
+    { version: "passman-dux/6", type: "item-details", id: "0123456789abcdef0123456789abcdef", itemId: "u" });
   assert.deepStrictEqual(plain(L.buildPassword("0123456789abcdef0123456789abcdef", "u")),
-    { version: "passman-dux/5", type: "password", id: "0123456789abcdef0123456789abcdef", itemId: "u" });
+    { version: "passman-dux/6", type: "password", id: "0123456789abcdef0123456789abcdef", itemId: "u" });
   assert.deepStrictEqual(plain(L.buildField("0123456789abcdef0123456789abcdef", "u", 2)),
-    { version: "passman-dux/5", type: "field", id: "0123456789abcdef0123456789abcdef", itemId: "u", index: 2 });
+    { version: "passman-dux/6", type: "field", id: "0123456789abcdef0123456789abcdef", itemId: "u", index: 2 });
   assert.deepStrictEqual(plain(L.buildCopy("0123456789abcdef0123456789abcdef", "u", "password")),
-    { version: "passman-dux/5", type: "copy", id: "0123456789abcdef0123456789abcdef", itemId: "u", what: "password" });
+    { version: "passman-dux/6", type: "copy", id: "0123456789abcdef0123456789abcdef", itemId: "u", what: "password" });
   assert.deepStrictEqual(plain(L.buildCopy("0123456789abcdef0123456789abcdef", "u", "field", 3)),
-    { version: "passman-dux/5", type: "copy", id: "0123456789abcdef0123456789abcdef", itemId: "u", what: "field", index: 3 });
-  assert.strictEqual(L.encode(L.buildRefresh()), '{"version":"passman-dux/5","type":"refresh"}\n');
+    { version: "passman-dux/6", type: "copy", id: "0123456789abcdef0123456789abcdef", itemId: "u", what: "field", index: 3 });
+  assert.strictEqual(L.encode(L.buildRefresh()), '{"version":"passman-dux/6","type":"refresh"}\n');
+  assert.strictEqual(L.encode(L.buildLock()), '{"version":"passman-dux/6","type":"lock"}\n');
 });
 
 // ---- parser --------------------------------------------------------------
 
-const V = "passman-dux/5";
+const V = "passman-dux/6";
 const id = "0123456789abcdef0123456789abcdef";
 const line = o => JSON.stringify(Object.assign({ version: V }, o));
 
@@ -203,6 +206,8 @@ check("parse notice for every code", () => {
     { type: "notice", code: "totp-failed" });
   assert.deepStrictEqual(plain(L.parseBrokerLine(line({ type: "notice", code: "otp-continued", item: "X" }))),
     { type: "notice", code: "otp-continued", item: "X" });
+  assert.deepStrictEqual(plain(L.parseBrokerLine(line({ type: "notice", code: "locked" }))),
+    { type: "notice", code: "locked" });
   assert.strictEqual(L.parseBrokerLine(line({ type: "notice", code: "fill-done", item: "X", status: "half" })), null);
   assert.strictEqual(L.parseBrokerLine(line({ type: "notice", code: "mystery", item: "X" })), null);
 });

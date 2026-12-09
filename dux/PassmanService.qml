@@ -24,7 +24,7 @@ Item {
 
     property bool brokerConnected: false
     property bool versionMismatch: false
-    // True only after a valid passman-dux/5 hello from the broker. Before it,
+    // True only after a valid passman-dux/6 hello from the broker. Before it,
     // any first line that is not that hello is a version mismatch.
     property bool helloDone: false
     property bool vaultLocked: true
@@ -81,6 +81,7 @@ Item {
 
     signal promptArrived()
     signal closeRequested()
+    signal toggleRequested()
 
     function warn(message) {
         console.warn("[passman] " + message);
@@ -182,7 +183,7 @@ Item {
 
     function handleLine(line) {
         const msg = Logic.parseBrokerLine(line);
-        // The broker's very first line must be a valid passman-dux/5 hello. A
+        // The broker's very first line must be a valid passman-dux/6 hello. A
         // line with another version, or one that does not parse, is a version
         // mismatch: show it and wait 30 s instead of reconnect storming.
         if (!svc.helloDone) {
@@ -422,6 +423,11 @@ Item {
         if (text === "")
             return;
         const isError = msg.code === "totp-failed" || msg.code === "fill-failed";
+        svc.showNotice(text, isError);
+    }
+
+    // Show one notice: the strip while the popout is open, else a toast.
+    function showNotice(text, isError) {
         if (svc.openCount > 0) {
             let queue = svc.noticeQueue.slice();
             if (queue.length >= 4)
@@ -799,5 +805,42 @@ Item {
         onExited: exitCode => {
             svc.send(Logic.buildRefresh());
         }
+    }
+
+    // ---- lock ------------------------------------------------------------
+
+    // Lock everything. Tell the broker first (it expires the PIN and drops
+    // state), close the explorer and drop item data at once, then run
+    // `rbw lock` itself. The broker never runs rbw. When the lock process
+    // exits, ask the broker for the new state; a failure shows "Lock failed.".
+    function lockVault() {
+        if (svc.brokerConnected && svc.helloDone && !svc.versionMismatch)
+            svc.send(Logic.buildLock());
+        svc.dropExplorer();
+        svc.closeRequested();
+        if (!lockProc.running)
+            lockProc.running = true;
+    }
+
+    function togglePanel() {
+        svc.toggleRequested();
+    }
+
+    Process {
+        id: lockProc
+        command: ["__DMS_RBW_COMMAND__", "lock"]
+        onExited: exitCode => {
+            if (exitCode !== 0)
+                svc.showNotice("Lock failed.", true);
+            svc.send(Logic.buildRefresh());
+        }
+    }
+
+    // A Sway key can run `dms ipc call passman lock` (or toggle the panel).
+    IpcHandler {
+        objectName: "passmanIpc"
+        target: "passman"
+        function lock() { svc.lockVault(); }
+        function toggle() { svc.togglePanel(); }
     }
 }

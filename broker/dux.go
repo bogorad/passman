@@ -18,12 +18,12 @@ import (
 	"unicode/utf8"
 )
 
-// Dux socket: broker side of the passman-dux/5 protocol. Dux is UI only. It
+// Dux socket: broker side of the passman-dux/6 protocol. Dux is UI only. It
 // shows approval prompts, returns the vault PIN and shows notices. Dux holds a
 // password only when the user reveals it in the explorer or copies it. A
 // sensitive copy runs in the broker, so a copied value never enters Dux.
 
-const duxVersion = "passman-dux/5"
+const duxVersion = "passman-dux/6"
 const duxMaxLine = 4096
 const duxWriteTimeout = 5 * time.Second
 
@@ -123,6 +123,9 @@ type DuxServer struct {
 	Vault func(ctx context.Context, send func(locked, pinGiven bool))
 	// Refresh runs when Dux asks the broker to check the vault again.
 	Refresh func(ctx context.Context)
+	// Lock runs when Dux asks the broker to lock. It expires the PIN and drops
+	// state; it never runs rbw lock.
+	Lock func()
 }
 
 func NewDuxServer() *DuxServer { return &DuxServer{} }
@@ -283,6 +286,8 @@ func (d *DuxServer) Notice(n DuxNotice) error {
 		return d.writeCurrent(noticeTOTPCopiedMsg{duxVersion, "notice", "totp-copied", n.ClearAfter})
 	case "totp-failed":
 		return d.writeCurrent(noticeCodeMsg{duxVersion, "notice", "totp-failed"})
+	case "locked":
+		return d.writeCurrent(noticeCodeMsg{duxVersion, "notice", "locked"})
 	}
 	return errInvalid
 }
@@ -461,6 +466,8 @@ func (d *DuxServer) handleLine(c *duxConn, line []byte) bool {
 		return d.handleSettings(c, line)
 	case "refresh":
 		return d.handleRefresh(c, line)
+	case "lock":
+		return d.handleLock(line)
 	case "explorer-open", "explorer-close", "item-details", "password", "field", "copy":
 		req, ok := parseDuxExplorerRequest(line)
 		if !ok {
@@ -519,6 +526,18 @@ func (d *DuxServer) handleRefresh(c *duxConn, line []byte) bool {
 			defer c.wg.Done()
 			d.Refresh(c.ctx)
 		}()
+	}
+	return true
+}
+
+// handleLock strictly decodes a lock line and runs the broker lock. The broker
+// expires the PIN and drops state; it never runs rbw lock itself.
+func (d *DuxServer) handleLock(line []byte) bool {
+	if !parseDuxLock(line) {
+		return false
+	}
+	if d.Lock != nil {
+		d.Lock()
 	}
 	return true
 }
@@ -596,6 +615,32 @@ func parseDuxRefresh(line []byte) bool {
 	if required(f, "version", "type") != nil ||
 		json.Unmarshal(f["version"], &version) != nil || version != duxVersion ||
 		json.Unmarshal(f["type"], &kind) != nil || kind != "refresh" {
+		return false
+	}
+	return true
+}
+
+// parseDuxLock strictly decodes a lock line. It has no field besides the
+// version and the type.
+func parseDuxLock(line []byte) bool {
+	if len(line) == 0 || len(line) > duxMaxLine || !utf8.Valid(line) {
+		return false
+	}
+	dec := json.NewDecoder(bytes.NewReader(line))
+	if checkJSON(dec, 0) != nil {
+		return false
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return false
+	}
+	var f map[string]json.RawMessage
+	if json.Unmarshal(line, &f) != nil || f == nil || len(f) != 2 {
+		return false
+	}
+	var version, kind string
+	if required(f, "version", "type") != nil ||
+		json.Unmarshal(f["version"], &version) != nil || version != duxVersion ||
+		json.Unmarshal(f["type"], &kind) != nil || kind != "lock" {
 		return false
 	}
 	return true

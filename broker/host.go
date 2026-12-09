@@ -182,6 +182,7 @@ func RunHost(ctx context.Context, cfg HostConfig, relay, duxListener *net.UnixLi
 	}
 	dux.Vault = b.currentVaultState
 	dux.Refresh = b.syncState
+	dux.Lock = b.Lock
 	// The Dux explorer reads metadata and passwords through this broker only.
 	b.AttachExplorer(dux)
 	runCtx, cancel := context.WithCancel(ctx)

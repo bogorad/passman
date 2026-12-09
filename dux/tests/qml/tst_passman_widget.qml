@@ -71,6 +71,7 @@ TestCase {
 
         signal promptArrived
         signal closeRequested
+        signal toggleRequested
 
         function reset() {
             brokerConnected = true
@@ -139,6 +140,8 @@ TestCase {
         function approve(pin) { calls = calls.concat([["approve", pin]]); return true }
         function deny() { calls = calls.concat([["deny"]]) }
         function unlockVault() { calls = calls.concat([["unlock"]]) }
+        function lockVault() { calls = calls.concat([["lock"]]) }
+        function togglePanel() { calls = calls.concat([["toggle"]]) }
         function dismissNotice() {}
     }
 
@@ -624,5 +627,27 @@ TestCase {
         verify(widget.popoutHeight < withStrip + pad, "height shrinks back with the strip")
         daemon.prompt = null
         daemon.promptPhase = "idle"
+    }
+
+    // The header lock icon is shown while connected and unlocked, and its
+    // click runs the same Lock action as Ctrl+L.
+    function test_lock_button_calls_lock() {
+        daemon.calls = []
+        tryVerify(() => byName("passmanLock") !== null && byName("passmanLock").visible)
+        mouseClick(byName("passmanLock"))
+        tryVerify(() => daemon.calls.some(c => c[0] === "lock"))
+
+        // A locked vault hides the button.
+        daemon.vaultLocked = true
+        tryVerify(() => !byName("passmanLock").visible)
+        daemon.vaultLocked = false
+    }
+
+    // Ctrl+L while the panel is open runs the Lock action, even from the
+    // search field, which leaves Ctrl+L to the plugin.
+    function test_ctrl_l_calls_lock() {
+        daemon.calls = []
+        key(Qt.Key_L, Qt.ControlModifier)
+        tryVerify(() => daemon.calls.some(c => c[0] === "lock"))
     }
 }

@@ -97,6 +97,11 @@ and Chrome do not check `rbw` themselves. When the icon is red, the Chrome
 list directs you to the Passman icon in the Dux bar. The broker never runs
 `rbw lock` or `rbw unlock`.
 
+The Dux panel has a Lock action: the lock icon in the header, Ctrl+L in the
+panel, or `dms ipc call passman lock`. It tells the broker to expire the PIN and
+drop state, then runs `rbw lock`. The icon turns red, and the next fill needs
+`rbw unlock` and the vault PIN again.
+
 The broker keeps the PIN state in memory only. PIN authorization expires on
 suspend, hibernate, or broker service restart. The broker holds a `logind`
 delay inhibitor lock to see suspend in time. It refuses PIN approval until it

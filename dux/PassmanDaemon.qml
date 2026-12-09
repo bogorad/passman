@@ -40,11 +40,13 @@ PluginComponent {
 
     signal promptArrived()
     signal closeRequested()
+    signal toggleRequested()
 
     Connections {
         target: svc
         function onPromptArrived() { root.promptArrived(); }
         function onCloseRequested() { root.closeRequested(); }
+        function onToggleRequested() { root.toggleRequested(); }
     }
 
     function claimOpen(seq) { return svc.claimOpen(seq); }
@@ -62,6 +64,8 @@ PluginComponent {
     function approve(pinValue) { return svc.approve(pinValue); }
     function deny() { svc.deny(); }
     function unlockVault() { svc.unlockVault(); }
+    function lockVault() { svc.lockVault(); }
+    function togglePanel() { svc.togglePanel(); }
     function dismissNotice() { svc.dismissNotice(); }
 
     PassmanService {

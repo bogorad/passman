@@ -5,7 +5,8 @@ This directory holds the Passman plugin for the Dux bar (DMS fork, version
 approval. It shows the vault explorer. Dux is a user interface only. The broker
 owns the vault, the prompt and the sensitive clipboard copies. The plugin
 never runs `rbw get` and never runs `rbw unlocked`. It runs only `rbw unlock`,
-when the user clicks the red icon, and `wl-copy` for a plain copy.
+when the user clicks the red icon, `rbw lock` for the Lock action, and `wl-copy`
+for a plain copy.
 
 The plugin needs no build step. Dux Shell loads the QML and JavaScript files.
 See [Tests](#tests) and [Nix packaging](#nix-packaging).
@@ -34,19 +35,19 @@ each sentence.
 
 ## Protocol
 
-The plugin speaks the `passman-dux/5` protocol on
+The plugin speaks the `passman-dux/6` protocol on
 `$XDG_RUNTIME_DIR/passman/dux.sock`. The connection rules, the message tables,
 the size limits and the strict parse are in the
-[Dux socket section of the broker README](../broker/README.md#dux-socket-passman-dux5).
+[Dux socket section of the broker README](../broker/README.md#dux-socket-passman-dux6).
 The file `PassmanProtocol.js` implements the Dux side.
 
 Dux connects. The broker sends `hello`. Dux sends `hello` with
 `clipboardClear`. The broker sends `vault`. The broker sends `prompt`,
 `prompt-result`, `notice`, `explorer-items`, `copied` and `explorer-error` when
-they occur. Dux sends `answer`, `refresh`, `explorer-open`, `explorer-close`,
-`item-details`, `password`, `field`, `copy` and `settings`.
+they occur. Dux sends `answer`, `refresh`, `lock`, `explorer-open`,
+`explorer-close`, `item-details`, `password`, `field`, `copy` and `settings`.
 
-The protocol version of the broker must be `passman-dux/5`. If the version does
+The protocol version of the broker must be `passman-dux/6`. If the version does
 not match, the plugin shows a grey icon. It waits 30 seconds before the next
 try.
 
@@ -58,6 +59,8 @@ time.
 | Screen | Keys |
 | --- | --- |
 | Bar pill | A click on the red lock icon runs `rbw unlock`. Any other click opens the popout. |
+| Panel header | The lock icon button runs the Lock action while the broker is connected and the vault is unlocked. |
+| Any screen | Ctrl+L runs the Lock action. The PIN field and the search field leave Ctrl+L to the panel. |
 | Approval | Enter approves. Escape denies. The digits go to the PIN field. |
 | Explorer | Typing filters the list. Up and Down, PageUp and PageDown, Home and End move the selection. Enter opens the details. Ctrl+C copies the password of the selected login through the broker. Ctrl+U copies the username with a plain copy. Backspace in an empty search removes the site chip. Escape clears the search, then closes the popout. |
 | Details | Up and Down move between the rows. Enter copies the row. R reveals or hides a secret row. Space or F2 enters the text mode. Escape or Backspace goes back. |
@@ -66,6 +69,9 @@ In the text mode the user selects the text by character. Ctrl+C copies the
 selection. Escape leaves the text mode. A hidden secret cannot enter the text
 mode.
 
+A Sway key can run the IPC call `dms ipc call passman lock`. The same target
+also has `toggle` to open or close the panel.
+
 ## Behavior
 
 - The icon has one shape and one Theme color. A red lock means the vault is
@@ -73,6 +79,10 @@ mode.
   the PIN is given. A grey `link_off` means not connected or version mismatch.
 - A prompt opens the popout on the approval screen. If the popout closes while
   a prompt waits, the plugin sends a deny answer.
+- The Lock action sends `lock` to the broker if it is connected, closes the
+  explorer and drops all item data at once, then runs `rbw lock`. When the
+  process exits it sends `refresh`. A failed `rbw lock` shows the notice
+  "Lock failed.". The broker sends the `locked` notice, shown as "Vault locked.".
 - The explorer opens when the user opens the popout and the vault is unlocked.
   The plugin sends `explorer-close` when the popout closes.
 - The plugin drops all item data and all revealed values on close, lock,

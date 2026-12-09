@@ -84,14 +84,14 @@ check("Dux never runs rbw get or rbw unlocked", () => {
   }
 });
 
-check("command placeholders appear only in PassmanService.qml, once each", () => {
+check("command placeholders appear only in PassmanService.qml", () => {
   const files = walkAll(dux, []);
   const countIn = (src, token) => src.split(token).length - 1;
   const holders = (token) => files.filter(p => countIn(read(p), token) > 0).map(rel).sort();
   assert.deepStrictEqual(holders(RBW_PLACEHOLDER), ["PassmanService.qml"]);
   assert.deepStrictEqual(holders(WL_COPY_PLACEHOLDER), ["PassmanService.qml"]);
   const service = read(path.join(dux, "PassmanService.qml"));
-  assert.strictEqual(countIn(service, RBW_PLACEHOLDER), 1, "RBW placeholder once");
+  assert.strictEqual(countIn(service, RBW_PLACEHOLDER), 2, "RBW placeholder for unlock and lock");
   assert.strictEqual(countIn(service, WL_COPY_PLACEHOLDER), 1, "wl-copy placeholder once");
 });
 

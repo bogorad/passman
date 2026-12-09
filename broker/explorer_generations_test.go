@@ -63,7 +63,7 @@ func TestExplorerCloseThenReopenNotBusy(t *testing.T) {
 	}})
 	c := h.connect()
 	c.send(openLine(exID1))
-	c.send(`{"version":"passman-dux/5","type":"explorer-close"}`)
+	c.send(`{"version":"passman-dux/6","type":"explorer-close"}`)
 	c.send(openLine(exID2))
 	<-secondStarted
 	close(release)

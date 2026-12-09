@@ -78,6 +78,13 @@ PluginComponent {
         function onCloseRequested() {
             root.closePopout();
         }
+
+        function onToggleRequested() {
+            if (root.interactionActive)
+                root.closePopout();
+            else
+                root.triggerPopout();
+        }
     }
 
     Component {
@@ -142,6 +149,8 @@ PluginComponent {
                     title: "Passman"
                     status: Logic.connectionText(root.statusState)
                     count: root.view === "explorer" || root.view === "detail" ? (root.daemon?.explorerItems?.length ?? 0) : -1
+                    canLock: root.daemon?.brokerConnected === true && root.daemon?.versionMismatch !== true && root.daemon?.vaultLocked !== true
+                    onLockRequested: root.daemon?.lockVault()
                     onCloseRequested: {
                         if (pop.closePopout)
                             pop.closePopout();
@@ -169,7 +178,10 @@ PluginComponent {
             // A fallback: a screen that does not consume Escape lets the popout
             // close, like Dux's own popout shell.
             Keys.onPressed: event => {
-                if (event.key === Qt.Key_Escape) {
+                if (event.key === Qt.Key_L && (event.modifiers & Qt.ControlModifier)) {
+                    pop.daemon?.lockVault();
+                    event.accepted = true;
+                } else if (event.key === Qt.Key_Escape) {
                     if (pop.closePopout)
                         pop.closePopout();
                     event.accepted = true;

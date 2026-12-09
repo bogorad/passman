@@ -5,7 +5,7 @@
 // it parses broker lines, builds Dux lines, and turns codes into fixed text.
 // It never runs `rbw` and never holds a password it did not ask to reveal.
 
-var VERSION = "passman-dux/5";
+var VERSION = "passman-dux/6";
 
 // Fixed lines of the approval screen.
 var OTP_LINE = "Fill one-time code";
@@ -154,6 +154,8 @@ function noticeText(notice) {
         return TOTP_FAILED;
     case "otp-continued":
         return "One-time code filled for " + notice.item;
+    case "locked":
+        return "Vault locked.";
     }
     return unknownText(notice.code);
 }
@@ -412,7 +414,8 @@ var NOTICE_FIELDS = {
     "fill-failed": ["item"],
     "totp-copied": ["clearAfter"],
     "totp-failed": [],
-    "otp-continued": ["item"]
+    "otp-continued": ["item"],
+    "locked": []
 };
 
 function parseNotice(m) {
@@ -440,6 +443,8 @@ function parseNotice(m) {
         return { type: "notice", code: "totp-copied", clearAfter: m.clearAfter };
     case "totp-failed":
         return { type: "notice", code: "totp-failed" };
+    case "locked":
+        return { type: "notice", code: "locked" };
     }
     return null;
 }
@@ -590,6 +595,10 @@ function buildSettings(clipboardClear) {
 
 function buildRefresh() {
     return { version: VERSION, type: "refresh" };
+}
+
+function buildLock() {
+    return { version: VERSION, type: "lock" };
 }
 
 function buildAnswer(id, approved, pin) {

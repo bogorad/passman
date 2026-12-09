@@ -2,6 +2,7 @@
 // The title, the connection/PIN status line and the explorer item count, with
 // a close button. The widget passes ready-made text; nothing here reads state.
 import QtQuick
+import QtQuick.Controls
 import qs.Common
 import qs.DCommon.Widgets
 
@@ -11,8 +12,11 @@ Item {
     property string title: "Passman"
     property string status: ""
     property int count: -1
+    // Show the Lock button while the broker is connected and rbw is unlocked.
+    property bool canLock: false
 
     signal closeRequested()
+    signal lockRequested()
 
     implicitHeight: titleRow.implicitHeight + Theme.spacingS * 2
     width: parent ? parent.width : 0
@@ -28,7 +32,7 @@ Item {
 
         Column {
             anchors.verticalCenter: parent.verticalCenter
-            width: parent.width - closeButton.width - countLabel.implicitWidth - parent.spacing * 3
+            width: parent.width - closeButton.width - lockButton.width - countLabel.implicitWidth - parent.spacing * 4
 
             StyledText {
                 textFormat: Text.PlainText
@@ -55,6 +59,24 @@ Item {
             font.pixelSize: Theme.fontSizeSmall
             color: Theme.surfaceVariantText
             text: header.count + " items"
+        }
+
+        DIconButton {
+            id: lockButton
+            objectName: "passmanLock"
+            anchors.verticalCenter: parent.verticalCenter
+            visible: header.canLock
+            iconName: "lock"
+            size: "s"
+            Accessible.name: "Lock vault"
+            ToolTip.text: "Lock vault"
+            ToolTip.visible: lockHover.hovered
+            ToolTip.delay: 400
+            onClicked: header.lockRequested()
+
+            HoverHandler {
+                id: lockHover
+            }
         }
 
         DIconButton {

@@ -46,7 +46,7 @@ type PINVerifier interface {
 
 // DuxNotice is one event that Dux shows to the user. It never holds a value, a
 // URL or a one-time code. Code is one of fill-done, fill-failed, totp-copied,
-// totp-failed or otp-continued.
+// totp-failed, otp-continued or locked.
 type DuxNotice struct {
 	Code   string
 	Item   string
@@ -392,6 +392,9 @@ func (b *Broker) expireLocked() {
 			op.state = "cancelled"
 		}
 	}
+	for s := range b.sessions {
+		s.continuations = map[int64]*continuation{}
+	}
 }
 
 // ExpirePIN ends PIN authorization at once. It cancels pending approvals and
@@ -413,6 +416,30 @@ func (b *Broker) ExpirePIN() {
 // Dux never ends on a stale state.
 func (b *Broker) publishPINState() {
 	b.syncState(context.Background())
+}
+
+// Lock runs the Dux lock action. It expires the PIN authorization at once
+// (which cancels open prompts, grants and continuations, drops the explorer
+// session and the match index, and revokes in-flight rbw calls), checks the
+// rbw lock state through the normal state sync, pushes vault and native-state,
+// and tells Dux the vault is locked. It never runs rbw lock: Dux does that.
+func (b *Broker) Lock() {
+	b.mu.Lock()
+	b.expireLocked()
+	b.mu.Unlock()
+	if r, ok := b.backend.(revoker); ok {
+		r.Revoke()
+	}
+	if b.explorer != nil {
+		b.explorer.Close()
+	}
+	// Force the push even when the recorded state did not change, so Dux and
+	// every extension session see the lock action's result.
+	b.stateMu.Lock()
+	b.stateSet = false
+	b.stateMu.Unlock()
+	b.syncState(context.Background())
+	_ = b.dux.Notice(DuxNotice{Code: "locked"})
 }
 
 // nativeStateMsg is the broker-initiated state push to an extension session.
