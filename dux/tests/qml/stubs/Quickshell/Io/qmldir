@@ -1,0 +1,8 @@
+module Quickshell.Io
+IpcHandler 1.0 IpcHandler.qml
+singleton ProcLog 1.0 ProcLog.qml
+singleton Sockets 1.0 Sockets.qml
+Process 1.0 Process.qml
+Socket 1.0 Socket.qml
+SplitParser 1.0 SplitParser.qml
+StdioCollector 1.0 StdioCollector.qml

@@ -1,0 +1,27 @@
+pragma Singleton
+
+import QtQuick
+
+// Test stub: only the names the Passman plugin reads.
+QtObject {
+    readonly property real fontScale: 1.0
+    readonly property int spacingXS: 4
+    readonly property int spacingS: 8
+    readonly property int fontSizeSmall: 10
+    readonly property int fontSizeMedium: 12
+    readonly property int fontSizeLarge: 14
+    readonly property int cornerRadius: 6
+    readonly property color surfaceText: "#eeeeee"
+    readonly property color surfaceVariantText: "#aaaaaa"
+    readonly property color surfaceTextHover: "#22ffffff"
+    readonly property color primary: "#4488ff"
+    readonly property color primaryText: "#ffffff"
+    readonly property color primaryContainer: "#224488"
+    readonly property color error: "#ff4444"
+    readonly property color success: "#4caf50"
+    readonly property color warning: "#ff9800"
+
+    function withAlpha(c, a) {
+        return Qt.rgba(c.r, c.g, c.b, a);
+    }
+}

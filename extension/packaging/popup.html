@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Passman</title><link rel="stylesheet" href="popup.css"></head>
+<body>
+  <h1>Passman</h1>
+  <p id="status" role="status" aria-live="polite">Checking the host connection…</p>
+  <button id="refresh">Refresh list</button>
+  <main id="forms" aria-label="Saved logins for this page"></main>
+  <section id="jev" aria-label="Ask Jev"></section>
+  <p id="jev-note" role="status" aria-live="polite"></p>
+  <details><summary>Manual field</summary>
+    <p>Click the field on the page, then choose what to fill.</p>
+    <label for="manual-frame">Page or frame</label><select id="manual-frame"></select>
+    <label for="manual-role">Field role</label>
+    <select id="manual-role"><option value="username">Username</option><option value="email-identifier">Email identifier</option><option value="current-password">Saved password</option></select>
+    <label><input id="manual-overwrite" type="checkbox">Replace the selected field's existing value</label>
+    <button id="manual-preview">Preview selected field</button>
+    <p id="manual-detail"></p>
+    <div id="manual-list" aria-label="Saved logins for the selected field"></div>
+  </details>
+  <details><summary>Local field mappings</summary>
+    <p>Review or disable a local mapping. A mapping never grants access to an account.</p>
+    <div id="mappings"></div>
+  </details>
+  <p class="hint">Choose a saved login to ask Dux Shell for approval. Nothing is filled before you approve. This menu never asks for your PIN or submits a form.</p>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

@@ -1,0 +1,71 @@
+import QtQuick
+import qs.Modules.Plugins
+
+// One owner for the whole plugin: it holds one PassmanService and forwards its
+// state and functions to the widget. The service owns the socket, the vault
+// state, the prompt, the explorer and the clipboard. Nothing here renders.
+PluginComponent {
+    id: root
+
+    readonly property var service: svc
+
+    readonly property bool brokerConnected: svc.brokerConnected
+    readonly property bool versionMismatch: svc.versionMismatch
+    readonly property bool vaultLocked: svc.vaultLocked
+    readonly property string pin: svc.pin
+    readonly property string iconState: svc.iconState
+
+    readonly property var prompt: svc.prompt
+    readonly property int promptSeq: svc.promptSeq
+    readonly property string promptPhase: svc.promptPhase
+    readonly property string promptResultText: svc.promptResultText
+    readonly property bool promptResultOk: svc.promptResultOk
+
+    readonly property string noticeText: svc.noticeText
+    readonly property string noticeLevel: svc.noticeLevel
+
+    readonly property var explorerItems: svc.explorerItems
+    readonly property string explorerHint: svc.explorerHint
+    readonly property bool siteEnabled: svc.siteEnabled
+    readonly property bool explorerLoading: svc.explorerLoading
+    readonly property string explorerError: svc.explorerError
+    readonly property string explorerId: svc.explorerId
+    readonly property string selectedId: svc.selectedId
+    readonly property var details: svc.details
+    readonly property string detailsError: svc.detailsError
+    readonly property string statusText: svc.statusText
+    readonly property string revealedId: svc.revealedId
+    readonly property string revealedPassword: svc.revealedPassword
+    readonly property var revealedFields: svc.revealedFields
+
+    signal promptArrived()
+    signal closeRequested()
+
+    Connections {
+        target: svc
+        function onPromptArrived() { root.promptArrived(); }
+        function onCloseRequested() { root.closeRequested(); }
+    }
+
+    function claimOpen(seq) { return svc.claimOpen(seq); }
+    function popupOpened() { svc.popupOpened(); }
+    function popupClosed() { svc.popupClosed(); }
+    function openExplorer() { svc.openExplorer(); }
+    function selectItem(itemId) { svc.selectItem(itemId); }
+    function setSiteEnabled(value) { svc.setSiteEnabled(value); }
+    function copyText(text) { svc.copyText(text); }
+    function copyPassword(itemId) { svc.copyPassword(itemId); }
+    function copyField(itemId, index) { svc.copyField(itemId, index); }
+    function copyNotes(itemId) { svc.copyNotes(itemId); }
+    function toggleReveal(itemId) { svc.toggleReveal(itemId); }
+    function toggleFieldReveal(itemId, index) { svc.toggleFieldReveal(itemId, index); }
+    function approve(pinValue) { return svc.approve(pinValue); }
+    function deny() { svc.deny(); }
+    function unlockVault() { svc.unlockVault(); }
+    function dismissNotice() { svc.dismissNotice(); }
+
+    PassmanService {
+        id: svc
+        pluginData: root.pluginData
+    }
+}

@@ -1,0 +1,596 @@
+import QtQuick
+import QtTest
+import "../.." as P
+
+// Keyboard and view checks for the real PassmanWidget and its screens with a
+// stub daemon and stub Dux types. The harness wraps the popup content the way
+// Dux's PluginPopout does: nested Loaders (each a focus scope) and a popout
+// container that closes on Escape and records keys that reach it.
+TestCase {
+    id: tc
+    name: "PassmanWidget"
+    width: 520
+    height: 760
+    visible: true
+    when: windowShown
+
+    property var leaked: []
+    property int closes: 0
+    property int escapes: 0
+
+    readonly property var pop: contentLoader.item ? contentLoader.item.pluginLoader.item : null
+
+    function screen() {
+        const loader = byName("passmanScreenLoader")
+        return loader ? loader.item : null
+    }
+
+    QtObject {
+        id: popout
+        property bool shouldBeVisible: false
+    }
+
+    Timer {
+        id: detailsTimer
+        interval: 30
+        onTriggered: daemon.deliverDetails()
+    }
+
+    QtObject {
+        id: daemon
+
+        property bool brokerConnected: true
+        property bool versionMismatch: false
+        property bool vaultLocked: false
+        property string pin: "given"
+        property string iconState: "green"
+        property var prompt: null
+        property int promptSeq: 0
+        property string promptPhase: "idle"
+        property string promptResultText: ""
+        property bool promptResultOk: false
+        property string noticeText: ""
+        property string noticeLevel: "info"
+        property var explorerItems: []
+        property string explorerHint: ""
+        property bool siteEnabled: false
+        property bool explorerLoading: false
+        property string explorerError: ""
+        property string explorerId: "e1"
+        property string selectedId: ""
+        property var details: null
+        property string detailsError: ""
+        property string statusText: ""
+        property bool statusIsError: false
+        property string revealedId: ""
+        property string revealedPassword: ""
+        property var revealedFields: ({})
+        property var calls: []
+        property int claimedSeq: -1
+
+        signal promptArrived
+        signal closeRequested
+
+        function reset() {
+            brokerConnected = true
+            versionMismatch = false
+            vaultLocked = false
+            pin = "given"
+            iconState = "green"
+            prompt = null
+            promptPhase = "idle"
+            promptResultText = ""
+            promptResultOk = false
+            noticeText = ""
+            explorerHint = ""
+            siteEnabled = false
+            explorerError = ""
+            explorerLoading = false
+            explorerId = "e1"
+            selectedId = ""
+            details = null
+            detailsError = ""
+            statusText = ""
+            statusIsError = false
+            revealedId = ""
+            revealedPassword = ""
+            revealedFields = ({})
+            calls = []
+            claimedSeq = -1
+            explorerItems = [
+                { id: "a", type: "login", name: "Alpha", user: "ua", folder: "Work", uris: ["https://a.example", "https://a2.example"], hintMatch: true },
+                { id: "b", type: "login", name: "Beta", user: "ub", folder: null, uris: [] },
+                { id: "c", type: "note", name: "Gamma note", user: null, folder: null, uris: [] },
+                { id: "d", type: "login", name: "Delta", user: "ud", folder: null, uris: ["https://d.example"], hintMatch: false }
+            ]
+        }
+
+        function claimOpen(seq) {
+            if (claimedSeq === seq)
+                return false
+            claimedSeq = seq
+            return true
+        }
+        function popupOpened() {}
+        function popupClosed() {}
+        function openExplorer() {}
+        function selectItem(id) {
+            details = null
+            selectedId = id
+            if (id !== "")
+                detailsTimer.restart()
+        }
+        function deliverDetails() {
+            if (selectedId === "")
+                return
+            details = { notes: "note text", fields: [{ index: 0, name: "PIN" }] }
+        }
+        function setSiteEnabled(v) { siteEnabled = v; calls = calls.concat([["site", v]]) }
+        function copyText(text) { calls = calls.concat([["text", text]]) }
+        function copyPassword(id) { calls = calls.concat([["copyPassword", id]]) }
+        function copyField(id, index) { calls = calls.concat([["copyField", id, index]]) }
+        function copyNotes(id) { calls = calls.concat([["copyNotes", id]]) }
+        function toggleReveal(id) {
+            if (revealedId === id) { revealedId = ""; revealedPassword = "" }
+            else calls = calls.concat([["reveal", id]])
+        }
+        function toggleFieldReveal(id, index) { calls = calls.concat([["revealField", id, index]]) }
+        function approve(pin) { calls = calls.concat([["approve", pin]]); return true }
+        function deny() { calls = calls.concat([["deny"]]) }
+        function unlockVault() { calls = calls.concat([["unlock"]]) }
+        function dismissNotice() {}
+    }
+
+    P.PassmanWidget {
+        id: widget
+        pluginId: "p"
+        pluginService: ({ pluginDaemonInstances: { "p": daemon } })
+    }
+
+    Item {
+        id: contentContainer
+        width: 500
+        height: 720
+
+        Item {
+            id: focusHelper
+            anchors.fill: parent
+            focus: true
+            Keys.onPressed: event => {
+                if (event.key === Qt.Key_Escape) {
+                    tc.escapes++
+                    event.accepted = true
+                }
+            }
+        }
+
+        Loader {
+            id: chromeLoader
+            anchors.fill: parent
+            sourceComponent: Item {
+                property alias contentWrapper: wrapper
+                Item { id: wrapper; anchors.fill: parent }
+            }
+        }
+
+        Loader {
+            id: contentLoader
+            parent: chromeLoader.item ? chromeLoader.item.contentWrapper : contentContainer
+            anchors.fill: parent
+            sourceComponent: Rectangle {
+                id: popoutContainer
+                property alias pluginLoader: popoutContentLoader
+                readonly property bool rootShouldBeVisible: popout.shouldBeVisible
+                color: "transparent"
+                focus: true
+                Keys.onPressed: event => {
+                    if (event.key === Qt.Key_Escape) {
+                        tc.escapes++
+                        event.accepted = true
+                    } else if (event.key !== Qt.Key_Shift && event.key !== Qt.Key_Control && event.key !== Qt.Key_Alt && event.key !== Qt.Key_Meta) {
+                        tc.leaked = tc.leaked.concat([event.key])
+                    }
+                }
+                onRootShouldBeVisibleChanged: {
+                    if (rootShouldBeVisible)
+                        Qt.callLater(() => popoutContainer.forceActiveFocus())
+                }
+                Column {
+                    width: parent.width
+                    Loader {
+                        id: popoutContentLoader
+                        width: parent.width
+                        sourceComponent: widget.popoutContent
+                        onLoaded: {
+                            item.parentPopout = popout
+                            item.closePopout = () => {
+                                tc.closes++
+                                popout.shouldBeVisible = false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- helpers ---------------------------------------------------------
+
+    function active() { return tc.Window.activeFocusItem }
+
+    function ancestorNamed(item, name) {
+        let p = item
+        while (p) {
+            if (p.objectName === name)
+                return p
+            p = p.parent
+        }
+        return null
+    }
+
+    function fieldOf(item) {
+        let p = item
+        while (p) {
+            if (p.rowActive !== undefined)
+                return p
+            p = p.parent
+        }
+        return null
+    }
+
+    function where() {
+        const a = active()
+        if (!a)
+            return "none"
+        if (ancestorNamed(a, "passmanPin") !== null)
+            return "pin"
+        if (ancestorNamed(a, "passmanFilter") !== null)
+            return "filter"
+        const f = fieldOf(a)
+        if (f) {
+            if (a.selectedText !== undefined)
+                return "text:" + f.label
+            if (a.variant !== undefined)
+                return "btn:" + a.text + ":" + f.label
+            return "row:" + f.label
+        }
+        if (a.selectedText !== undefined)
+            return "text"
+        if (a.variant !== undefined)
+            return "button:" + a.text
+        return "other"
+    }
+
+    function key(k, mod) { keyClick(k, mod === undefined ? Qt.NoModifier : mod) }
+
+    function allFields() {
+        const out = []
+        function walk(item) {
+            for (let i = 0; i < item.children.length; i++) {
+                const c = item.children[i]
+                if (c.rowActive !== undefined)
+                    out.push(c)
+                else
+                    walk(c)
+            }
+        }
+        walk(pop)
+        return out
+    }
+
+    function fieldNamed(label) {
+        const all = allFields()
+        for (let i = 0; i < all.length; i++)
+            if (all[i].label === label)
+                return all[i]
+        return null
+    }
+
+    function byName(name) {
+        let found = null
+        function walk(item) {
+            for (let i = 0; i < item.children.length && !found; i++) {
+                const c = item.children[i]
+                if (c.objectName === name)
+                    found = c
+                else
+                    walk(c)
+            }
+        }
+        walk(contentContainer)
+        return found
+    }
+
+    function openItem(downs) {
+        for (let i = 0; i < downs; i++)
+            key(Qt.Key_Down)
+        key(Qt.Key_Return)
+        tryVerify(() => daemon.selectedId !== "")
+        tryVerify(() => where() === "row:Name")
+        tryVerify(() => daemon.details !== null)
+        wait(50)
+        tryVerify(() => where() === "row:Name")
+    }
+
+    function init() {
+        detailsTimer.stop()
+        daemon.reset()
+        // Wire the stub PluginComponent to this test's popout so its
+        // interactionActive and triggerPopout toggle behave like DMS.
+        widget.testPopout = popout
+        tc.leaked = []
+        tc.closes = 0
+        tc.escapes = 0
+        popout.shouldBeVisible = false
+        contentLoader.active = false
+        wait(0)
+        contentLoader.active = true
+        popout.shouldBeVisible = true
+        tryVerify(() => where() === "filter")
+    }
+
+    // ---- approval --------------------------------------------------------
+
+    function test_approval_enter_and_escape_without_pin() {
+        daemon.prompt = { id: "0123456789abcdef0123456789abcdef", item: "X", site: "https://x.example", embeddedIn: null, pinRequired: false, overwrite: false, totp: false, jev: false, otp: false }
+        daemon.promptSeq++
+        tryVerify(() => widget.view === "approve")
+        tryVerify(() => where() === "button:Approve" || where() === "button:Deny")
+        wait(600)
+        key(Qt.Key_Return)
+        tryVerify(() => daemon.calls.some(c => c[0] === "approve"))
+        daemon.calls = []
+        key(Qt.Key_Escape)
+        tryVerify(() => daemon.calls.some(c => c[0] === "deny"))
+        compare(tc.escapes, 0, "Escape denies, it does not close")
+        daemon.prompt = null
+    }
+
+    function test_approval_pin_field_focus_and_digits() {
+        daemon.prompt = { id: "0123456789abcdef0123456789abcdef", item: "X", site: "https://x.example", embeddedIn: null, pinRequired: true, overwrite: false, totp: false, jev: false, otp: false }
+        daemon.promptSeq++
+        tryVerify(() => widget.view === "approve")
+        tryVerify(() => where() === "pin")
+        key(Qt.Key_1); key(Qt.Key_2); key(Qt.Key_3); key(Qt.Key_4); key(Qt.Key_5); key(Qt.Key_6)
+        wait(600)
+        key(Qt.Key_Return)
+        tryVerify(() => daemon.calls.some(c => c[0] === "approve" && c[1] === "123456"))
+        daemon.prompt = null
+    }
+
+    function test_prompt_result_display() {
+        daemon.prompt = { id: "0123456789abcdef0123456789abcdef", item: "X", site: "https://x.example", embeddedIn: null, pinRequired: false, overwrite: false, totp: false, jev: false, otp: false }
+        daemon.promptSeq++
+        tryVerify(() => widget.view === "approve")
+        daemon.promptPhase = "checking"
+        tryVerify(() => byName("passmanChecking") && byName("passmanChecking").visible)
+        daemon.promptPhase = "result"
+        daemon.promptResultText = "Wrong PIN."
+        daemon.promptResultOk = false
+        tryVerify(() => byName("passmanResult").visible)
+        compare(byName("passmanResult").text, "Wrong PIN.")
+        daemon.prompt = null
+        daemon.promptPhase = "idle"
+    }
+
+    // ---- explorer --------------------------------------------------------
+
+    function test_explorer_focus_and_filter() {
+        compare(widget.view, "explorer")
+        compare(where(), "filter")
+        compare(screen().filtered.length, 4)
+        keyClick(Qt.Key_D)
+        compare(screen().filtered.length, 1)
+        compare(screen().filtered[0].id, "d")
+    }
+
+    function test_explorer_navigation_and_enter() {
+        key(Qt.Key_Down)
+        compare(screen().hiIndex, 1)
+        key(Qt.Key_Down); key(Qt.Key_Down)
+        compare(screen().hiIndex, 3)
+        key(Qt.Key_Down)
+        compare(screen().hiIndex, 3, "stops at the last row")
+        key(Qt.Key_Up)
+        compare(screen().hiIndex, 2)
+        key(Qt.Key_PageUp)
+        compare(screen().hiIndex, 0)
+        key(Qt.Key_End)
+        compare(screen().hiIndex, 3)
+        key(Qt.Key_Home)
+        compare(screen().hiIndex, 0)
+        key(Qt.Key_Return)
+        compare(daemon.selectedId, "a")
+        tryVerify(() => where() === "row:Name")
+        compare(tc.leaked.length, 0, "navigation keys must not leak")
+    }
+
+    function test_explorer_ctrl_c_and_ctrl_u() {
+        key(Qt.Key_Down)
+        key(Qt.Key_C, Qt.ControlModifier)
+        tryVerify(() => daemon.calls.some(c => c[0] === "copyPassword" && c[1] === "b"))
+        key(Qt.Key_U, Qt.ControlModifier)
+        tryVerify(() => daemon.calls.some(c => c[0] === "text" && c[1] === "ub"))
+    }
+
+    function test_site_chip_filters_and_backspace_removes_it() {
+        daemon.explorerHint = "https://a.example"
+        daemon.siteEnabled = true
+        tryVerify(() => screen().filtered.length === 1)
+        compare(screen().filtered[0].id, "a")
+        tryVerify(() => byName("passmanSiteChip") !== null && byName("passmanSiteChip").visible)
+        // Empty search: Backspace removes the chip.
+        key(Qt.Key_Backspace)
+        tryVerify(() => daemon.calls.some(c => c[0] === "site" && c[1] === false))
+        tryVerify(() => screen().filtered.length === 4)
+    }
+
+    function test_escape_in_list_clears_then_closes() {
+        keyClick(Qt.Key_A)
+        compare(screen().filterText, "a")
+        key(Qt.Key_Escape)
+        compare(screen().filterText, "", "first Escape clears the search")
+        key(Qt.Key_Escape)
+        compare(tc.closes, 1, "second Escape closes the popout")
+    }
+
+    // ---- details ---------------------------------------------------------
+
+    function test_details_rows_reveal_copy_and_text_mode() {
+        openItem(0)
+        const expected = ["Name", "Username", "URI 1", "URI 2", "Folder", "Password", "Notes", "PIN"]
+        for (let i = 0; i < expected.length; i++) {
+            compare(where(), "row:" + expected[i])
+            if (i < expected.length - 1)
+                key(Qt.Key_Down)
+        }
+        // Last row: Enter copies the custom field through the broker.
+        key(Qt.Key_Return)
+        tryVerify(() => daemon.calls.some(c => c[0] === "copyField" && c[1] === "a" && c[2] === 0))
+        // Back to Password: Enter copies through the broker, R reveals.
+        for (let i = 0; i < 2; i++)
+            key(Qt.Key_Up)
+        compare(where(), "row:Password")
+        key(Qt.Key_Return)
+        tryVerify(() => daemon.calls.some(c => c[0] === "copyPassword" && c[1] === "a"))
+        key(Qt.Key_R)
+        tryVerify(() => daemon.calls.some(c => c[0] === "reveal" && c[1] === "a"))
+        // Name row is a plain local copy.
+        for (let i = 0; i < 5; i++)
+            key(Qt.Key_Up)
+        compare(where(), "row:Name")
+        key(Qt.Key_Return)
+        tryVerify(() => daemon.calls.some(c => c[0] === "text"))
+        // Space enters text mode; Escape leaves it.
+        key(Qt.Key_Space)
+        compare(where(), "text:Name")
+        key(Qt.Key_Escape)
+        compare(where(), "row:Name")
+        compare(daemon.selectedId, "a", "Escape leaves text mode only")
+        compare(tc.escapes, 0)
+    }
+
+    function test_details_hidden_secret_cannot_enter_text_mode() {
+        openItem(0)
+        for (let i = 0; i < 5; i++)
+            key(Qt.Key_Down)
+        compare(where(), "row:Password")
+        key(Qt.Key_Space)
+        compare(where(), "row:Password")
+        key(Qt.Key_F2)
+        compare(where(), "row:Password")
+    }
+
+    function test_escape_in_details_goes_back() {
+        openItem(0)
+        key(Qt.Key_Escape)
+        compare(daemon.selectedId, "")
+        tryVerify(() => where() === "filter")
+        compare(tc.escapes, 0, "Escape goes back, it does not close")
+    }
+
+    // ---- status ----------------------------------------------------------
+
+    function test_locked_view_focuses_unlock_button() {
+        popout.shouldBeVisible = false
+        daemon.vaultLocked = true
+        daemon.pin = "needed"
+        popout.shouldBeVisible = true
+        tryVerify(() => widget.view === "status")
+        tryVerify(() => screen() && screen().reason === "locked")
+        tryVerify(() => where() === "button:Unlock vault")
+        key(Qt.Key_Return)
+        tryVerify(() => daemon.calls.some(c => c[0] === "unlock"))
+        key(Qt.Key_Escape)
+        compare(tc.closes, 1)
+    }
+
+    function test_version_mismatch_status_text() {
+        daemon.versionMismatch = true
+        tryVerify(() => widget.view === "status")
+        tryVerify(() => screen() && screen().reason === "version-mismatch")
+        compare(byName("passmanStatusText").text, "Passman broker version does not match this plugin.")
+    }
+
+    // B4: the explorer shows the copy result and the errors.
+    function test_explorer_shows_copy_status() {
+        compare(widget.view, "explorer")
+        daemon.statusText = "Copied."
+        daemon.statusIsError = false
+        tryVerify(() => byName("passmanStatus") !== null && byName("passmanStatus").visible)
+        compare(byName("passmanStatus").text, "Copied.")
+        compare(screen().statusIsError, false)
+        daemon.statusText = "No password in the vault"
+        daemon.statusIsError = true
+        tryVerify(() => screen().statusIsError === true)
+        compare(byName("passmanStatus").text, "No password in the vault")
+    }
+
+    // B7: the panel grows with every screen, including the "Approved" result,
+    // so the text is never drawn below the background.
+    function test_popout_grows_after_approval() {
+        compare(widget.view, "explorer")
+        tryVerify(() => widget.popoutHeight > 0)
+        compare(widget.popoutHeight, Math.min(pop.implicitHeight, Math.round(640 * 1.0)))
+        daemon.prompt = { id: "0123456789abcdef0123456789abcdef", item: "X", site: "https://x.example", embeddedIn: null, pinRequired: true, overwrite: false, totp: false, jev: false, otp: false }
+        daemon.promptSeq++
+        tryVerify(() => widget.view === "approve")
+        tryVerify(() => widget.popoutHeight > 0)
+        daemon.promptPhase = "result"
+        daemon.promptResultText = "Approved"
+        daemon.promptResultOk = true
+        tryVerify(() => byName("passmanResult") !== null && byName("passmanResult").visible)
+        const line = byName("passmanResult")
+        const bottom = line.mapToItem(null, 0, line.height).y
+        verify(bottom <= widget.popoutHeight, "result bottom " + bottom + " within " + widget.popoutHeight)
+        compare(widget.popoutHeight, Math.min(pop.implicitHeight, Math.round(640 * 1.0)))
+        daemon.prompt = null
+        daemon.promptPhase = "idle"
+    }
+
+    // (1) A prompt that arrives while the popout is open must not toggle it
+    // closed (DMS closes on a repeated trigger, which would deny the prompt).
+    function test_prompt_while_open_does_not_close_popout() {
+        compare(widget.view, "explorer")
+        compare(popout.shouldBeVisible, true)
+        daemon.calls = []
+        daemon.prompt = { id: "0123456789abcdef0123456789abcdef", item: "X", site: "https://x.example", embeddedIn: null, pinRequired: false, overwrite: false, totp: false, jev: false, otp: false }
+        daemon.promptSeq++
+        daemon.promptArrived()
+        tryVerify(() => widget.view === "approve")
+        compare(popout.shouldBeVisible, true, "the open popout must stay open")
+        compare(tc.closes, 0, "no close is requested")
+        compare(daemon.calls.some(c => c[0] === "deny"), false, "no false denial")
+        daemon.prompt = null
+        daemon.promptPhase = "idle"
+    }
+
+    // (3) Enter/Return is ignored for 500 ms after the prompt appears; a mouse
+    // click on Approve is allowed at once.
+    function test_approval_enter_guard_and_pointer() {
+        daemon.calls = []
+        daemon.prompt = { id: "0123456789abcdef0123456789abcdef", item: "X", site: "https://x.example", embeddedIn: null, pinRequired: false, overwrite: false, totp: false, jev: false, otp: false }
+        daemon.promptSeq++
+        tryVerify(() => widget.view === "approve")
+        tryVerify(() => where() === "button:Approve")
+        // Control the guard clock so the test does not race the loader.
+        const screenItem = screen()
+        screenItem.promptShownAt = Date.now()
+        compare(screenItem.enterReady(), false, "guard is active")
+        key(Qt.Key_Return)
+        compare(daemon.calls.some(c => c[0] === "approve"), false, "Enter is ignored inside the guard")
+        screenItem.promptShownAt = Date.now() - 600
+        key(Qt.Key_Return)
+        tryVerify(() => daemon.calls.some(c => c[0] === "approve"))
+
+        daemon.calls = []
+        daemon.prompt = { id: "fedcba9876543210fedcba9876543210", item: "Y", site: "https://y.example", embeddedIn: null, pinRequired: false, overwrite: false, totp: false, jev: false, otp: false }
+        daemon.promptSeq++
+        tryVerify(() => where() === "button:Approve")
+        screen().promptShownAt = Date.now()
+        mouseClick(byName("passmanApprove"))
+        tryVerify(() => daemon.calls.some(c => c[0] === "approve"))
+        daemon.prompt = null
+        daemon.promptPhase = "idle"
+    }
+}

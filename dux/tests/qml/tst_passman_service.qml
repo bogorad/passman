@@ -1,0 +1,284 @@
+import QtQuick
+import QtTest
+import Quickshell.Io
+import qs.Services
+import "../.." as P
+
+// Drives the real PassmanService with a fake Socket and Process. Checks the
+// hello handshake, the icon per vault state, the version mismatch, a toast
+// notice when the popup is closed, and the fail-closed deny on popup close.
+TestCase {
+    id: tc
+    name: "PassmanService"
+    width: 100
+    height: 100
+    visible: true
+    when: windowShown
+
+    P.PassmanService {
+        id: svc
+        pluginData: ({ clipboardClear: "30" })
+    }
+
+    function init() {
+        ProcLog.reset();
+        ToastService.reset();
+        // Reuse the live Socket; after a version mismatch the service destroyed
+        // it (and the stub unregistered it), so dial a fresh one.
+        if (sock() === null || !sock().connected)
+            svc.dial();
+        tryVerify(() => sock() !== null && sock().connected)
+    }
+
+    function sock() {
+        return Sockets.last()
+    }
+
+    function hello(version) {
+        return JSON.stringify({ version: version || "passman-dux/5", type: "hello" })
+    }
+
+    function feed(obj) {
+        sock().__feed(JSON.stringify(obj))
+    }
+
+    function lastWrite(type) {
+        const w = sock().writes
+        for (let i = w.length - 1; i >= 0; i--) {
+            const m = JSON.parse(w[i])
+            if (m.type === type)
+                return m
+        }
+        return null
+    }
+
+    // Wait for a socket and the brokerConnected flag, but not the hello.
+    function waitSocket() {
+        tryVerify(() => Sockets.last() !== null)
+        tryVerify(() => Sockets.last().connected)
+        tryVerify(() => svc.brokerConnected)
+    }
+
+    // Complete the handshake the way the broker does: hello first.
+    function waitConnected() {
+        waitSocket()
+        if (!svc.helloDone)
+            feed(JSON.parse(hello()))
+        tryVerify(() => svc.helloDone)
+    }
+
+    // A fresh connection with no hello yet (the first-line tests need this).
+    function freshSocket() {
+        svc.dial()
+        tryVerify(() => Sockets.last() !== null && Sockets.last().connected)
+        tryVerify(() => svc.brokerConnected)
+        compare(svc.helloDone, false)
+    }
+
+    // The explorer only opens for an unlocked vault.
+    function unlockVaultState() {
+        feed({ version: "passman-dux/5", type: "vault", locked: false, pin: "given" })
+        tryVerify(() => !svc.vaultLocked)
+    }
+
+    function test_hello_handshake_and_default_clear() {
+        waitConnected()
+        const w = sock().writes
+        verify(w.length >= 1)
+        const msg = JSON.parse(w[0])
+        compare(msg.version, "passman-dux/5")
+        compare(msg.type, "hello")
+        compare(msg.clipboardClear, 30)
+    }
+
+    // A dropped connection gets a fresh Socket after the backoff, and the new
+    // connection sends hello again.
+    function test_reconnect_after_disconnect() {
+        waitConnected()
+        svc.retryMs = 1000
+        const old = sock()
+        sock().__disconnect()
+        tryVerify(() => !svc.brokerConnected)
+        tryVerify(() => Sockets.last() !== null && Sockets.last() !== old)
+        tryVerify(() => Sockets.last().connected)
+        tryVerify(() => svc.brokerConnected)
+        const w = Sockets.last().writes
+        verify(w.length >= 1)
+        compare(JSON.parse(w[0]).type, "hello")
+    }
+
+    function test_vault_state_to_icon() {
+        waitConnected()
+        feed({ version: "passman-dux/5", type: "vault", locked: false, pin: "needed" })
+        compare(svc.vaultLocked, false)
+        compare(svc.iconState, "yellow")
+        feed({ version: "passman-dux/5", type: "vault", locked: false, pin: "given" })
+        compare(svc.iconState, "green")
+        feed({ version: "passman-dux/5", type: "vault", locked: true, pin: "needed" })
+        compare(svc.iconState, "red")
+        sock().__disconnect()
+        tryVerify(() => !svc.brokerConnected)
+        compare(svc.iconState, "grey")
+    }
+
+    function test_version_mismatch_waits_30s() {
+        freshSocket()
+        feed({ version: "passman-dux/4", type: "hello" })
+        tryVerify(() => svc.versionMismatch)
+        compare(svc.brokerConnected, false)
+        compare(svc.retryMs, 30000)
+        compare(svc.iconState, "grey")
+    }
+
+    function test_notice_toasts_when_popup_closed() {
+        waitConnected()
+        feed({ version: "passman-dux/5", type: "notice", code: "totp-failed" })
+        compare(ToastService.errors.length, 1)
+        compare(ToastService.errors[0], "One-time code not copied.")
+        feed({ version: "passman-dux/5", type: "notice", code: "otp-continued", item: "X" })
+        compare(ToastService.infos[ToastService.infos.length - 1], "One-time code filled for X")
+    }
+
+    function test_prompt_result_approved() {
+        waitConnected()
+        feed({ version: "passman-dux/5", type: "prompt", id: "0123456789abcdef0123456789abcdef", item: "X", site: "https://x.example", pinRequired: false, overwrite: false, totp: false, jev: false, otp: false })
+        tryVerify(() => svc.prompt !== null)
+        verify(svc.approve(""))
+        compare(svc.promptPhase, "checking")
+        svc.popupOpened()
+        feed({ version: "passman-dux/5", type: "prompt-result", id: "0123456789abcdef0123456789abcdef", result: "approved" })
+        compare(svc.promptPhase, "result")
+        compare(svc.promptResultText, "Approved")
+        compare(svc.promptResultOk, true)
+        svc.endPrompt()
+        svc.popupClosed()
+    }
+
+    function test_popup_close_denies_a_pending_prompt() {
+        waitConnected()
+        feed({ version: "passman-dux/5", type: "prompt", id: "0123456789abcdef0123456789abcdef", item: "X", site: "https://x.example", pinRequired: false, overwrite: false, totp: false, jev: false, otp: false })
+        tryVerify(() => svc.prompt !== null)
+        svc.popupOpened()
+        svc.popupClosed()
+        tryVerify(() => {
+            const w = sock().writes
+            for (let i = 0; i < w.length; i++) {
+                const m = JSON.parse(w[i])
+                if (m.type === "answer" && m.approved === false)
+                    return true
+            }
+            return false
+        })
+    }
+
+    // B1: the connect does not reset the backoff; only a valid hello does.
+    function test_backoff_resets_only_after_hello() {
+        svc.retryMs = 4000
+        svc.dial()
+        tryVerify(() => Sockets.last().connected)
+        compare(svc.retryMs, 4000, "connect must not reset the backoff")
+        compare(svc.helloDone, false)
+        feed({ version: "passman-dux/5", type: "hello" })
+        compare(svc.helloDone, true)
+        compare(svc.retryMs, 1000, "a valid hello resets the backoff")
+    }
+
+    // B1: a real passman-dux/4 broker sends a state line first, not a hello.
+    // That first line must show the mismatch and wait 30 s.
+    function test_version_mismatch_non_hello_first_line() {
+        freshSocket()
+        feed({ version: "passman-dux/4", type: "state", locked: true, pin: "given" })
+        tryVerify(() => svc.versionMismatch)
+        compare(svc.brokerConnected, false)
+        compare(svc.helloDone, false)
+        compare(svc.retryMs, 30000)
+        compare(svc.iconState, "grey")
+    }
+
+    // B1: a first line that does not parse is also a version mismatch.
+    function test_version_mismatch_unparseable_first_line() {
+        freshSocket()
+        sock().__feed("{not json")
+        tryVerify(() => svc.versionMismatch)
+        compare(svc.brokerConnected, false)
+        compare(svc.retryMs, 30000)
+    }
+
+    // B5: a new prompt clears a stale notice.
+    function test_new_prompt_clears_stale_notice() {
+        waitConnected()
+        svc.popupOpened()
+        feed({ version: "passman-dux/5", type: "notice", code: "otp-continued", item: "Old" })
+        compare(svc.noticeText, "One-time code filled for Old")
+        feed({ version: "passman-dux/5", type: "prompt", id: "0123456789abcdef0123456789abcdef", item: "X", site: "https://x.example", pinRequired: false, overwrite: false, totp: false, jev: false, otp: false })
+        tryVerify(() => svc.prompt !== null)
+        compare(svc.noticeText, "", "a new prompt clears the strip")
+        svc.endPrompt()
+        svc.popupClosed()
+    }
+
+    // B3: notices that arrive together are queued, and a close within 1.5 s
+    // toasts every one the strip did not show long enough.
+    function test_notice_queue_flushes_on_close() {
+        waitConnected()
+        svc.popupOpened()
+        feed({ version: "passman-dux/5", type: "notice", code: "fill-done", item: "X", status: "filled" })
+        feed({ version: "passman-dux/5", type: "notice", code: "totp-copied", clearAfter: 30 })
+        compare(svc.noticeText, "Filled: X", "the first notice stays")
+        compare(ToastService.infos.length, 0, "nothing is toasted while open")
+        svc.popupClosed()
+        tryVerify(() => ToastService.infos.indexOf("Filled: X") >= 0)
+        tryVerify(() => ToastService.infos.indexOf("One-time code copied. Clears in 30 s.") >= 0)
+        compare(svc.noticeText, "")
+    }
+
+    // B4: the no-password error marks the status line as an error so the
+    // explorer shows it.
+    function test_no_password_sets_status_error() {
+        waitConnected()
+        unlockVaultState()
+        svc.popupOpened()
+        svc.copyPassword("item-1")
+        const copy = lastWrite("copy")
+        verify(copy !== null)
+        feed({ version: "passman-dux/5", type: "explorer-error", id: copy.id, code: "no-password" })
+        compare(svc.statusText, "No password in the vault")
+        compare(svc.statusIsError, true)
+        svc.popupClosed()
+    }
+
+    // B6: the clear-after text disappears when the clear time has passed.
+    function test_copy_clear_text_expires() {
+        waitConnected()
+        unlockVaultState()
+        svc.popupOpened()
+        svc.copyPassword("item-1")
+        const copy = lastWrite("copy")
+        verify(copy !== null)
+        feed({ version: "passman-dux/5", type: "copied", id: copy.id, clearAfter: 1 })
+        compare(svc.statusText, "Copied. Clears in 1 s.")
+        compare(svc.statusIsError, false)
+        tryVerify(() => svc.statusText === "", 2500)
+        svc.popupClosed()
+    }
+
+    // (2) A result that arrives after the popout closed must end the prompt and
+    // toast, so the next open is not blocked by a stale result.
+    function test_result_while_closed_ends_prompt_and_toasts() {
+        waitConnected()
+        unlockVaultState()
+        feed({ version: "passman-dux/5", type: "prompt", id: "0123456789abcdef0123456789abcdef", item: "X", site: "https://x.example", pinRequired: false, overwrite: false, totp: false, jev: false, otp: false })
+        tryVerify(() => svc.prompt !== null)
+        verify(svc.approve(""))
+        compare(svc.promptPhase, "checking")
+        compare(svc.openCount, 0)
+        feed({ version: "passman-dux/5", type: "prompt-result", id: "0123456789abcdef0123456789abcdef", result: "wrong-pin", retryAfter: 9 })
+        tryVerify(() => svc.prompt === null)
+        compare(svc.promptPhase, "idle")
+        compare(ToastService.errors[ToastService.errors.length - 1], "Wrong PIN. Try again in 9 s.")
+        // The prompt no longer blocks a fresh explorer session.
+        svc.openExplorer()
+        verify(svc.explorerId !== "")
+        svc.dropExplorer()
+    }
+}

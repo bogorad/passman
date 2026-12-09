@@ -1,0 +1,803 @@
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import qs.Services
+import "PassmanProtocol.js" as Logic
+
+// All of the Passman state and every side effect. The widget and the screens
+// only render and call these functions. Dux is UI only: this file never runs
+// `rbw get` and never reads the vault. Secrets (a PIN, a revealed password, a
+// revealed field value) live here only until the drop rules say to clear them,
+// and are never logged.
+Item {
+    id: svc
+
+    // Bound by PassmanDaemon to the plugin settings.
+    property var pluginData: ({})
+
+    readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") ?? ""
+    readonly property string sockPath: svc.runtimeDir === "" ? "" : svc.runtimeDir + "/passman/dux.sock"
+
+    // ---- connection and vault state -------------------------------------
+
+    property bool brokerConnected: false
+    property bool versionMismatch: false
+    // True only after a valid passman-dux/5 hello from the broker. Before it,
+    // any first line that is not that hello is a version mismatch.
+    property bool helloDone: false
+    property bool vaultLocked: true
+    property string pin: "unknown" // needed | given | unknown
+    // grey: no broker or version mismatch; red: vault locked; yellow: PIN
+    // needed; green: PIN given.
+    readonly property string iconState: (svc.versionMismatch || !svc.brokerConnected) ? "grey" : svc.vaultLocked ? "red" : svc.pin === "given" ? "green" : "yellow"
+
+    // ---- fill prompt -----------------------------------------------------
+
+    // {id, item, site, embeddedIn, pinRequired, overwrite, totp, jev, otp}
+    property var prompt: null
+    property int promptSeq: 0
+    // idle: waiting for the answer; checking: the answer was sent and the
+    // broker is processing it; result: the broker sent prompt-result.
+    property string promptPhase: "idle"
+    property string promptResultText: ""
+    property bool promptResultOk: false
+    property int claimedSeq: 0
+    property bool autoOpened: false
+    property int openCount: 0
+
+    // ---- notices ---------------------------------------------------------
+
+    // A small queue so several notices that arrive together (fill-done and
+    // totp-copied after an approval) are not lost. At most four are kept.
+    // shownAt is 0 until the strip renders the notice.
+    property var noticeQueue: []
+    property string noticeText: ""
+    property string noticeLevel: "info" // info | error
+    property int noticeSeq: 0
+
+    // ---- explorer --------------------------------------------------------
+
+    property string explorerId: ""
+    property bool explorerLoading: false
+    property var explorerItems: []
+    property string explorerHint: "" // "" means no hint
+    property bool siteEnabled: false
+    property string explorerError: ""
+    property string selectedId: ""
+    property var details: null // {itemId, notes, fields: [{index, name}]}
+    property string detailsId: ""
+    property string detailsError: ""
+    property string statusText: ""
+    property bool statusIsError: false
+    property int statusToken: 0
+    property string revealedId: ""
+    property string revealedPassword: ""
+    property var revealedFields: ({})
+    property var pending: ({})
+    property int retryMs: 1000
+    property string _lastClear: ""
+
+    signal promptArrived()
+    signal closeRequested()
+
+    function warn(message) {
+        console.warn("[passman] " + message);
+    }
+
+    function clearSetting() {
+        return svc.pluginData && svc.pluginData.clipboardClear !== undefined ? String(svc.pluginData.clipboardClear) : "30";
+    }
+
+    // ---- socket ----------------------------------------------------------
+
+    function send(message) {
+        const socket = sockLoader.item;
+        if (!socket || !socket.connected)
+            return false;
+        socket.write(Logic.encode(message));
+        socket.flush();
+        return true;
+    }
+
+    function onSocketState(up) {
+        if (up) {
+            retryTimer.stop();
+            svc.brokerConnected = true;
+            svc.helloDone = false;
+            svc.send(Logic.buildHello(Logic.clipboardClearValue(svc.clearSetting())));
+            return;
+        }
+        svc.connectionLost();
+    }
+
+    function connectionLost() {
+        svc.brokerConnected = false;
+        svc.helloDone = false;
+        svc.pin = "unknown";
+        svc.endPrompt();
+        svc.dropExplorer();
+        svc.scheduleRetry();
+    }
+
+    function scheduleRetry() {
+        if (retryTimer.running)
+            return;
+        retryTimer.interval = svc.retryMs;
+        svc.retryMs = Math.min(svc.retryMs * 2, 30000);
+        retryTimer.start();
+    }
+
+    function dial() {
+        if (svc.sockPath === "") {
+            svc.warn("XDG_RUNTIME_DIR is not set; not connecting");
+            return;
+        }
+        // Quickshell's Socket cannot redial after a failed attempt, so every
+        // attempt gets a fresh Socket.
+        sockLoader.active = false;
+        sockLoader.active = true;
+    }
+
+    Loader {
+        id: sockLoader
+        active: false
+        onLoaded: item.connected = true
+        sourceComponent: Socket {
+            path: svc.sockPath
+            parser: SplitParser {
+                onRead: line => svc.handleLine(line)
+            }
+            onConnectionStateChanged: svc.onSocketState(connected)
+            onError: err => {
+                if (!svc.brokerConnected)
+                    svc.scheduleRetry();
+            }
+        }
+    }
+
+    Timer {
+        id: retryTimer
+        repeat: false
+        onTriggered: svc.dial()
+    }
+
+    Component.onCompleted: {
+        svc._lastClear = svc.clearSetting();
+        svc.dial();
+    }
+
+    // Resend the setting when it changes.
+    onPluginDataChanged: {
+        const value = svc.clearSetting();
+        if (value === svc._lastClear)
+            return;
+        svc._lastClear = value;
+        if (svc.brokerConnected)
+            svc.send(Logic.buildSettings(Logic.clipboardClearValue(value)));
+    }
+
+    // ---- broker messages -------------------------------------------------
+
+    function handleLine(line) {
+        const msg = Logic.parseBrokerLine(line);
+        // The broker's very first line must be a valid passman-dux/5 hello. A
+        // line with another version, or one that does not parse, is a version
+        // mismatch: show it and wait 30 s instead of reconnect storming.
+        if (!svc.helloDone) {
+            if (msg === null || msg.type !== "hello" || msg.mismatch) {
+                svc.onVersionMismatch();
+                return;
+            }
+            svc.onHello(msg);
+            return;
+        }
+        if (msg === null) {
+            svc.warn("ignored an invalid line from the broker");
+            return;
+        }
+        switch (msg.type) {
+        case "hello":
+            svc.onHello(msg);
+            break;
+        case "vault":
+            svc.onVault(msg);
+            break;
+        case "prompt":
+            svc.beginPrompt(msg);
+            break;
+        case "cancel":
+            svc.onCancel(msg);
+            break;
+        case "prompt-result":
+            svc.onPromptResult(msg);
+            break;
+        case "notice":
+            svc.onNotice(msg);
+            break;
+        case "explorer-items":
+            svc.onExplorerItems(msg);
+            break;
+        case "explorer-error":
+            svc.onExplorerError(msg);
+            break;
+        case "password":
+            svc.onPassword(msg);
+            break;
+        case "item-details":
+            svc.onDetails(msg);
+            break;
+        case "field":
+            svc.onField(msg);
+            break;
+        case "copied":
+            svc.onCopied(msg);
+            break;
+        }
+    }
+
+    function onHello(msg) {
+        if (msg.mismatch) {
+            svc.onVersionMismatch();
+            return;
+        }
+        // A valid hello is the only place the backoff resets.
+        svc.helloDone = true;
+        svc.versionMismatch = false;
+        svc.retryMs = 1000;
+    }
+
+    function onVersionMismatch() {
+        svc.helloDone = false;
+        svc.versionMismatch = true;
+        svc.brokerConnected = false;
+        svc.retryMs = 30000;
+        svc.scheduleRetry();
+        sockLoader.active = false;
+        svc.warn("broker protocol version does not match");
+    }
+
+    function onVault(msg) {
+        svc.vaultLocked = msg.locked;
+        svc.pin = msg.pin;
+        if (msg.locked) {
+            svc.dropExplorer();
+            svc.closeRequested();
+        }
+    }
+
+    // ---- fill prompt -----------------------------------------------------
+
+    function beginPrompt(msg) {
+        // A new prompt starts with a clean strip; a stale notice must not show.
+        svc.clearNotices();
+        svc.prompt = {
+            id: msg.id,
+            item: msg.item,
+            site: msg.site,
+            embeddedIn: msg.embeddedIn,
+            pinRequired: msg.pinRequired,
+            overwrite: msg.overwrite,
+            totp: msg.totp,
+            jev: msg.jev,
+            otp: msg.otp
+        };
+        svc.promptPhase = "idle";
+        svc.promptResultText = "";
+        svc.promptResultOk = false;
+        svc.autoOpened = false;
+        svc.promptSeq++;
+        svc.promptArrived();
+    }
+
+    function endPrompt() {
+        svc.prompt = null;
+        svc.promptPhase = "idle";
+        svc.promptResultText = "";
+        svc.promptResultOk = false;
+    }
+
+    function claimOpen(seq) {
+        if (svc.claimedSeq === seq)
+            return false;
+        svc.claimedSeq = seq;
+        svc.autoOpened = true;
+        return true;
+    }
+
+    function approve(pinValue) {
+        const p = svc.prompt;
+        if (p === null || svc.promptPhase !== "idle")
+            return false;
+        if (p.pinRequired && (typeof pinValue !== "string" || !/^[0-9]{6}$/.test(pinValue)))
+            return false;
+        svc.send(Logic.buildAnswer(p.id, true, p.pinRequired ? pinValue : null));
+        svc.promptPhase = "checking";
+        return true;
+    }
+
+    function deny() {
+        const p = svc.prompt;
+        if (p === null || svc.promptPhase !== "idle")
+            return;
+        svc.send(Logic.buildAnswer(p.id, false));
+        svc.promptPhase = "checking";
+    }
+
+    function onCancel(msg) {
+        if (svc.prompt === null || svc.prompt.id !== msg.id || svc.promptPhase !== "idle")
+            return;
+        svc.endPrompt();
+        svc.afterPromptEnded(false);
+    }
+
+    function onPromptResult(msg) {
+        if (svc.prompt === null || svc.prompt.id !== msg.id)
+            return;
+        svc.promptPhase = "result";
+        svc.promptResultOk = msg.result === "approved";
+        svc.promptResultText = Logic.promptResultText(msg.result, msg.retryAfter);
+        // The popout may have been closed while the broker was checking (for
+        // example the user closed it). No screen can show the result then, so
+        // end the prompt now and toast the fixed text; otherwise the stale
+        // result would block the next open.
+        if (svc.openCount === 0) {
+            const text = svc.promptResultText;
+            svc.endPrompt();
+            svc.autoOpened = false;
+            if (svc.promptResultOk || msg.result === "denied" || msg.result === "cancelled")
+                ToastService.showInfo(text);
+            else
+                ToastService.showError(text);
+            return;
+        }
+        // Every result ends the prompt: approved closes after 1.5 s; the other
+        // results stay until the popout closes (the close timer ends them).
+        if (msg.result === "approved")
+            approvalCloseTimer.restart();
+    }
+
+    // After a withdrawn prompt: close a popup that the prompt opened, or show
+    // the explorer in a popup that the user opened.
+    function afterPromptEnded(answered) {
+        if (answered || svc.autoOpened) {
+            svc.autoOpened = false;
+            svc.closeRequested();
+            return;
+        }
+        if (svc.openCount > 0)
+            svc.openExplorer();
+    }
+
+    Timer {
+        id: approvalCloseTimer
+        interval: 1500
+        repeat: false
+        onTriggered: {
+            svc.endPrompt();
+            svc.autoOpened = false;
+            svc.closeRequested();
+        }
+    }
+
+    // ---- popup lifecycle -------------------------------------------------
+
+    function popupOpened() {
+        svc.openCount++;
+        closeTimer.stop();
+        if (svc.openCount === 1 && svc.prompt === null)
+            svc.openExplorer();
+    }
+
+    function popupClosed() {
+        svc.openCount = Math.max(0, svc.openCount - 1);
+        if (svc.openCount > 0)
+            return;
+        svc.dropExplorer();
+        // Notices that the strip did not show for at least 1.5 s (or not at
+        // all) become toasts now; the fixed text only.
+        svc.flushNotices();
+        closeTimer.restart();
+    }
+
+    Timer {
+        id: closeTimer
+        interval: 300
+        onTriggered: {
+            if (svc.openCount !== 0)
+                return;
+            if (svc.prompt !== null && svc.promptPhase === "idle")
+                svc.deny();
+            else if (svc.prompt !== null && svc.promptPhase !== "checking")
+                svc.endPrompt();
+            svc.autoOpened = false;
+        }
+    }
+
+    // ---- notices ---------------------------------------------------------
+
+    function onNotice(msg) {
+        const text = Logic.noticeText(msg);
+        if (text === "")
+            return;
+        const isError = msg.code === "totp-failed" || msg.code === "fill-failed";
+        if (svc.openCount > 0) {
+            let queue = svc.noticeQueue.slice();
+            if (queue.length >= 4)
+                queue.shift();
+            queue.push({ text: text, level: isError ? "error" : "info", isError: isError, shownAt: 0 });
+            svc.noticeQueue = queue;
+            svc.showNoticeHead();
+        } else if (isError) {
+            ToastService.showError(text);
+        } else {
+            ToastService.showInfo(text);
+        }
+    }
+
+    // Put the head notice in the strip. Record when it started to show and
+    // advance after 1.5 s so every queued notice is visible in turn.
+    function showNoticeHead() {
+        if (svc.noticeQueue.length === 0) {
+            svc.noticeText = "";
+            noticeAdvanceTimer.stop();
+            noticeTimer.stop();
+            return;
+        }
+        const queue = svc.noticeQueue.slice();
+        if (queue[0].shownAt === 0)
+            queue[0].shownAt = Date.now();
+        svc.noticeQueue = queue;
+        svc.noticeText = queue[0].text;
+        svc.noticeLevel = queue[0].level;
+        svc.noticeSeq++;
+        if (queue.length > 1) {
+            noticeTimer.stop();
+            noticeAdvanceTimer.restart();
+        } else {
+            noticeAdvanceTimer.stop();
+            noticeTimer.restart();
+        }
+    }
+
+    function advanceNotice() {
+        if (svc.noticeQueue.length === 0)
+            return;
+        const queue = svc.noticeQueue.slice();
+        queue.shift();
+        svc.noticeQueue = queue;
+        svc.showNoticeHead();
+    }
+
+    // Drop the strip without toasts (a new prompt starts clean).
+    function clearNotices() {
+        svc.noticeQueue = [];
+        svc.noticeText = "";
+        noticeTimer.stop();
+        noticeAdvanceTimer.stop();
+    }
+
+    // Toast every queued notice that the strip has not shown for at least
+    // 1.5 s, then clear. Fixed text only: no values, URLs or codes.
+    function flushNotices() {
+        const now = Date.now();
+        const queue = svc.noticeQueue;
+        for (let i = 0; i < queue.length; i++) {
+            const notice = queue[i];
+            const shownLong = notice.shownAt > 0 && (now - notice.shownAt) >= 1500;
+            if (shownLong)
+                continue;
+            if (notice.isError)
+                ToastService.showError(notice.text);
+            else
+                ToastService.showInfo(notice.text);
+        }
+        svc.clearNotices();
+    }
+
+    Timer {
+        id: noticeTimer
+        interval: 10000
+        onTriggered: svc.clearNotices()
+    }
+
+    Timer {
+        id: noticeAdvanceTimer
+        interval: 1500
+        repeat: false
+        onTriggered: svc.advanceNotice()
+    }
+
+    function dismissNotice() {
+        svc.clearNotices();
+    }
+
+    // ---- explorer --------------------------------------------------------
+
+    function dropExplorer() {
+        if (svc.explorerId !== "" && svc.brokerConnected)
+            svc.send(Logic.buildExplorerClose());
+        svc.explorerId = "";
+        svc.explorerLoading = false;
+        svc.explorerItems = [];
+        svc.explorerHint = "";
+        svc.siteEnabled = false;
+        svc.explorerError = "";
+        svc.dropDetails();
+    }
+
+    function dropDetails() {
+        svc.selectedId = "";
+        svc.revealedId = "";
+        svc.revealedPassword = "";
+        svc.details = null;
+        svc.detailsId = "";
+        svc.detailsError = "";
+        svc.revealedFields = ({});
+        svc.setStatus("", false, 0);
+        svc.pending = ({});
+    }
+
+    function openExplorer() {
+        svc.dropExplorer();
+        if (!svc.brokerConnected || svc.versionMismatch || svc.vaultLocked || svc.prompt !== null)
+            return;
+        svc.explorerId = Logic.newId();
+        svc.explorerLoading = true;
+        if (!svc.send(Logic.buildExplorerOpen(svc.explorerId))) {
+            svc.explorerLoading = false;
+            svc.explorerError = Logic.errorText("unavailable");
+        }
+    }
+
+    function onExplorerItems(msg) {
+        if (msg.id !== svc.explorerId)
+            return;
+        let items = svc.explorerItems.concat(msg.items);
+        if (msg.done) {
+            items = Logic.sortItems(items);
+            svc.explorerHint = msg.hint === null ? "" : msg.hint;
+            svc.siteEnabled = svc.explorerHint !== "";
+            svc.explorerLoading = false;
+        }
+        svc.explorerItems = items;
+    }
+
+    function onExplorerError(msg) {
+        if (msg.id === svc.explorerId) {
+            svc.explorerLoading = false;
+            svc.explorerError = Logic.errorText(msg.code);
+            return;
+        }
+        if (msg.id === svc.detailsId) {
+            svc.detailsId = "";
+            svc.detailsError = Logic.errorText(msg.code);
+            return;
+        }
+        if (svc.pending[msg.id] !== undefined) {
+            delete svc.pending[msg.id];
+            svc.setStatus(Logic.errorText(msg.code), true, 0);
+        }
+    }
+
+    function setSiteEnabled(value) {
+        svc.siteEnabled = value === true;
+    }
+
+    function selectItem(itemId) {
+        svc.dropDetails();
+        svc.selectedId = itemId;
+        if (itemId === "" || svc.explorerId === "")
+            return;
+        svc.detailsId = Logic.newId();
+        if (!svc.send(Logic.buildItemDetails(svc.detailsId, itemId))) {
+            svc.detailsId = "";
+            svc.detailsError = Logic.errorText("unavailable");
+        }
+    }
+
+    function onDetails(msg) {
+        if (msg.id !== svc.detailsId || msg.itemId !== svc.selectedId)
+            return;
+        svc.detailsId = "";
+        svc.details = {
+            itemId: msg.itemId,
+            notes: msg.notes,
+            fields: msg.fields
+        };
+    }
+
+    function hidePassword() {
+        svc.revealedId = "";
+        svc.revealedPassword = "";
+    }
+
+    // Send a reveal request. Only reveal uses the password/field read messages;
+    // every sensitive copy goes through `copy` and stays in the broker.
+    function requestPassword(itemId, kind) {
+        if (svc.explorerId === "")
+            return;
+        if (Object.keys(svc.pending).length >= 4) {
+            svc.setStatus(Logic.errorText("busy"), true, 0);
+            return;
+        }
+        const id = Logic.newId();
+        svc.pending[id] = { kind: kind, what: "password", itemId: itemId };
+        svc.setStatus("", false, 0);
+        if (!svc.send(Logic.buildPassword(id, itemId))) {
+            delete svc.pending[id];
+            svc.setStatus(Logic.errorText("unavailable"), true, 0);
+        }
+    }
+
+    function requestField(itemId, index, kind) {
+        if (svc.explorerId === "")
+            return;
+        if (Object.keys(svc.pending).length >= 4) {
+            svc.setStatus(Logic.errorText("busy"), true, 0);
+            return;
+        }
+        const id = Logic.newId();
+        svc.pending[id] = { kind: kind, what: "field", itemId: itemId, index: index };
+        svc.setStatus("", false, 0);
+        if (!svc.send(Logic.buildField(id, itemId, index))) {
+            delete svc.pending[id];
+            svc.setStatus(Logic.errorText("unavailable"), true, 0);
+        }
+    }
+
+    function toggleReveal(itemId) {
+        if (svc.revealedId === itemId) {
+            svc.hidePassword();
+        } else {
+            svc.requestPassword(itemId, "reveal");
+        }
+    }
+
+    function toggleFieldReveal(itemId, index) {
+        if (svc.revealedFields[index] !== undefined) {
+            const next = Object.assign({}, svc.revealedFields);
+            delete next[index];
+            svc.revealedFields = next;
+        } else {
+            svc.requestField(itemId, index, "reveal");
+        }
+    }
+
+    function onPassword(msg) {
+        const request = svc.pending[msg.id];
+        if (request === undefined || request.what !== "password" || request.itemId !== msg.itemId)
+            return;
+        delete svc.pending[msg.id];
+        if (request.kind === "reveal" && svc.selectedId === msg.itemId && svc.explorerId !== "") {
+            svc.revealedId = msg.itemId;
+            svc.revealedPassword = msg.password;
+        }
+    }
+
+    function onField(msg) {
+        const request = svc.pending[msg.id];
+        if (request === undefined || request.what !== "field" || request.itemId !== msg.itemId || request.index !== msg.index)
+            return;
+        delete svc.pending[msg.id];
+        if (request.kind === "reveal" && svc.selectedId === msg.itemId && svc.explorerId !== "") {
+            const next = Object.assign({}, svc.revealedFields);
+            next[msg.index] = msg.value;
+            svc.revealedFields = next;
+        }
+    }
+
+    // ---- sensitive copy (broker) ----------------------------------------
+
+    function sendCopy(itemId, what, index) {
+        if (svc.explorerId === "")
+            return;
+        if (Object.keys(svc.pending).length >= 4) {
+            svc.setStatus(Logic.errorText("busy"), true, 0);
+            return;
+        }
+        const id = Logic.newId();
+        svc.pending[id] = { kind: "copy", what: what, itemId: itemId, index: index };
+        svc.setStatus("", false, 0);
+        if (!svc.send(Logic.buildCopy(id, itemId, what, index))) {
+            delete svc.pending[id];
+            svc.setStatus(Logic.errorText("unavailable"), true, 0);
+        }
+    }
+
+    function copyPassword(itemId) {
+        svc.sendCopy(itemId, "password");
+    }
+
+    function copyField(itemId, index) {
+        svc.sendCopy(itemId, "field", index);
+    }
+
+    function copyNotes(itemId) {
+        svc.sendCopy(itemId, "notes");
+    }
+
+    function onCopied(msg) {
+        const request = svc.pending[msg.id];
+        if (request === undefined || request.kind !== "copy")
+            return;
+        delete svc.pending[msg.id];
+        if (msg.clearAfter) {
+            svc.setStatus("Copied. Clears in " + msg.clearAfter + " s.", false, msg.clearAfter * 1000);
+        } else {
+            svc.setStatus("Copied.", false, 0);
+        }
+    }
+
+    // Set the explorer/detail status line. `clearMs` > 0 removes it after the
+    // clipboard clear time; a newer message cancels that timer.
+    function setStatus(text, isError, clearMs) {
+        svc.statusToken++;
+        svc.statusText = text;
+        svc.statusIsError = isError === true;
+        if (clearMs > 0) {
+            statusClearTimer.token = svc.statusToken;
+            statusClearTimer.interval = clearMs;
+            statusClearTimer.restart();
+        } else {
+            statusClearTimer.stop();
+        }
+    }
+
+    Timer {
+        id: statusClearTimer
+        repeat: false
+        property int token: 0
+        onTriggered: {
+            if (svc.statusToken !== statusClearTimer.token)
+                return;
+            svc.statusText = "";
+            svc.statusIsError = false;
+        }
+    }
+
+    // ---- plain copy (this process) --------------------------------------
+
+    // Name, username, URI and folder copy as plain text with no clear timer.
+    function copyText(text) {
+        const proc = copyComponent.createObject(svc, { payload: text });
+        proc.running = true;
+        svc.setStatus("Copied.", false, 0);
+    }
+
+    Component {
+        id: copyComponent
+        Process {
+            id: copyProc
+            property string payload: ""
+            command: ["__DMS_WL_COPY_COMMAND__", "--type", "text/plain"]
+            stdinEnabled: true
+            onStarted: {
+                copyProc.write(copyProc.payload);
+                copyProc.payload = "";
+                copyProc.stdinEnabled = false;
+            }
+            onExited: exitCode => {
+                if (exitCode !== 0)
+                    svc.warn("wl-copy failed (exit " + exitCode + ")");
+                copyProc.destroy();
+            }
+        }
+    }
+
+    // ---- vault unlock ----------------------------------------------------
+
+    function unlockVault() {
+        if (!unlockProc.running)
+            unlockProc.running = true;
+    }
+
+    Process {
+        id: unlockProc
+        command: ["__DMS_RBW_COMMAND__", "unlock"]
+        onExited: exitCode => {
+            svc.send(Logic.buildRefresh());
+        }
+    }
+}

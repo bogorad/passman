@@ -1,0 +1,16 @@
+module qs.DCommon.Widgets
+DButton 1.0 DButton.qml
+DTextField 1.0 DTextField.qml
+DSearchField 1.0 DSearchField.qml
+DListView 1.0 DListView.qml
+DDetailChip 1.0 DDetailChip.qml
+DIconButton 1.0 DIconButton.qml
+DFilterChips 1.0 DFilterChips.qml
+DFlickable 1.0 DFlickable.qml
+DScrollbar 1.0 DScrollbar.qml
+DLoadingIndicator 1.0 DLoadingIndicator.qml
+DCard 1.0 DCard.qml
+DListItem 1.0 DListItem.qml
+DListRow 1.0 DListRow.qml
+StyledText 1.0 StyledText.qml
+DIcon 1.0 DIcon.qml

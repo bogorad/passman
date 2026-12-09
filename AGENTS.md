@@ -1,0 +1,40 @@
+# AGENTS.md
+
+Rules for work in this repository. Start at the [knowledge catalog](knowledge.md).
+
+## No Python
+
+Never use Python in this project: not in code, tests, harnesses, helper
+tools, web servers or one-off commands (operator order, 2026-12-09). Use Go
+(or `go run`), Bash, TypeScript, or QML with JavaScript.
+
+## Reading the vault
+
+- Read item data from `rbw` only with `rbw get --raw -- <UUID>`. Parse the
+  JSON (Go decoder in the broker, `jq` in shell). Operator order,
+  2026-11-27.
+- To list the items, use `rbw list --raw` (operator decision, 2026-11-27).
+- Never use `rbw get --field=...`, plain `rbw get`, or a direct read of the
+  `rbw` cache file content.
+- Exception: `rbw code -- <UUID>` computes the one-time code. The broker
+  never computes TOTP itself.
+- `rbw unlocked` and `rbw unlock` read no item data. They stay.
+- Decode only the fields that the task needs. Clear the reply buffer after
+  the decode. Never print or log a value.
+- An empty or missing field is a clear result (for example `no-password`),
+  not an error of the broker.
+
+## Version numbers
+
+The product version is `X.Y.Z` in
+[extension/packaging/manifest.json](extension/packaging/manifest.json). Chrome shows it.
+
+- A minor change adds 1 to Z. Example: `0.2.0` to `0.2.1`.
+- A significant change adds 1 to Y and sets Z to 0. Example: `0.2.1` to
+  `0.3.0`.
+- X changes only when the operator decides it.
+- Change the version in the same commit as the change that needs it.
+- `dux/plugin.json` has the same version as the product. Change both
+  together. `dux/tests/structure.test.cjs` checks this.
+- The protocol versions `passsman/7`, `passsman-extension/1` and
+  `passman-dux/5` are separate. Change them only when the wire format changes.

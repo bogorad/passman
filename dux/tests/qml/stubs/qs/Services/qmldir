@@ -1,0 +1,3 @@
+module qs.Services
+singleton BarWidgetService 1.0 BarWidgetService.qml
+singleton ToastService 1.0 ToastService.qml

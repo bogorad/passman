@@ -1,0 +1,50 @@
+# Third-party notices for the Passman Dux plugin
+
+The view structure, look and keyboard model of several files in this directory
+come from [coldi1337/dms-bitwarden-cli](https://github.com/coldi1337/dms-bitwarden-cli)
+at revision `fae8cc8299d5fc382cf99f03f18d8bcfb0f1dc82`. That project uses the
+MIT license. This file copies the license text and lists every derived file
+with its upstream path. No `bw` command logic and no Rust helper code was
+taken.
+
+## Derived files
+
+| This file | Upstream source |
+| --- | --- |
+| `dux/PassmanWidget.qml` | `Panel.qml` (popout shell) |
+| `dux/components/PanelHeader.qml` | `DmsUi/PanelHero.qml` |
+| `dux/components/StatusNotice.qml` | `StatusNotice.qml` |
+| `dux/components/ItemRow.qml` | `Panel.qml` (list delegate) |
+| `dux/components/DetailField.qml` | `DetailField.qml`, `SecretField.qml` |
+| `dux/screens/ApproveScreen.qml` | `Panel.qml` (approval view) |
+| `dux/screens/ExplorerScreen.qml` | `Panel.qml` (explorer view) |
+| `dux/screens/DetailScreen.qml` | `Panel.qml` (detail view) |
+| `dux/screens/StatusScreen.qml` | `Panel.qml` (empty and status overlays) |
+
+Every derived file starts with the comment
+`// Derived from coldi1337/dms-bitwarden-cli@fae8cc8 <upstream path> (MIT). See dux/THIRD-PARTY-NOTICES.md.`
+
+## MIT License
+
+MIT License
+
+Copyright (c) 2026 David Spencer
+Copyright (c) 2026 coldi1337 (DankMaterialShell adaptations)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

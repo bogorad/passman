@@ -1,0 +1,17 @@
+{
+  "id": "passman",
+  "name": "Passman",
+  "description": "Passman vault icon, fill approval, and vault explorer",
+  "version": "0.3.1",
+  "author": "ago",
+  "type": "composite",
+  "capabilities": ["daemon", "dankbar-widget"],
+  "components": {
+    "daemon": "./PassmanDaemon.qml",
+    "widget": "./PassmanWidget.qml"
+  },
+  "settings": "./PassmanSettings.qml",
+  "dependencies": ["rbw", "wl-copy"],
+  "requires_dms": ">=2.1.2",
+  "permissions": ["settings_read", "settings_write"]
+}

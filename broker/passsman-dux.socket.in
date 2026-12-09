@@ -1,0 +1,13 @@
+[Unit]
+Description=Passman Dux socket
+
+[Socket]
+ListenStream=%t/passman/dux.sock
+SocketMode=0600
+DirectoryMode=0700
+FileDescriptorName=dux
+Service=passsman-host.service
+RemoveOnStop=true
+
+[Install]
+WantedBy=sockets.target
