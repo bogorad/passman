@@ -28,6 +28,8 @@ interface LaunchOptions {
   args?: string[];
   env?: Record<string, string>;
   ignoreDefaultArgs?: string[];
+  channel?: string;
+  viewport?: unknown;
 }
 
 interface Attached {
@@ -146,22 +148,40 @@ export class Locator {
   }
 
   async click(): Promise<void> {
-    const box = await this.rect();
+    const started = Date.now();
+    let box = await this.rect();
+    while ((!box || box.width === 0 || box.height === 0) && Date.now() - started < 5000) {
+      await sleep(50);
+      box = await this.rect();
+    }
     if (!box || box.width === 0 || box.height === 0) throw new Error('click target is not visible');
     const x = box.x + box.width / 2;
     const y = box.y + box.height / 2;
-    await this.page.session.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
-    await this.page.session.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
-    await this.page.session.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1 });
+    await this.page.sendInput('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+    await this.page.sendInput('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
+    await this.page.sendInput('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1 });
   }
 
   async fill(value: string): Promise<void> {
+    await this.waitAttached();
     await this.page.evaluateExpression(this.elementExpr('if(!el)throw new Error("fill target missing");el.focus();if(typeof el.select==="function")el.select();else if("value" in el)el.value="";'));
-    await this.page.session.send('Input.insertText', { text: value });
+    await this.page.sendInput('Input.insertText', { text: value });
   }
 
   async focus(): Promise<void> {
+    await this.waitAttached();
     await this.page.evaluateExpression(this.elementExpr('if(!el)throw new Error("focus target missing");el.focus();'));
+  }
+
+  private async waitAttached(): Promise<void> {
+    const started = Date.now();
+    while (Date.now() - started < 5000) {
+      if (await this.count() > 0) {
+        const present = await this.page.evaluateExpression(this.elementExpr('return !!el;'));
+        if (present) return;
+      }
+      await sleep(50);
+    }
   }
 
   async press(key: string): Promise<void> {
@@ -301,9 +321,8 @@ export class Page {
     return String((await this.evaluateExpression('document.title')) ?? '');
   }
 
-  async url(): Promise<string> {
-    try { return String((await this.evaluateExpression('location.href')) ?? this.currentUrl); } catch { return this.currentUrl; }
-  }
+  url(): string { return this.currentUrl; }
+  setCurrentUrl(value: string): void { if (value) this.currentUrl = value; }
 
   async waitForTimeout(ms: number): Promise<void> { await sleep(ms); }
 
@@ -351,12 +370,26 @@ export class Page {
     if (info) {
       const down: Record<string, unknown> = { type: info.text ? 'keyDown' : 'rawKeyDown', key, code: info.code, windowsVirtualKeyCode: info.vk, nativeVirtualKeyCode: info.vk };
       if (info.text) down.text = info.text;
-      await this.session.send('Input.dispatchKeyEvent', down);
-      await this.session.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code: info.code, windowsVirtualKeyCode: info.vk, nativeVirtualKeyCode: info.vk });
+      await this.sendInput('Input.dispatchKeyEvent', down);
+      await this.sendInput('Input.dispatchKeyEvent', { type: 'keyUp', key, code: info.code, windowsVirtualKeyCode: info.vk, nativeVirtualKeyCode: info.vk });
       return;
     }
-    await this.session.send('Input.dispatchKeyEvent', { type: 'keyDown', key, text: key, unmodifiedText: key });
-    await this.session.send('Input.dispatchKeyEvent', { type: 'keyUp', key });
+    await this.sendInput('Input.dispatchKeyEvent', { type: 'keyDown', key, text: key, unmodifiedText: key });
+    await this.sendInput('Input.dispatchKeyEvent', { type: 'keyUp', key });
+  }
+
+  /** Dispatch an input event without waiting forever for a reply. A key press
+   * can close the popup target before CDP answers, so the reply may never
+   * arrive; treat that as success after a short grace period. */
+  async sendInput(method: string, params: Record<string, unknown>): Promise<void> {
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      const timer = setTimeout(() => { settled = true; resolve(); }, 2000);
+      this.session.send(method, params).then(
+        () => { if (!settled) { settled = true; clearTimeout(timer); resolve(); } },
+        () => { if (!settled) { settled = true; clearTimeout(timer); resolve(); } },
+      );
+    });
   }
 }
 
@@ -366,6 +399,7 @@ export class Worker {
   readonly sessionId: string;
   readonly session: CDPSession;
   private readonly targetUrl: string;
+  manifestName: string | null = null;
   constructor(context: BrowserContext, targetId: string, sessionId: string, session: CDPSession, url: string) {
     this.context = context;
     this.targetId = targetId;
@@ -374,6 +408,17 @@ export class Worker {
     this.targetUrl = url;
   }
   url(): string { return this.targetUrl; }
+  async probeManifestName(): Promise<string | null> {
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      try {
+        const name = await this.evaluate(() => (chrome.runtime.getManifest() as { name: string }).name);
+        if (typeof name === 'string') { this.manifestName = name; return name; }
+      } catch { /* the worker may not have installed its extension API yet */ }
+      await sleep(100);
+    }
+    this.manifestName = null;
+    return null;
+  }
   async evaluate<T = unknown>(fn: (...args: never[]) => T | Promise<T>, arg?: unknown): Promise<T> {
     const argExpr = arg === undefined ? '' : JSON.stringify(arg);
     const expression = `(${fn.toString()})(${argExpr})`;
@@ -387,7 +432,7 @@ export class Worker {
 export class Browser {
   constructor(private readonly context: BrowserContext) {}
   newPage(): Promise<Page> { return this.context.newPage(); }
-  newBrowserCDPSession(): { send: (method: string, params?: Record<string, unknown>) => Promise<unknown> } {
+  newBrowserCDPSession(): { send: (method: string, params?: Record<string, unknown>) => Promise<any> } {
     return { send: (method: string, params: Record<string, unknown> = {}) => this.context.connection.send(method, params) };
   }
   async version(): Promise<string> {
@@ -402,6 +447,7 @@ export class BrowserContext {
   private readonly process: ChildProcess;
   private readonly profileDir: string;
   private readonly ownsProfile: boolean;
+  private readonly expectedExtensionName: string | null;
   private readonly attachments = new Map<string, Promise<Attached>>();
   private readonly pages = new Map<string, Page>();
   private readonly workers: Worker[] = [];
@@ -410,12 +456,14 @@ export class BrowserContext {
   private browserWrapper: Browser | null = null;
   private closed = false;
 
-  constructor(connection: Connection, proc: ChildProcess, profileDir: string, ownsProfile: boolean) {
+  constructor(connection: Connection, proc: ChildProcess, profileDir: string, ownsProfile: boolean, expectedExtensionName: string | null) {
     this.connection = connection;
     this.process = proc;
     this.profileDir = profileDir;
     this.ownsProfile = ownsProfile;
+    this.expectedExtensionName = expectedExtensionName;
     connection.on('Target.targetCreated', (params) => { void this.onTargetCreated(params); });
+    connection.on('Target.targetInfoChanged', (params) => { void this.onTargetChanged(params); });
     connection.on('Target.targetDestroyed', (params) => { this.onTargetDestroyed(String(params.targetId)); });
   }
 
@@ -427,19 +475,46 @@ export class BrowserContext {
   private async onTargetCreated(params: Record<string, unknown>): Promise<void> {
     const info = params.targetInfo as { targetId: string; type: string; url: string } | undefined;
     if (!info) return;
+    await this.handleTarget(info);
+  }
+
+  // An action popup can first appear as an "other" target and only later
+  // change to type "page"; handle the transition so the real toolbar popup is
+  // discovered the same way a page target would be.
+  private async onTargetChanged(params: Record<string, unknown>): Promise<void> {
+    const info = params.targetInfo as { targetId: string; type: string; url: string } | undefined;
+    if (!info || info.type !== 'page') return;
+    const existing = this.pages.get(info.targetId);
+    if (existing) { existing.setCurrentUrl(info.url); return; }
+    await this.handleTarget(info);
+  }
+
+  private async handleTarget(info: { targetId: string; type: string; url: string }): Promise<void> {
     if (info.type === 'page') {
+      if (this.pages.has(info.targetId)) return;
       try {
         const attached = await this.attach(info.targetId);
         const page = this.pageFor(info.targetId, attached);
-        for (const waiter of this.pageWaiters.splice(0)) { if (waiter.timer) clearTimeout(waiter.timer); waiter.resolve(page); }
+        page.setCurrentUrl(info.url);
+        if (info.url.startsWith('chrome-extension://')) {
+          for (const waiter of this.pageWaiters.splice(0)) { if (waiter.timer) clearTimeout(waiter.timer); waiter.resolve(page); }
+        }
       } catch { /* target may have vanished before attach */ }
     } else if (info.type === 'service_worker' || info.type === 'worker' || info.type === 'shared_worker') {
       try {
         const attached = await this.attach(info.targetId);
         const worker = this.workerFor(info.targetId, attached, info.url);
-        for (const waiter of this.workerWaiters.splice(0)) { if (waiter.timer) clearTimeout(waiter.timer); waiter.resolve(worker); }
+        if (info.type === 'service_worker') await worker.probeManifestName();
+        if (this.workerMatches(worker)) {
+          for (const waiter of this.workerWaiters.splice(0)) { if (waiter.timer) clearTimeout(waiter.timer); waiter.resolve(worker); }
+        }
       } catch { /* ignore vanished workers */ }
     }
+  }
+
+  private workerMatches(worker: Worker): boolean {
+    if (this.expectedExtensionName === null) return true;
+    return worker.manifestName === this.expectedExtensionName;
   }
 
   private onTargetDestroyed(targetId: string): void {
@@ -497,14 +572,18 @@ export class BrowserContext {
     return page;
   }
 
-  serviceWorkers(): Worker[] { return [...this.workers]; }
+  serviceWorkers(): Worker[] { return this.workers.filter((worker) => this.workerMatches(worker)); }
 
+  waitForEvent(event: 'serviceworker', options?: { timeout?: number }): Promise<Worker>;
+  waitForEvent(event: 'page', options?: { timeout?: number }): Promise<Page>;
   async waitForEvent(event: 'serviceworker' | 'page', options?: { timeout?: number }): Promise<Worker | Page> {
     const timeout = options?.timeout ?? 30000;
     if (event === 'serviceworker') {
-      if (this.workers.length > 0) return this.workers[0]!;
+      const existing = this.serviceWorkers();
+      if (existing.length > 0) return existing[0]!;
       await this.refreshTargets();
-      if (this.workers.length > 0) return this.workers[0]!;
+      const refreshed = this.serviceWorkers();
+      if (refreshed.length > 0) return refreshed[0]!;
       return this.waitForWorker(timeout);
     }
     return new Promise<Page>((resolve, reject) => {
@@ -535,7 +614,14 @@ export class BrowserContext {
     for (const info of result.targetInfos ?? []) {
       if (info.type === 'service_worker' || info.type === 'worker' || info.type === 'shared_worker') {
         if (this.workers.some((worker) => worker.targetId === info.targetId)) continue;
-        try { const attached = await this.attach(info.targetId); this.workerFor(info.targetId, attached, info.url); } catch { /* ignore */ }
+        try {
+          const attached = await this.attach(info.targetId);
+          const worker = this.workerFor(info.targetId, attached, info.url);
+          if (info.type === 'service_worker') await worker.probeManifestName();
+          if (this.workerMatches(worker)) {
+            for (const waiter of this.workerWaiters.splice(0)) { if (waiter.timer) clearTimeout(waiter.timer); waiter.resolve(worker); }
+          }
+        } catch { /* ignore */ }
       }
     }
   }
@@ -546,7 +632,7 @@ export class BrowserContext {
     try { await this.connection.send('Browser.close'); } catch { /* ignore */ }
     await this.stopProcess();
     this.connection.close();
-    if (this.ownsProfile) await rm(this.profileDir, { recursive: true, force: true }).catch(() => undefined);
+    if (this.ownsProfile) await removeProfile(this.profileDir);
   }
 
   private async stopProcess(): Promise<void> {
@@ -566,12 +652,17 @@ async function spawnChromium(profileDir: string, options: LaunchOptions): Promis
   await mkdir(profileDir, { recursive: true });
   const executable = options.executablePath ?? process.env.PASSSMAN_CHROMIUM_EXECUTABLE ?? chromiumExecutable();
   const headless = options.headless ?? (process.env.PASSSMAN_HEADED !== '1');
+  const expectedExtensionName = await extensionNameOf(options.args ?? []);
   const args = [
     ...(headless ? ['--headless=new'] : []),
     '--remote-debugging-port=0',
     `--user-data-dir=${profileDir}`,
     '--no-first-run',
     '--no-default-browser-check',
+    // Keep Chromium's built-in component extensions (for example the Hangouts
+    // worker) from starting, so the only extension service worker is the one
+    // the test loads.
+    '--disable-component-extensions-with-background-pages',
     '--no-sandbox',
     '--disable-dev-shm-usage',
     '--disable-gpu',
@@ -598,8 +689,34 @@ async function spawnChromium(profileDir: string, options: LaunchOptions): Promis
   const [port, wsPath] = content.split('\n');
   const url = `ws://127.0.0.1:${port}${wsPath ?? ''}`;
   const connection = await Connection.connect(url);
+  const context = new BrowserContext(connection, proc, profileDir, true, expectedExtensionName);
+  // Register event handlers first, then ask for discovery, so existing targets
+  // are reported to a fully wired context.
   await connection.send('Target.setDiscoverTargets', { discover: true });
-  return new BrowserContext(connection, proc, profileDir, true);
+  return context;
+}
+
+/** Read the loaded extension's manifest name so the context can tell its own
+ * service worker apart from Chromium's built-in component extension workers. */
+async function extensionNameOf(args: string[]): Promise<string | null> {
+  const flag = args.find((arg) => arg.startsWith('--load-extension='));
+  if (!flag) return null;
+  const firstPath = flag.slice('--load-extension='.length).split(',')[0];
+  if (!firstPath) return null;
+  try {
+    const raw = await readFile(path.join(firstPath, 'manifest.json'), 'utf8');
+    const manifest = JSON.parse(raw) as { name?: string };
+    return typeof manifest.name === 'string' ? manifest.name : null;
+  } catch { return null; }
+}
+
+/** Remove a Chromium profile, retrying because the browser writes cache files
+ * for a moment after it closes. */
+async function removeProfile(dir: string): Promise<void> {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    try { await rm(dir, { recursive: true, force: true }); return; } catch { await sleep(100); }
+  }
+  await rm(dir, { recursive: true, force: true }).catch(() => undefined);
 }
 
 export const chromium = {
@@ -766,7 +883,7 @@ interface PageAssertions {
 }
 
 function pageAssert(page: Page, negate: boolean): PageAssertions {
-  async function poll(getter: () => Promise<string>, expected: string, options: PollOptions | undefined, label: string): Promise<void> {
+  async function poll(getter: () => string | Promise<string>, expected: string, options: PollOptions | undefined, label: string): Promise<void> {
     const timeout = options?.timeout ?? 5000;
     const start = Date.now();
     let last = '';
@@ -828,12 +945,15 @@ function pollAssert(getValue: () => unknown | Promise<unknown>, options: PollOpt
 }
 
 interface ExpectFn {
-  (actual: unknown): ValueAssertions | LocatorAssertions | PageAssertions;
+  // The concrete assertion object depends on the argument kind (value, locator
+  // or page); the union is intentionally loose so a spec reads like Playwright.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  (actual: unknown): any;
   objectContaining(sample: Record<string, unknown>): Asymmetric;
   poll(getValue: () => unknown | Promise<unknown>, options?: PollOptions): PollAssertions;
 }
 
-const expectBase = (actual: unknown): ValueAssertions | LocatorAssertions | PageAssertions => {
+const expectBase = (actual: unknown): unknown => {
   if (actual instanceof Locator) return locatorAssert(actual, false);
   if (actual instanceof Page) return pageAssert(actual, false);
   return valueAssert(actual, false);

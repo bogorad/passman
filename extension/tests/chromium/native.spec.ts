@@ -1,11 +1,7 @@
-import { test, expect, chromium, type BrowserContext, type Page, type Worker } from '@playwright/test';
+import { test, expect, chromium, type BrowserContext, type Page, type Worker } from '../cdp/harness.js';
 import { access, cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { startFixtureServer } from '../fixture-server.js';
-
-// Playwright 1.55 otherwise omits Chrome toolbar popup targets from page events.
-// Upstream guidance: https://github.com/microsoft/playwright/issues/26693
-process.env.PW_CHROMIUM_ATTACH_TO_OTHER = '1';
 
 // This suite loads the packaged extension, not the instrumented corpus harness.
 // Native manifests and browser state exist only under this disposable directory.
@@ -14,7 +10,7 @@ process.env.PW_CHROMIUM_ATTACH_TO_OTHER = '1';
 const extension = path.resolve('build/extension');
 const nativeHost = path.resolve('build/passsman-fixture-host');
 const alwaysYesHost = path.resolve('build/passsman-e2e-shim');
-const scratchRoot = path.resolve('tmp/playwright-native');
+const scratchRoot = path.resolve('tmp/cdp-native');
 const missingHostExtension = path.join(scratchRoot, 'missing-host-extension');
 const unavailable = 'Password manager unavailable. The host connection is not available.';
 const declined = 'The host did not approve this fill.';
@@ -169,9 +165,9 @@ async function openPopup(session: BrowserSession, page: Page): Promise<Page> {
   if (!browser) throw new Error('The persistent Chromium browser is unavailable');
   const actions = await browser.newBrowserCDPSession();
   const { targetInfos } = await actions.send('Target.getTargets', { filter: [{ type: 'tab', exclude: false }] });
-  const tab = targetInfos.find((target) => target.type === 'tab' && target.url === page.url());
+  const tab = targetInfos.find((target: { type: string; url: string; targetId: string }) => target.type === 'tab' && target.url === page.url());
   if (!tab) throw new Error('The fixture tab target is unavailable');
-  // Chrome 151 supports this command; Playwright 1.55 predates its type entry.
+  // Chrome exposes this command at the browser level for the real action popup.
   // The browser-level session is disposed when the isolated browser closes.
   const [popup] = await Promise.all([
     session.context.waitForEvent('page', { timeout: 5000 }),
