@@ -448,6 +448,7 @@ export class BrowserContext {
   private readonly profileDir: string;
   private readonly ownsProfile: boolean;
   private readonly expectedExtensionName: string | null;
+  private readonly viewport: { width: number; height: number } | null;
   private readonly attachments = new Map<string, Promise<Attached>>();
   private readonly pages = new Map<string, Page>();
   private readonly workers: Worker[] = [];
@@ -456,12 +457,13 @@ export class BrowserContext {
   private browserWrapper: Browser | null = null;
   private closed = false;
 
-  constructor(connection: Connection, proc: ChildProcess, profileDir: string, ownsProfile: boolean, expectedExtensionName: string | null) {
+  constructor(connection: Connection, proc: ChildProcess, profileDir: string, ownsProfile: boolean, expectedExtensionName: string | null, viewport: { width: number; height: number } | null) {
     this.connection = connection;
     this.process = proc;
     this.profileDir = profileDir;
     this.ownsProfile = ownsProfile;
     this.expectedExtensionName = expectedExtensionName;
+    this.viewport = viewport;
     connection.on('Target.targetCreated', (params) => { void this.onTargetCreated(params); });
     connection.on('Target.targetInfoChanged', (params) => { void this.onTargetChanged(params); });
     connection.on('Target.targetDestroyed', (params) => { this.onTargetDestroyed(String(params.targetId)); });
@@ -540,6 +542,9 @@ export class BrowserContext {
       if (type === 'page') {
         try { await session.send('Page.enable'); } catch { /* ignore */ }
         try { await session.send('Runtime.enable'); } catch { /* ignore */ }
+        if (this.viewport) {
+          try { await session.send('Emulation.setDeviceMetricsOverride', { width: this.viewport.width, height: this.viewport.height, deviceScaleFactor: 1, mobile: false }); } catch { /* ignore */ }
+        }
       } else {
         try { await session.send('Runtime.enable'); } catch { /* ignore */ }
       }
@@ -653,6 +658,10 @@ async function spawnChromium(profileDir: string, options: LaunchOptions): Promis
   const executable = options.executablePath ?? process.env.PASSSMAN_CHROMIUM_EXECUTABLE ?? chromiumExecutable();
   const headless = options.headless ?? (process.env.PASSSMAN_HEADED !== '1');
   const expectedExtensionName = await extensionNameOf(options.args ?? []);
+  const viewport = options.viewport === null ? null
+    : (typeof options.viewport === 'object' && options.viewport !== null && 'width' in options.viewport && 'height' in options.viewport)
+      ? { width: Number((options.viewport as { width: number }).width), height: Number((options.viewport as { height: number }).height) }
+      : { width: 1280, height: 720 };
   const args = [
     ...(headless ? ['--headless=new'] : []),
     '--remote-debugging-port=0',
@@ -689,7 +698,7 @@ async function spawnChromium(profileDir: string, options: LaunchOptions): Promis
   const [port, wsPath] = content.split('\n');
   const url = `ws://127.0.0.1:${port}${wsPath ?? ''}`;
   const connection = await Connection.connect(url);
-  const context = new BrowserContext(connection, proc, profileDir, true, expectedExtensionName);
+  const context = new BrowserContext(connection, proc, profileDir, true, expectedExtensionName, viewport);
   // Register event handlers first, then ask for discovery, so existing targets
   // are reported to a fully wired context.
   await connection.send('Target.setDiscoverTargets', { discover: true });

@@ -1,4 +1,4 @@
-import { test, expect, chromium, type BrowserContext, type Worker } from '@playwright/test';
+import { test, expect, chromium, type BrowserContext, type Page as HarnessPage, type Worker } from '../cdp/harness.js';
 import { access, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { corpus, initialExpectations } from '../corpus.js';
@@ -13,7 +13,7 @@ let profile: string;
 test.beforeAll(async () => {
   const extension = path.resolve('build/test-extension');
   await access(path.join(extension, 'manifest.json'));
-  const profileRoot = path.resolve('tmp/playwright-profiles');
+  const profileRoot = path.resolve('tmp/cdp-profiles');
   await mkdir(profileRoot, { recursive: true });
   profile = await mkdtemp(path.join(profileRoot, 'corpus-'));
   server = await startFixtureServer();
@@ -366,7 +366,7 @@ for (const [key, username, password] of simpleLogins) {
   });
 }
 
-const submitCountOf = (page: import('@playwright/test').Page) => page.evaluate(() => (window as unknown as { fixtureSubmitCount: number }).fixtureSubmitCount);
+const submitCountOf = (page: HarnessPage) => page.evaluate(() => (window as unknown as { fixtureSubmitCount: number }).fixtureSubmitCount);
 
 test('behavior: F15/russian-table', async () => {
   const page = await context.newPage();
@@ -688,7 +688,7 @@ test('infrastructure: all declared synthetic variants load without page exceptio
 
 // Page code that changes classes and styles inside the form when focus moves.
 // Some writes change nothing (as on PayPal sign-in); the floating label change is real.
-async function addFocusNoise(page: import('@playwright/test').Page): Promise<void> {
+async function addFocusNoise(page: HarnessPage): Promise<void> {
   await page.evaluate(() => {
     const form = document.getElementById('login')!;
     const user = document.getElementById('user')!, pass = document.getElementById('password')!;
