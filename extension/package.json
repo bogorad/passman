@@ -8,11 +8,12 @@
     "build:contracts": "esbuild src/contracts/index.ts src/contracts/*.test.ts --bundle --platform=node --format=esm --outdir=build/contracts",
     "build:corpus": "esbuild tests/corpus.test.ts --bundle --platform=node --format=esm --outfile=build/tests/corpus.test.js",
     "build:unit": "esbuild src/*/*.test.ts --bundle --platform=node --format=esm --outbase=src --outdir=build/unit",
+    "build:browser": "esbuild tests/chromium/*.spec.ts --bundle --platform=node --format=esm --external:esbuild --outdir=build/browser",
     "build:test-extension": "esbuild tests/extension/background.ts tests/extension/probe.ts tests/extension/engine.ts --bundle --platform=browser --format=iife --outdir=build/test-extension && cp tests/extension/manifest.json build/test-extension/manifest.json",
     "typecheck": "tsc --noEmit",
     "typecheck:tests": "tsc -p tests/tsconfig.json",
     "test:unit": "npm run build:unit && npm run build:corpus && node --test build/unit/*/*.test.js build/tests/*.test.js",
-    "test:browser": "mkdir -p build && (cd ../broker && go build -o ../extension/build/passsman-fixture-host ./cmd/passsman-fixture-host && go build -o ../extension/build/passsman-e2e-shim ./cmd/passsman-e2e-shim) && npm run build:test-extension && npm run build:extension && playwright test -c tests/playwright.config.ts"
+    "test:browser": "mkdir -p build && (cd ../broker && go build -o ../extension/build/passsman-fixture-host ./cmd/passsman-fixture-host && go build -o ../extension/build/passsman-e2e-shim ./cmd/passsman-e2e-shim) && npm run build:test-extension && npm run build:extension && npm run build:browser && node --test --test-concurrency=1 build/browser/*.spec.js"
   },
   "devDependencies": {
     "@playwright/test": "1.55.0",
