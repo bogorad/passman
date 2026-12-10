@@ -1,4 +1,4 @@
-import { test, expect, chromium, type Browser, type Page } from '@playwright/test';
+import { test, expect, chromium, type Browser, type Page } from '../cdp/harness.js';
 import { build } from 'esbuild';
 import { startFixtureServer } from '../fixture-server.js';
 
