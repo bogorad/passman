@@ -25,7 +25,7 @@ path. It needs podman, Go and Node. It needs no real vault.
 | `bin/rbw.sh` | The guarded rbw-ng wrapper. |
 | `bin/write-tests.sh` | Run every proof and print PASS or FAIL. |
 | `bin/stop.sh` | Stop all, delete `T`, prove that nothing is left. |
-| `tools/register/` | Playwright driver for the web vault. |
+| `tools/register/` | Raw-CDP driver for the web vault. |
 | `tools/tlsproxy/` | Small https front end for the web vault. |
 
 ## Safety rules

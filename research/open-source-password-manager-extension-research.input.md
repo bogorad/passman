@@ -800,7 +800,7 @@ Every fixture should define the DOM and styles; expected field roles; expected l
 
 Test collection/classification with a fast pure/unit layer. Test layout, frames, shadow roots, focus, browser messaging, and native integration in actual browsers. A DOM emulator cannot validate all those boundaries.
 
-Playwright documents extension testing in a persistent Chromium context. Use a supported Chromium extension harness rather than assuming an arbitrary branded-browser launch flag will work. For Firefox, use the real WebExtension build through `web-ext` and an appropriate browser automation harness; merely running Playwright's Firefox engine does not establish that the Firefox extension was installed and exercised. [Playwright-extension] [Firefox-web-ext]
+Launch a Chromium with a persistent profile, load the unpacked extension, and drive it over the raw Chrome DevTools Protocol rather than assuming an arbitrary branded-browser launch flag will work. For Firefox, use the real WebExtension build through `web-ext` and an appropriate browser harness; merely running a Chromium-protocol driver on Firefox does not establish that the Firefox extension was installed and exercised. [CDP-extension] [Firefox-web-ext]
 
 ## 10.2 Required fixture matrix
 
@@ -1112,7 +1112,7 @@ Bracketed references throughout this report resolve to the original repository, 
 [Pear-license]: https://raw.githubusercontent.com/tetherto/pearpass-app-browser-extension/main/LICENSE.md
 [Pear-repo]: https://github.com/tetherto/pearpass-app-browser-extension
 [Pear-status]: https://pass.pears.com/
-[Playwright-extension]: https://playwright.dev/docs/chrome-extensions
+[CDP-extension]: https://chromedevtools.github.io/devtools-protocol/
 [Proton-fathom]: https://raw.githubusercontent.com/ProtonMail/WebClients/main/packages/pass/fathom/index.js
 [Proton-license]: https://raw.githubusercontent.com/ProtonMail/WebClients/main/LICENSE
 [Proton-repo]: https://github.com/ProtonMail/WebClients

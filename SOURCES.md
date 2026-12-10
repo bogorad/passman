@@ -10,7 +10,7 @@ file, revision, license, and notice record before importing upstream material.
 [package.json](extension/package.json) pins the direct development dependencies.
 [package-lock.json](extension/package-lock.json) records the exact versions and integrity
 values. TypeScript, esbuild, and the Node and Chrome type declarations use MIT.
-Playwright uses Apache-2.0. Keep dependency notices with distributed packages.
+Keep dependency notices with distributed packages.
 
 The broker [go.mod](broker/go.mod) requires Go 1.26 and has the direct external
 module dependencies listed below. The [`rbw` adapter](broker/rbw.go) uses subprocess calls to list
@@ -116,11 +116,11 @@ Install dependencies with `npm ci` from `extension/`.
 | `npm run typecheck` | Source types. |
 | `npm run typecheck:tests` | Test types. |
 | `npm run test:unit` | Unit tests and corpus structure. |
-| `npm run test:browser` | Test and development packages, then the Playwright suite. |
+| `npm run test:browser` | Test and development packages, then the raw-CDP browser suite. |
 
 From `broker/`, run `go test -race ./...` and `go build ./cmd/...`. The
 [browser setup](extension/tests/README.md#run-the-tests) shows how to build the specific
-test binaries that Playwright loads. See the [package notes](extension/packaging/README.md)
+test binaries that the raw-CDP browser suite loads. See the [package notes](extension/packaging/README.md)
 for the unpacked extension. The Dux plugin tests are in the
 [Dux README](dux/README.md#tests).
 

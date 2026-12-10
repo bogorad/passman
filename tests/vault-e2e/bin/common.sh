@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # common.sh: sourced by every vault-e2e script. It finds the test folder and
 # the repository root, fixes the work dir T under the test folder, and points
-# at the Playwright module and the Chromium binary.
+# at the Chromium binary.
 set -euo pipefail
 
 VAULT_E2E_DIR=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/.." && pwd -P)
@@ -18,7 +18,6 @@ esac
 export T PASSSMAN_VAULT_E2E_T=$T
 
 export REPO_ROOT
-export PASSSMAN_PLAYWRIGHT=${PASSSMAN_PLAYWRIGHT:-$REPO_ROOT/extension/node_modules/playwright}
 if [[ -z ${PASSSMAN_CHROMIUM_EXECUTABLE:-} ]]; then
   PASSSMAN_CHROMIUM_EXECUTABLE=$(command -v chromium || command -v chromium-browser || true)
 fi

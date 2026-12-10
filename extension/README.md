@@ -20,7 +20,7 @@ host and the broker user service. See [`../broker/README.md`](../broker/README.m
 - `npm run test:unit` runs the unit tests and the corpus structure check.
 - `npm run test:browser` builds the native test hosts from
   [`../broker`](../broker/), builds both extension packages, and runs the
-  Playwright suite. See [`tests/README.md`](tests/README.md).
+  raw-CDP browser suite. See [`tests/README.md`](tests/README.md).
 
 ## Protocols
 

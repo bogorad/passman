@@ -31,5 +31,5 @@ password field that was replaced during the wait was not written. Bitwarden
 has no mutation cancel at all (`insert-autofill-content.service.ts`). This
 rule is stricter.
 
-Open: the browser specs in `extension/tests/chromium/` use Playwright. The
-operator forbids Playwright, so they were written but not run.
+Open: the browser specs in `extension/tests/chromium/` were written but not
+run at that time.

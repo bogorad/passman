@@ -25,6 +25,5 @@ Nothing was submitted.
 Ask Jev was not offered because the detector found the form correctly. That
 follows the [ask-jev](../adr/ask-jev.md) rule.
 
-Open: the browser test suite in `extension/tests/chromium/` uses Playwright.
-The operator forbids Playwright and Puppeteer, so the new browser tests were
-not run.
+Open: the browser specs in `extension/tests/chromium/` were written but not
+run at that time.

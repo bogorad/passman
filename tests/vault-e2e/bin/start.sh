@@ -3,7 +3,7 @@
 #
 # Vaultwarden listens on http://127.0.0.1:API_PORT and is what rbw-ng uses.
 # The new Bitwarden web vault refuses a plain-http server URL, so tlsproxy
-# puts the same Vaultwarden on https://127.0.0.1:TLS_PORT for Playwright.
+# puts the same Vaultwarden on https://127.0.0.1:TLS_PORT for the raw-CDP driver.
 # There is no volume outside T. The master password and email are random and
 # stay in mode-600 files under T.
 set -euo pipefail

@@ -1,4 +1,4 @@
-// A small Playwright-shaped facade over raw CDP. The names and call shapes
+// A small browser-test facade over raw CDP. The names and call shapes
 // mirror what the ported browser specs use, but every operation is implemented
 // with Node 24's built-in WebSocket plus CDP commands. No automation library.
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -955,7 +955,7 @@ function pollAssert(getValue: () => unknown | Promise<unknown>, options: PollOpt
 
 interface ExpectFn {
   // The concrete assertion object depends on the argument kind (value, locator
-  // or page); the union is intentionally loose so a spec reads like Playwright.
+  // or page); the union is intentionally loose so a spec reads naturally.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   (actual: unknown): any;
   objectContaining(sample: Record<string, unknown>): Asymmetric;

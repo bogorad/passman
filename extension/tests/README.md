@@ -10,7 +10,7 @@ Use only synthetic values.
 ## What the suites cover
 
 - Unit tests check the manifest, fixture variants, and temporal definitions.
-- Playwright loads a test extension in an isolated Chromium profile. It
+- The raw-CDP harness loads a test extension in an isolated Chromium profile. It
   exercises the production collector, lifecycle, and filler. Synthetic approval
   in this extension tests DOM behavior. The test extension has no native host
   permission or vault.
@@ -48,8 +48,7 @@ The Ask Jev payload builder and the rules that Jev roles become have their own b
 ## Run the tests
 
 Install dependencies with `npm ci` and run `npm run test:unit` from
-`extension/`. The full browser suite needs a Playwright Chromium build.
-Use `npx playwright install chromium` or set
+`extension/`. The full browser suite needs a Chromium executable. Set
 `PASSSMAN_CHROMIUM_EXECUTABLE` to an absolute Chromium executable path.
 Chromium is a test runner. The release target is desktop Chrome.
 
@@ -62,14 +61,14 @@ go build -o ../extension/build/passsman-e2e-shim ./cmd/passsman-e2e-shim
 ```
 
 From `extension/`, run `npm run test:browser`. The script builds both
-native test hosts and both extension packages before it starts Playwright. Set
-`PASSSMAN_HEADED=1` for a visible browser
-when a suitable display is available. The native suite sets
-`PW_CHROMIUM_ATTACH_TO_OTHER=1` to attach to the real toolbar popup.
-A regular tab at `popup.html` fails the production sender check.
-See the [Playwright issue](https://github.com/microsoft/playwright/issues/26693).
+native test hosts and both extension packages, then runs the raw-CDP suite. Set
+`PASSSMAN_HEADED=1` for a visible browser when a suitable display is available.
+The native suite opens the real toolbar popup through the browser-level
+`Extensions.triggerAction` command, so a regular tab at `popup.html` is still
+rejected by the production sender check.
 
-To run one file, add its name: `npm run test:browser -- native.spec.ts`.
+To run one file, build the specs with `npm run build:browser` and then run
+`node --test build/browser/native.spec.js`.
 Run the native suite headless against a system Chromium with
 `PASSSMAN_CHROMIUM_EXECUTABLE=/path/to/chromium`. The hosts take their
 settings from the environment that `native.spec.ts` sets. See the
