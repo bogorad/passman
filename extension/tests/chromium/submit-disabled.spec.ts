@@ -1,4 +1,4 @@
-import { test, expect, chromium, type Browser, type Page } from '@playwright/test';
+import { test, expect, chromium, type Browser, type Page } from '../cdp/harness.js';
 import { build } from 'esbuild';
 import { readFile } from 'node:fs/promises';
 import { startFixtureServer } from '../fixture-server.js';
@@ -13,7 +13,7 @@ let script: string;
 let carrefour: string;
 
 test.beforeAll(async () => {
-  carrefour = await readFile(new URL('../fixtures/carrefour-login-snippet.html', import.meta.url), 'utf8');
+  carrefour = await readFile(new URL('../../tests/fixtures/carrefour-login-snippet.html', import.meta.url), 'utf8');
   const result = await build({ bundle: true, write: false, platform: 'browser', format: 'iife', globalName: 'SubmitDisabledFixture',
     stdin: { resolveDir: process.cwd(), loader: 'ts', contents: `
       import { DocumentLifecycle } from './src/chrome/index.ts';
