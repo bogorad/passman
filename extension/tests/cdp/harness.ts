@@ -3,16 +3,49 @@
 // with Node 24's built-in WebSocket plus CDP commands. No automation library.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import * as nt from 'node:test';
 import { Connection } from './cdp.js';
 import { RESOLVE_SRC, type LocatorStep } from './query.js';
 
-const PROFILE_ROOT = path.resolve('tmp/cdp-profiles');
+/** The directory that holds package.json / packaging/manifest.json, found by
+ * walking up from this module, so paths never depend on the process cwd. */
+function findExtensionRoot(): string {
+  let dir = path.dirname(fileURLToPath(import.meta.url));
+  for (;;) {
+    if (existsSync(path.join(dir, 'packaging', 'manifest.json'))) return dir;
+    const parent = path.dirname(dir);
+    if (parent === dir) throw new Error(`could not locate the extension root from ${import.meta.url}`);
+    dir = parent;
+  }
+}
+
+const EXTENSION_ROOT = findExtensionRoot();
+const TMP_ROOT = path.join(EXTENSION_ROOT, 'tmp');
+const PROFILE_ROOT = path.join(TMP_ROOT, 'cdp-profiles');
+const ATTACHMENTS_ROOT = path.join(TMP_ROOT, 'cdp-attachments');
+
+/** Every Chromium the harness started, so a fatal signal never leaves one. */
+const runningChromiums = new Set<ChildProcess>();
+function killRunningChromiums(): void {
+  for (const proc of runningChromiums) { try { proc.kill('SIGKILL'); } catch { /* ignore */ } }
+  runningChromiums.clear();
+}
+process.once('exit', killRunningChromiums);
+process.once('SIGINT', () => { killRunningChromiums(); process.exit(130); });
+process.once('SIGTERM', () => { killRunningChromiums(); process.exit(143); });
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** True when a CDP error means the session/target is gone, which is the only
+ * case where a lost input reply is expected rather than a real failure. */
+function isTargetDestroyed(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /(target|session).*(destroyed|closed|detached|not found)|No target with given id|Session with given id not found|Inspected target navigated or closed|Cannot find context with specified id/i.test(message);
 }
 
 function chromiumExecutable(): string {
@@ -79,14 +112,16 @@ export class Locator {
   }
 
   locator(selector: string, options?: { hasText?: string }): Locator {
-    return this.clone({ steps: [...this.steps, { kind: 'css', selector }], hasText: options?.hasText ?? this.hasText, index: null });
+    // A chained locator starts a new match context: the parent's index and
+    // hasText applied to the parent element, not the child.
+    return new Locator(this.page, [...this.steps, { kind: 'css', selector }], options?.hasText ?? null, null);
   }
 
   getByRole(role: string, options?: { name?: string; exact?: boolean }): Locator {
     const step: LocatorStep = { kind: 'role', role };
     if (options?.name !== undefined) step.name = options.name;
     if (options?.exact !== undefined) step.exact = options.exact;
-    return this.clone({ steps: [...this.steps, step], index: null });
+    return new Locator(this.page, [...this.steps, step], null, null);
   }
 
   first(): Locator { return this.clone({ index: 0 }); }
@@ -102,7 +137,10 @@ export class Locator {
 
   private elementExpr(body: string): string {
     const index = this.index === null ? 'null' : String(this.index);
-    return `(function(){var resolve=${RESOLVE_SRC};var els=resolve(${this.stepsJson()},${this.hasTextJson()},${index});var el=els[0];${body}})()`;
+    // A single-element locator is strict: more than one match is an error, the
+    // same rule a locator action or element assertion uses.
+    const strict = this.index === null ? "if(els.length>1)throw new Error('strict mode violation: locator matched '+els.length+' elements');" : '';
+    return `(function(){var resolve=${RESOLVE_SRC};var els=resolve(${this.stepsJson()},${this.hasTextJson()},${index});${strict}var el=els[0];${body}})()`;
   }
 
   async evaluate(fn: (element: Element, arg?: unknown) => unknown, arg?: unknown): Promise<unknown> {
@@ -117,20 +155,20 @@ export class Locator {
   }
 
   async value(): Promise<unknown> {
-    return this.page.evaluateExpression(this.elementExpr('return el ? el.value : undefined;'));
+    return this.page.evaluateExpression(this.elementExpr('if(!el)throw new Error("locator matched no element");return el.value;'));
   }
 
   async attr(name: string): Promise<unknown> {
-    return this.page.evaluateExpression(this.elementExpr(`return el ? el.getAttribute(${JSON.stringify(name)}) : undefined;`));
+    return this.page.evaluateExpression(this.elementExpr(`if(!el)throw new Error("locator matched no element");return el.getAttribute(${JSON.stringify(name)});`));
   }
 
   async text(): Promise<string> {
-    const value = await this.page.evaluateExpression(this.elementExpr("return el ? (el.textContent || '') : '';"));
+    const value = await this.page.evaluateExpression(this.elementExpr("if(!el)throw new Error('locator matched no element');return el.textContent || '';"));
     return String(value ?? '');
   }
 
   async className(): Promise<string> {
-    const value = await this.page.evaluateExpression(this.elementExpr('return el ? (el.className || "") : "";'));
+    const value = await this.page.evaluateExpression(this.elementExpr('if(!el)throw new Error("locator matched no element");return el.className || "";'));
     return String(value ?? '');
   }
 
@@ -139,7 +177,7 @@ export class Locator {
   }
 
   async isFocused(): Promise<boolean> {
-    return (await this.page.evaluateExpression(this.elementExpr('return !!el && document.activeElement===el;'))) as boolean;
+    return (await this.page.evaluateExpression(this.elementExpr('if(!el)throw new Error("locator matched no element");return document.activeElement===el;'))) as boolean;
   }
 
   private async rect(): Promise<{ x: number; y: number; width: number; height: number } | null> {
@@ -378,18 +416,28 @@ export class Page {
     await this.sendInput('Input.dispatchKeyEvent', { type: 'keyUp', key });
   }
 
-  /** Dispatch an input event without waiting forever for a reply. A key press
-   * can close the popup target before CDP answers, so the reply may never
-   * arrive; treat that as success after a short grace period. */
+  /** Dispatch an input event. A key press can close the popup target before
+   * CDP answers, in which case the reply is lost; that is the only error a
+   * destroyed target may swallow. Any other error or a timeout fails. */
   async sendInput(method: string, params: Record<string, unknown>): Promise<void> {
-    await new Promise<void>((resolve) => {
-      let settled = false;
-      const timer = setTimeout(() => { settled = true; resolve(); }, 2000);
-      this.session.send(method, params).then(
-        () => { if (!settled) { settled = true; clearTimeout(timer); resolve(); } },
-        () => { if (!settled) { settled = true; clearTimeout(timer); resolve(); } },
-      );
-    });
+    const GRACE_MS = 2000;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const send = this.session.send(method, params);
+    // Swallow a late rejection once the race has settled.
+    send.catch(() => undefined);
+    try {
+      await Promise.race([
+        send,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error(`input command timed out after ${GRACE_MS}ms: ${method}`)), GRACE_MS);
+        }),
+      ]);
+    } catch (error) {
+      if (this.isClosed() || isTargetDestroyed(error)) return;
+      throw error;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 }
 
@@ -679,30 +727,36 @@ async function spawnChromium(profileDir: string, options: LaunchOptions): Promis
   ];
   const env: Record<string, string> = { ...(options.env ?? Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))) };
   const proc = spawn(executable, args, { env, stdio: ['ignore', 'ignore', 'pipe'] });
+  runningChromiums.add(proc);
+  proc.once('exit', () => runningChromiums.delete(proc));
   let stderr = '';
   proc.stderr?.on('data', (chunk: Buffer) => { stderr = (stderr + chunk.toString()).slice(-8000); });
-
-  const portFile = path.join(profileDir, 'DevToolsActivePort');
-  let content: string | null = null;
-  for (let attempt = 0; attempt < 600; attempt += 1) {
-    if (proc.exitCode !== null) break;
-    if (existsSync(portFile)) {
-      try { content = await readFile(portFile, 'utf8'); if (content.trim()) break; } catch { /* retry */ }
+  try {
+    const portFile = path.join(profileDir, 'DevToolsActivePort');
+    let content: string | null = null;
+    for (let attempt = 0; attempt < 600; attempt += 1) {
+      if (proc.exitCode !== null) break;
+      if (existsSync(portFile)) {
+        try { content = await readFile(portFile, 'utf8'); if (content.trim()) break; } catch { /* retry */ }
+      }
+      await sleep(50);
     }
-    await sleep(50);
-  }
-  if (!content || !content.trim()) {
+    if (!content || !content.trim()) throw new Error(`Chromium did not expose a DevTools port. stderr:\n${stderr}`);
+    const [port, wsPath] = content.split('\n');
+    const url = `ws://127.0.0.1:${port}${wsPath ?? ''}`;
+    const connection = await Connection.connect(url);
+    const context = new BrowserContext(connection, proc, profileDir, true, expectedExtensionName, viewport);
+    // Register event handlers first, then ask for discovery, so existing targets
+    // are reported to a fully wired context.
+    await connection.send('Target.setDiscoverTargets', { discover: true });
+    return context;
+  } catch (error) {
+    // Anything after spawn that fails must not leak a browser or a profile.
     try { proc.kill('SIGKILL'); } catch { /* ignore */ }
-    throw new Error(`Chromium did not expose a DevTools port. stderr:\n${stderr}`);
+    runningChromiums.delete(proc);
+    await removeProfile(profileDir);
+    throw error;
   }
-  const [port, wsPath] = content.split('\n');
-  const url = `ws://127.0.0.1:${port}${wsPath ?? ''}`;
-  const connection = await Connection.connect(url);
-  const context = new BrowserContext(connection, proc, profileDir, true, expectedExtensionName, viewport);
-  // Register event handlers first, then ask for discovery, so existing targets
-  // are reported to a fully wired context.
-  await connection.send('Target.setDiscoverTargets', { discover: true });
-  return context;
 }
 
 /** Read the loaded extension's manifest name so the context can tell its own
@@ -719,9 +773,20 @@ async function extensionNameOf(args: string[]): Promise<string | null> {
   } catch { return null; }
 }
 
+/** Refuse to delete anything whose real path escapes <extension>/tmp/. */
+async function assertInsideTmp(dir: string): Promise<void> {
+  let real: string;
+  try { real = await realpath(dir); } catch { real = path.resolve(dir); }
+  const rel = path.relative(TMP_ROOT, real);
+  if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) {
+    throw new Error(`refusing to delete a user-data-dir outside ${TMP_ROOT}: ${real}`);
+  }
+}
+
 /** Remove a Chromium profile, retrying because the browser writes cache files
  * for a moment after it closes. */
 async function removeProfile(dir: string): Promise<void> {
+  await assertInsideTmp(dir);
   for (let attempt = 0; attempt < 20; attempt += 1) {
     try { await rm(dir, { recursive: true, force: true }); return; } catch { await sleep(100); }
   }
@@ -731,8 +796,14 @@ async function removeProfile(dir: string): Promise<void> {
 export const chromium = {
   async launch(options: LaunchOptions = {}): Promise<Browser> {
     const profileDir = await mkdtemp(path.join(await ensureProfileRoot(), 'launch-'));
-    const context = await spawnChromium(profileDir, options);
-    return context.browser();
+    try {
+      const context = await spawnChromium(profileDir, options);
+      return context.browser();
+    } catch (error) {
+      // A failed launch must not leave a launch-* directory behind.
+      await removeProfile(profileDir);
+      throw error;
+    }
   },
   async launchPersistentContext(userDataDir: string, options: LaunchOptions = {}): Promise<BrowserContext> {
     return spawnChromium(path.resolve(userDataDir), options);
@@ -784,8 +855,9 @@ function subsetMatch(actual: unknown, expected: unknown): boolean {
   if (expected === null || typeof expected !== 'object') return Object.is(actual, expected);
   if (typeof actual !== 'object' || actual === null) return false;
   if (Array.isArray(expected)) {
-    if (!Array.isArray(actual)) return false;
-    return expected.every((value, index) => index < actual.length && subsetMatch(actual[index], value));
+    // Jest toMatchObject semantics: arrays must have the same length.
+    if (!Array.isArray(actual) || actual.length !== expected.length) return false;
+    return expected.every((value, index) => subsetMatch(actual[index], value));
   }
   const a = actual as Record<string, unknown>;
   const e = expected as Record<string, unknown>;
@@ -980,9 +1052,9 @@ function makeInfo(t: nt.TestContext): TestInfo {
   return {
     async attach(name: string, options: { body: string }): Promise<void> {
       try {
-        await mkdir(path.resolve('tmp/cdp-attachments'), { recursive: true });
+        await mkdir(ATTACHMENTS_ROOT, { recursive: true });
         const { writeFile } = await import('node:fs/promises');
-        await writeFile(path.resolve('tmp/cdp-attachments', `${name}.json`), options.body);
+        await writeFile(path.join(ATTACHMENTS_ROOT, `${name}.json`), options.body);
       } catch { /* attachments are best effort */ }
       void t;
     },
@@ -1000,13 +1072,32 @@ interface TestFunction {
   setTimeout(milliseconds: number): void;
 }
 
+const DEFAULT_TEST_TIMEOUT_MS = 30_000;
+// node:test's own timeout is only a backstop (Node 24 has no
+// TestContext.setTimeout); the facade enforces the real 30 s default so that
+// test.setTimeout() can extend it for a single test.
+const NODE_TEST_BACKSTOP_MS = 30 * 60 * 1000;
+let fileDefaultTimeoutMs = DEFAULT_TEST_TIMEOUT_MS;
+let activeTimeout: { reset(milliseconds: number): void } | null = null;
+
 const testImpl = (name: string, fn: TestFn): void => {
-  nt.test(name, async (t) => { await fn({}, makeInfo(t)); });
+  nt.test(name, { timeout: NODE_TEST_BACKSTOP_MS }, async (t) => {
+    let timeoutMs = fileDefaultTimeoutMs;
+    await new Promise<void>((resolve, reject) => {
+      let timer: ReturnType<typeof setTimeout>;
+      const arm = () => { timer = setTimeout(() => reject(new Error(`test timed out after ${timeoutMs}ms`)), timeoutMs); };
+      arm();
+      activeTimeout = { reset(milliseconds: number): void { timeoutMs = milliseconds; clearTimeout(timer); arm(); } };
+      Promise.resolve()
+        .then(() => fn({}, makeInfo(t)))
+        .then(() => { clearTimeout(timer); resolve(); }, (error) => { clearTimeout(timer); reject(error); });
+    }).finally(() => { activeTimeout = null; });
+  });
 };
 export const test: TestFunction = Object.assign(testImpl, {
   beforeAll(fn: () => Promise<void> | void): void { nt.before(async () => { await fn(); }); },
   afterAll(fn: () => Promise<void> | void): void { nt.after(async () => { await fn(); }); },
   beforeEach(fn: () => Promise<void> | void): void { nt.beforeEach(async () => { await fn(); }); },
   afterEach(fn: () => Promise<void> | void): void { nt.afterEach(async () => { await fn(); }); },
-  setTimeout(): void { /* node:test has no per-test timeout by default */ },
+  setTimeout(milliseconds: number): void { if (activeTimeout) activeTimeout.reset(milliseconds); else fileDefaultTimeoutMs = milliseconds; },
 });

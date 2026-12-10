@@ -2,12 +2,25 @@
 // suite used to produce (tmp/corpus-results.json). It listens to the streamed
 // test events from every spec file and aggregates them once.
 import path from 'node:path';
-import { mkdir, writeFile } from 'node:fs/promises';
-import { pathToFileURL } from 'node:url';
+import { existsSync } from 'node:fs';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+
+function extensionRoot() {
+  let dir = path.dirname(fileURLToPath(import.meta.url));
+  for (;;) {
+    if (existsSync(path.join(dir, 'packaging', 'manifest.json'))) return dir;
+    const parent = path.dirname(dir);
+    if (parent === dir) throw new Error(`cannot locate the extension root from ${import.meta.url}`);
+    dir = parent;
+  }
+}
 
 export default async function* corpusReporter(source) {
   const results = [];
+  let anyFailure = false;
   for await (const event of source) {
+    if (event.type === 'test:fail') anyFailure = true;
     if (event.type !== 'test:pass' && event.type !== 'test:fail') continue;
     const data = event.data;
     const title = typeof data?.name === 'string' ? data.name : '';
@@ -19,8 +32,12 @@ export default async function* corpusReporter(source) {
       durationMs: typeof data?.duration_ms === 'number' ? data.duration_ms : 0,
     });
   }
+
+  const root = extensionRoot();
+  const reportPath = path.join(root, 'tmp', 'corpus-results.json');
+  let report = null;
   try {
-    const corpusModule = await import(pathToFileURL(path.resolve('build/browser/corpus.js')).href);
+    const corpusModule = await import(pathToFileURL(path.join(root, 'build', 'browser', 'corpus.js')).href);
     const corpus = corpusModule.corpus;
     const variantState = corpusModule.variantState;
     const variants = corpus.flatMap((row) => row.variants.map((variant) => {
@@ -34,7 +51,7 @@ export default async function* corpusReporter(source) {
       };
     }));
     const suiteFailed = results.some((entry) => entry.status === 'failed');
-    const report = {
+    report = {
       schema: 'passsman-corpus-evidence/1',
       generatedAt: new Date().toISOString(),
       suiteOutcome: suiteFailed ? 'failed' : 'passed',
@@ -51,7 +68,29 @@ export default async function* corpusReporter(source) {
       additionalChecks: results.filter((entry) => !entry.title.startsWith('infrastructure:') && !entry.title.startsWith('behavior:')),
       variants,
     };
-    await mkdir(path.resolve('tmp'), { recursive: true });
-    await writeFile(path.resolve('tmp/corpus-results.json'), `${JSON.stringify(report, null, 2)}\n`);
-  } catch { /* the report is best effort; the test exit status is authoritative */ }
+  } catch (error) {
+    console.error('corpus reporter: could not build the report:', error instanceof Error ? error.message : error);
+  }
+
+  if (report) {
+    try {
+      await mkdir(path.dirname(reportPath), { recursive: true });
+      await writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`);
+    } catch (error) {
+      // A report we cannot write is a failure of the run, not a silent skip.
+      console.error('corpus reporter: failed to write tmp/corpus-results.json:', error instanceof Error ? error.message : error);
+      process.exitCode = 1;
+    }
+  }
+
+  const attachments = path.join(root, 'tmp', 'cdp-attachments');
+  try {
+    if (anyFailure) {
+      console.error('corpus reporter: keeping tmp/cdp-attachments/ because a test failed');
+    } else {
+      await rm(attachments, { recursive: true, force: true });
+    }
+  } catch (error) {
+    console.error('corpus reporter: could not clean tmp/cdp-attachments/:', error instanceof Error ? error.message : error);
+  }
 }

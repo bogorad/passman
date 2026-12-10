@@ -3,7 +3,7 @@
 
 export interface CdpEvent { method: string; params: Record<string, unknown>; sessionId?: string }
 
-interface Pending { resolve: (value: unknown) => void; reject: (error: Error) => void }
+interface Pending { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }
 
 type EventHandler = (params: Record<string, unknown>) => void;
 
@@ -20,7 +20,7 @@ export class Connection {
     this.socket.addEventListener('message', (event) => this.onMessage(event.data));
     this.socket.addEventListener('close', () => {
       this.closed = true;
-      for (const entry of this.pending.values()) entry.reject(new Error('CDP connection closed'));
+      for (const entry of this.pending.values()) { clearTimeout(entry.timer); entry.reject(new Error('CDP connection closed')); }
       this.pending.clear();
     });
   }
@@ -42,6 +42,7 @@ export class Connection {
       const pending = this.pending.get(message.id);
       if (!pending) return;
       this.pending.delete(message.id);
+      clearTimeout(pending.timer);
       if (message.error) pending.reject(new Error(message.error.message ?? 'CDP command failed'));
       else pending.resolve(message.result);
       return;
@@ -59,14 +60,24 @@ export class Connection {
     }
   }
 
-  send(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<unknown> {
+  send(method: string, params: Record<string, unknown> = {}, sessionId?: string, timeoutMs = 30000): Promise<unknown> {
     if (this.closed) return Promise.reject(new Error('CDP connection closed'));
     const id = this.nextId++;
     const payload: Record<string, unknown> = { id, method, params };
     if (sessionId !== undefined) payload.sessionId = sessionId;
     return new Promise<unknown>((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
-      this.socket.send(JSON.stringify(payload));
+      const timer = setTimeout(() => {
+        if (this.pending.delete(id)) reject(new Error(`CDP command timed out after ${timeoutMs}ms: ${method}`));
+      }, timeoutMs);
+      if (typeof timer.unref === 'function') timer.unref();
+      this.pending.set(id, { resolve, reject, timer });
+      try {
+        this.socket.send(JSON.stringify(payload));
+      } catch (error) {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        reject(error instanceof Error ? error : new Error(String(error)));
+      }
     });
   }
 

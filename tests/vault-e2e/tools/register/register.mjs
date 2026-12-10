@@ -13,7 +13,6 @@
 // The Chromium is PASSSMAN_CHROMIUM_EXECUTABLE. Output is one JSON line on
 // stdout; diagnostics go to stderr. No secret is printed.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 
@@ -38,6 +37,20 @@ const mode = process.argv[2] || '';
 function log(...a) { console.error('[register]', ...a); }
 function out(obj) { process.stdout.write(JSON.stringify(obj) + '\n'); }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// every browser this process starts, so a failed step or a signal never
+// leaves Chromium or a profile behind.
+const liveLaunches = new Set();
+function cleanupLaunches() {
+  for (const entry of liveLaunches) {
+    try { entry.proc.kill('SIGKILL'); } catch { /* ignore */ }
+    try { fs.rmSync(entry.profile, { recursive: true, force: true }); } catch { /* ignore */ }
+  }
+  liveLaunches.clear();
+}
+process.on('exit', cleanupLaunches);
+process.on('SIGINT', () => { cleanupLaunches(); process.exit(130); });
+process.on('SIGTERM', () => { cleanupLaunches(); process.exit(143); });
 
 // ---- Minimal CDP connection -------------------------------------------------
 class Connection {
@@ -150,7 +163,7 @@ class Locator {
     const start = Date.now();
     while (Date.now() - start < 30000) { if (await this.count() > 0) return; await sleep(100); }
     let where = '';
-    try { where = await this.page.evaluate('location.href + " :: " + document.title + " :: " + (document.body ? document.body.innerText.slice(0, 300) : "")'); } catch { /* ignore */ }
+    try { where = await this.page.evaluate('location.href.split("?")[0]'); } catch { /* ignore */ }
     throw new Error('element did not appear: ' + JSON.stringify(this.steps) + ' at ' + where);
   }
   async visible() {
@@ -197,27 +210,42 @@ class Locator {
 
 async function launch() {
   if (!exe) throw new Error('PASSSMAN_CHROMIUM_EXECUTABLE is not set');
-  const profile = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'vault-e2e-'));
-  const proc = spawn(exe, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu', '--disable-component-extensions-with-background-pages'], { stdio: ['ignore', 'ignore', 'pipe'] });
-  let stderr = ''; proc.stderr.on('data', (d) => { stderr = (stderr + d.toString()).slice(-4000); });
-  const portFile = path.join(profile, 'DevToolsActivePort');
-  let content = null;
-  for (let i = 0; i < 600; i += 1) { if (proc.exitCode !== null) break; try { content = fs.readFileSync(portFile, 'utf8'); if (content.trim()) break; } catch { /* retry */ } await sleep(50); }
-  if (!content || !content.trim()) { try { proc.kill('SIGKILL'); } catch { /* ignore */ } throw new Error('Chromium did not expose a DevTools port: ' + stderr); }
-  const [port, wsPath] = content.split('\n');
-  const conn = await Connection.connect(`ws://127.0.0.1:${port}${wsPath}`);
-  const target = await conn.send('Target.createTarget', { url: 'about:blank' });
-  const attached = await conn.send('Target.attachToTarget', { targetId: target.targetId, flatten: true });
-  const page = new Page(conn, target.targetId, attached.sessionId);
-  await page.setup();
-  const close = async () => {
-    try { await conn.send('Browser.close'); } catch { /* ignore */ }
-    await sleep(300);
-    if (proc.exitCode === null) { try { proc.kill('SIGKILL'); } catch { /* ignore */ } }
-    conn.close();
-    for (let i = 0; i < 20; i += 1) { try { await fs.promises.rm(profile, { recursive: true, force: true }); break; } catch { await sleep(100); } }
-  };
-  return { page, close };
+  // the profile lives under T so stop.sh and this process both own it.
+  const profilesDir = path.join(T, 'tmp');
+  await fs.promises.mkdir(profilesDir, { recursive: true });
+  const profile = await fs.promises.mkdtemp(path.join(profilesDir, 'vault-e2e-'));
+  let proc = null;
+  const entry = { proc: null, profile };
+  try {
+    proc = spawn(exe, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu', '--disable-component-extensions-with-background-pages'], { stdio: ['ignore', 'ignore', 'pipe'] });
+    entry.proc = proc;
+    liveLaunches.add(entry);
+    let stderr = ''; proc.stderr.on('data', (d) => { stderr = (stderr + d.toString()).slice(-4000); });
+    const portFile = path.join(profile, 'DevToolsActivePort');
+    let content = null;
+    for (let i = 0; i < 600; i += 1) { if (proc.exitCode !== null) break; try { content = fs.readFileSync(portFile, 'utf8'); if (content.trim()) break; } catch { /* retry */ } await sleep(50); }
+    if (!content || !content.trim()) throw new Error('Chromium did not expose a DevTools port: ' + stderr);
+    const [port, wsPath] = content.split('\n');
+    const conn = await Connection.connect(`ws://127.0.0.1:${port}${wsPath}`);
+    const target = await conn.send('Target.createTarget', { url: 'about:blank' });
+    const attached = await conn.send('Target.attachToTarget', { targetId: target.targetId, flatten: true });
+    const page = new Page(conn, target.targetId, attached.sessionId);
+    await page.setup();
+    const close = async () => {
+      try { await conn.send('Browser.close'); } catch { /* ignore */ }
+      await sleep(300);
+      if (proc.exitCode === null) { try { proc.kill('SIGKILL'); } catch { /* ignore */ } }
+      conn.close();
+      liveLaunches.delete(entry);
+      for (let i = 0; i < 20; i += 1) { try { await fs.promises.rm(profile, { recursive: true, force: true }); break; } catch { await sleep(100); } }
+    };
+    return { page, close };
+  } catch (error) {
+    if (proc) { try { proc.kill('SIGKILL'); } catch { /* ignore */ } }
+    liveLaunches.delete(entry);
+    try { await fs.promises.rm(profile, { recursive: true, force: true }); } catch { /* ignore */ }
+    throw error;
+  }
 }
 
 async function clickAny(page, re) {

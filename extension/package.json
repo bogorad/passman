@@ -8,7 +8,7 @@
     "build:contracts": "esbuild src/contracts/index.ts src/contracts/*.test.ts --bundle --platform=node --format=esm --outdir=build/contracts",
     "build:corpus": "esbuild tests/corpus.test.ts --bundle --platform=node --format=esm --outfile=build/tests/corpus.test.js",
     "build:unit": "esbuild src/*/*.test.ts --bundle --platform=node --format=esm --outbase=src --outdir=build/unit",
-    "build:browser": "esbuild tests/chromium/*.spec.ts --bundle --platform=node --format=esm --external:esbuild --outdir=build/browser",
+    "build:browser": "esbuild tests/chromium/*.spec.ts --bundle --platform=node --format=esm --external:esbuild --outdir=build/browser && esbuild tests/cdp/facade.spec.ts --bundle --platform=node --format=esm --external:esbuild --outfile=build/browser/facade.spec.js",
     "build:corpus-data": "esbuild tests/corpus.ts --bundle --platform=node --format=esm --outfile=build/browser/corpus.js",
     "build:test-extension": "esbuild tests/extension/background.ts tests/extension/probe.ts tests/extension/engine.ts --bundle --platform=browser --format=iife --outdir=build/test-extension && cp tests/extension/manifest.json build/test-extension/manifest.json",
     "typecheck": "tsc --noEmit",
